@@ -319,3 +319,5 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 30
+
+# Release workflow manually refreshed on 2026-11-29 to request a fresh signed APK build.
