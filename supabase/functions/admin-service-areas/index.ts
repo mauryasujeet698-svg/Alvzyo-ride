@@ -620,19 +620,28 @@ Deno.serve(async (req: Request) => {
       // Fetch documents separately so a missing FK relationship cannot hide
       // every pending application from the Admin queue.
       const { data, error } = await admin.from("driver_profiles")
-        .select("user_id,verification_status,availability_status,vehicle_category_id,vehicle_registration,vehicle_make,vehicle_model,vehicle_color,created_at,updated_at,vehicle_categories(id,code,name),driver_service_pincodes(id,pincode_id,status,is_primary,requested_at,service_area_pincodes(pincode,label))")
+        .select("user_id,verification_status,availability_status,vehicle_category_id,vehicle_registration,vehicle_make,vehicle_model,vehicle_color,created_at,updated_at,vehicle_categories(id,code,name)")
         .order("created_at", { ascending: false });
       if (error) {
         console.error("Driver application profile lookup failed", error.message);
         return fail(500, "Unable to load driver applications");
       }
       const userIds = (data ?? []).map((item) => String(item.user_id));
-      const [{ data: profiles, error: profilesError }, { data: documentRows, error: documentsError }] = await Promise.all([
+      // driver_service_pincodes.driver_id intentionally has no FK to driver_profiles,
+      // so PostgREST cannot embed it as a relationship. Fetch and group it explicitly.
+      const [
+        { data: profiles, error: profilesError },
+        { data: documentRows, error: documentsError },
+        { data: servicePincodeRows, error: servicePincodeError },
+      ] = await Promise.all([
         userIds.length
           ? admin.from("profiles").select("id,full_name,phone_e164,avatar_url,account_status").in("id", userIds)
           : Promise.resolve({ data: [], error: null }),
         userIds.length
           ? admin.from("driver_documents").select("id,driver_id,document_type,verification_status,document_number_last4,issued_at,expires_at,review_note,reviewed_at,created_at,storage_bucket,object_path").in("driver_id", userIds).order("created_at", { ascending: false })
+          : Promise.resolve({ data: [], error: null }),
+        userIds.length
+          ? admin.from("driver_service_pincodes").select("id,driver_id,pincode_id,status,is_primary,requested_at,service_area_pincodes(pincode,label)").in("driver_id", userIds).order("requested_at", { ascending: false })
           : Promise.resolve({ data: [], error: null }),
       ]);
       if (profilesError) return fail(500, "Unable to load driver account details");
@@ -640,13 +649,24 @@ Deno.serve(async (req: Request) => {
         console.error("Driver application document lookup failed", documentsError.message);
         return fail(500, "Unable to load driver verification documents");
       }
+      if (servicePincodeError) {
+        console.error("Driver service-pincode lookup failed", servicePincodeError.message);
+        return fail(500, "Unable to load driver service areas");
+      }
       const profileMap = new Map((profiles ?? []).map((profile) => [String(profile.id), profile]));
       const documentsByDriver = new Map<string, typeof documentRows>();
+      const servicePincodesByDriver = new Map<string, typeof servicePincodeRows>();
       for (const document of documentRows ?? []) {
         const key = String(document.driver_id);
         const rows = documentsByDriver.get(key) ?? [];
         rows.push(document);
         documentsByDriver.set(key, rows);
+      }
+      for (const servicePincode of servicePincodeRows ?? []) {
+        const key = String(servicePincode.driver_id);
+        const rows = servicePincodesByDriver.get(key) ?? [];
+        rows.push(servicePincode);
+        servicePincodesByDriver.set(key, rows);
       }
       const applications = await Promise.all((data ?? []).map(async (item) => {
         const documents = await Promise.all((documentsByDriver.get(String(item.user_id)) ?? []).map(async (document) => {
@@ -667,7 +687,12 @@ Deno.serve(async (req: Request) => {
             preview_error: signedError?.message ?? null,
           };
         }));
-        return { ...item, profile: profileMap.get(String(item.user_id)) ?? null, driver_documents: documents };
+        return {
+          ...item,
+          profile: profileMap.get(String(item.user_id)) ?? null,
+          driver_documents: documents,
+          driver_service_pincodes: servicePincodesByDriver.get(String(item.user_id)) ?? [],
+        };
       }));
       return response(200, { applications });
     }
