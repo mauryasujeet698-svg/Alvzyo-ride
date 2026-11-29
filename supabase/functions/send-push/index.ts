@@ -147,6 +147,7 @@ async function serviceAccountAccessToken(): Promise<string> {
     });
     throw new Error("FCM_SERVICE_ACCOUNT_OAUTH_FAILED");
   }
+  console.info("FCM service-account token obtained", { client_email: account.client_email });
   return data.access_token;
 }
 
@@ -208,6 +209,9 @@ async function googleAccessToken(): Promise<string> {
     cachedAccessTokenExpiresAt = Number.isFinite(expiry)
       ? Math.floor(expiry / 1000)
       : now + 50 * 60;
+    console.info("FCM Workload Identity impersonation succeeded", {
+      service_account: SERVICE_ACCOUNT_EMAIL,
+    });
     return cachedAccessToken!;
   } catch (wifError) {
     console.error("FCM Workload Identity failed; trying configured service-account fallback", {
@@ -376,14 +380,14 @@ Deno.serve(async (req: Request) => {
           signal: AbortSignal.timeout(12000),
         },
       );
-      if (response.ok) return { sent: true, stale: false };
+      if (response.ok) return { sent: true, stale: false, status: 200 };
       const resultText = await response.text();
       const stale = response.status === 404 || resultText.includes("UNREGISTERED");
       if (!stale) console.error("FCM send failed", response.status, resultText.slice(0, 400));
-      return { sent: false, stale };
+      return { sent: false, stale, status: response.status, detail: resultText.slice(0, 400) };
     } catch (error) {
       console.error("FCM send request failed", String(error));
-      return { sent: false, stale: false };
+      return { sent: false, stale: false, status: 0, detail: String(error).slice(0, 240) };
     }
   }));
 
@@ -392,9 +396,29 @@ Deno.serve(async (req: Request) => {
     const { error } = await db.from("device_push_tokens").delete().in("id", staleIds);
     if (error) console.error("Unable to remove stale FCM tokens", error.message);
   }
+  const sentCount = results.filter((result: { sent: boolean }) => result.sent).length;
+  const permissionFailure = results.find((result: { status?: number }) => result.status === 401 || result.status === 403);
+  if (permissionFailure) {
+    return respond(502, {
+      error: "FCM_PERMISSION_DENIED",
+      message: "Firebase rejected the sender identity. Grant Firebase Cloud Messaging API Admin (roles/firebasecloudmessaging.admin) to the service account used by this function on project alvzyo-ride, then retry.",
+      attempted: devices.length,
+      sent: sentCount,
+      stale_tokens_removed: staleIds.length,
+    });
+  }
+  if (sentCount === 0 && devices.length > staleIds.length) {
+    return respond(502, {
+      error: "FCM_DELIVERY_FAILED",
+      message: "Firebase rejected every attempted notification. Check the send-push function logs for the provider response.",
+      attempted: devices.length,
+      sent: sentCount,
+      stale_tokens_removed: staleIds.length,
+    });
+  }
   return respond(200, {
     attempted: devices.length,
-    sent: results.filter((result: { sent: boolean }) => result.sent).length,
+    sent: sentCount,
     stale_tokens_removed: staleIds.length,
   });
 });
