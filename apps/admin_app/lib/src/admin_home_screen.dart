@@ -570,6 +570,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
 
   Widget _previewScreen() {
     final colors = Theme.of(context).colorScheme;
+    final signedIn = QuickRideAuth.currentUser != null;
     return Scaffold(
       drawer: const AdminNavigationDrawer(),
       appBar: AppBar(
@@ -593,7 +594,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Explore the management areas before connecting your administrator account.',
+            signedIn
+                ? 'This Google account is signed in, but Supabase has not granted it the Admin role. Sign out and use the configured administrator account, or ask an existing administrator to authorize this account.'
+                : 'Explore the management areas before connecting your administrator account.',
             style: Theme.of(context).textTheme.bodyLarge,
           ),
           const SizedBox(height: 14),
@@ -609,10 +612,13 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Preview mode · Read only\n'
-                      'No real drivers, rides, service areas or financial '
-                      'figures are shown here. Connect the configured Supabase '
-                      'admin account to load and manage live platform data.',
+                      signedIn
+                          ? 'Access denied · Read only\n'
+                              'This account is authenticated but is not assigned the admin role in Supabase. Live management data remains protected.'
+                          : 'Preview mode · Read only\n'
+                              'No real drivers, rides, service areas or financial '
+                              'figures are shown here. Connect the configured Supabase '
+                              'admin account to load and manage live platform data.',
                       style: TextStyle(color: colors.onSecondaryContainer),
                     ),
                   ),
@@ -682,11 +688,18 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             label: const Text('Explore operations dashboard'),
           ),
           const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: _signInBusy ? null : _signIn,
-            icon: _signInBusy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.login),
-            label: Text(_signInBusy ? 'Signing in…' : 'Sign in to manage Alvzyo'),
-          ),
+          if (signedIn)
+            OutlinedButton.icon(
+              onPressed: QuickRideAuth.signOut,
+              icon: const Icon(Icons.logout),
+              label: const Text('Sign out and switch administrator account'),
+            )
+          else
+            FilledButton.icon(
+              onPressed: _signInBusy ? null : _signIn,
+              icon: _signInBusy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.login),
+              label: Text(_signInBusy ? 'Signing in…' : 'Sign in to manage Alvzyo'),
+            ),
         ],
       ),
       bottomNavigationBar: const AdminBottomNavigationBar(currentIndex: 2),
