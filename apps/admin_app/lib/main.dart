@@ -18,15 +18,30 @@ import 'src/admin_access.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) {
-    debugPrint('Admin screen rendering error: ${details.exceptionAsString()}');
-    return const Material(
+    final rawError = details.exceptionAsString().replaceAll(RegExp(r'\\s+'), ' ').trim();
+    final visibleError = rawError.length > 220
+        ? rawError.substring(0, 220) + '…'
+        : rawError;
+    debugPrint('Admin screen rendering error: $rawError');
+    return Material(
       color: Colors.white,
       child: Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'This Admin screen could not be displayed. Return to Home and refresh.',
-            textAlign: TextAlign.center,
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'This Admin screen could not be displayed. Return to Home and refresh.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                visibleError,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: Colors.black54),
+              ),
+            ],
           ),
         ),
       ),
