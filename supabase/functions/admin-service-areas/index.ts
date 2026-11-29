@@ -615,18 +615,41 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "list_driver_applications") {
+      // Do not depend on a PostgREST relationship between driver_profiles and
+      // driver_documents: the documents table references auth.users directly.
+      // Fetch documents separately so a missing FK relationship cannot hide
+      // every pending application from the Admin queue.
       const { data, error } = await admin.from("driver_profiles")
-        .select("user_id,verification_status,availability_status,vehicle_category_id,vehicle_registration,vehicle_make,vehicle_model,vehicle_color,created_at,updated_at,vehicle_categories(id,code,name),driver_documents(id,document_type,verification_status,document_number_last4,issued_at,expires_at,review_note,reviewed_at,created_at,storage_bucket,object_path),driver_service_pincodes(id,pincode_id,status,is_primary,requested_at,service_area_pincodes(pincode,label))")
+        .select("user_id,verification_status,availability_status,vehicle_category_id,vehicle_registration,vehicle_make,vehicle_model,vehicle_color,created_at,updated_at,vehicle_categories(id,code,name),driver_service_pincodes(id,pincode_id,status,is_primary,requested_at,service_area_pincodes(pincode,label))")
         .order("created_at", { ascending: false });
-      if (error) return fail(500, "Unable to load driver applications");
+      if (error) {
+        console.error("Driver application profile lookup failed", error.message);
+        return fail(500, "Unable to load driver applications");
+      }
       const userIds = (data ?? []).map((item) => String(item.user_id));
-      const { data: profiles, error: profilesError } = userIds.length
-        ? await admin.from("profiles").select("id,full_name,phone_e164,avatar_url,account_status").in("id", userIds)
-        : { data: [], error: null };
+      const [{ data: profiles, error: profilesError }, { data: documentRows, error: documentsError }] = await Promise.all([
+        userIds.length
+          ? admin.from("profiles").select("id,full_name,phone_e164,avatar_url,account_status").in("id", userIds)
+          : Promise.resolve({ data: [], error: null }),
+        userIds.length
+          ? admin.from("driver_documents").select("id,driver_id,document_type,verification_status,document_number_last4,issued_at,expires_at,review_note,reviewed_at,created_at,storage_bucket,object_path").in("driver_id", userIds).order("created_at", { ascending: false })
+          : Promise.resolve({ data: [], error: null }),
+      ]);
       if (profilesError) return fail(500, "Unable to load driver account details");
+      if (documentsError) {
+        console.error("Driver application document lookup failed", documentsError.message);
+        return fail(500, "Unable to load driver verification documents");
+      }
       const profileMap = new Map((profiles ?? []).map((profile) => [String(profile.id), profile]));
+      const documentsByDriver = new Map<string, typeof documentRows>();
+      for (const document of documentRows ?? []) {
+        const key = String(document.driver_id);
+        const rows = documentsByDriver.get(key) ?? [];
+        rows.push(document);
+        documentsByDriver.set(key, rows);
+      }
       const applications = await Promise.all((data ?? []).map(async (item) => {
-        const documents = await Promise.all((item.driver_documents ?? []).map(async (document) => {
+        const documents = await Promise.all((documentsByDriver.get(String(item.user_id)) ?? []).map(async (document) => {
           const bucket = String(document.storage_bucket ?? "driver-documents");
           const objectPath = String(document.object_path ?? "");
           if (!objectPath) return { ...document, signed_url: null, preview_error: "Document storage path is missing" };
