@@ -39,6 +39,7 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
   String? _error;
   bool _sharingRide = false;
   bool _shareLinkActive = false;
+  bool _dispatchRetryInFlight = false;
 
   Map<String, dynamic>? get _ride =>
       _tracking?['ride'] is Map
@@ -81,8 +82,12 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
     unawaited(_refresh());
     // Realtime is the primary update path. This slower poll repairs missed
     // events after a short connection interruption or app resume.
-    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (_active) {
+        final status = _ride?['status']?.toString();
+        if (const {'requested', 'searching', 'offered'}.contains(status)) {
+          unawaited(_retryExpiredDispatchOffers());
+        }
         unawaited(_refresh(silent: true));
       } else {
         _refreshTimer?.cancel();
@@ -153,6 +158,29 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
           callback: (_) => unawaited(_refresh(silent: true)),
         )
         .subscribe();
+  }
+
+  Future<void> _retryExpiredDispatchOffers() async {
+    if (_dispatchRetryInFlight || !QuickRideBackend.isInitialized ||
+        QuickRideAuth.currentUser == null) return;
+    final status = _ride?['status']?.toString();
+    if (!const {'requested', 'searching', 'offered'}.contains(status)) return;
+    _dispatchRetryInFlight = true;
+    try {
+      await QuickRideBackend.invoke(
+        'ride-booking',
+        body: {
+          'action': 'dispatch_retry',
+          'rideId': widget.rideId,
+        },
+      );
+      if (mounted) unawaited(_refresh(silent: true));
+    } catch (error) {
+      // Dispatch retry is best-effort; the live ride status remains visible.
+      debugPrint('Ride dispatch retry deferred (' + error.runtimeType.toString() + ').');
+    } finally {
+      _dispatchRetryInFlight = false;
+    }
   }
 
   Future<void> _refresh({bool silent = false}) async {
