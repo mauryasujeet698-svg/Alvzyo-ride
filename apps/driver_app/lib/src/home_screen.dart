@@ -61,9 +61,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         } else {
           _loadCategories();
           _loadDocuments();
+          unawaited(_restoreActiveDriverRide());
         }
       });
       _loadCategories();
+      if (QuickRideAuth.currentUser != null) {
+        unawaited(_restoreActiveDriverRide());
+      }
       if (QuickRideAuth.currentUser != null) _loadDocuments();
     }
   }
@@ -78,6 +82,41 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _locationSubscription?.cancel();
     _authSubscription?.cancel();
     super.dispose();
+  }
+
+  bool _restoringActiveRide = false;
+  String? _restoredRideId;
+
+  Future<void> _restoreActiveDriverRide() async {
+    if (_restoringActiveRide || !QuickRideBackend.isInitialized) return;
+    final user = QuickRideAuth.currentUser;
+    if (user == null) return;
+    _restoringActiveRide = true;
+    try {
+      final ride = await QuickRideBackend.client
+          .from('rides')
+          .select('id,status,accepted_at,created_at')
+          .eq('driver_id', user.id)
+          .inFilter('status', [
+            'accepted', 'driver_arriving', 'arrived', 'in_progress',
+          ])
+          .order('accepted_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      final rideId = ride?['id']?.toString();
+      if (!mounted || rideId == null || rideId.isEmpty ||
+          rideId == _restoredRideId) return;
+      _restoredRideId = rideId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.go('/ride/' + Uri.encodeComponent(rideId) + '/navigation');
+      });
+    } catch (error) {
+      // The live ride card remains available if navigation restoration fails.
+      debugPrint('Active driver ride could not be restored (' + error.runtimeType.toString() + ').');
+    } finally {
+      _restoringActiveRide = false;
+    }
   }
 
   Future<void> _loadCategories() async {
