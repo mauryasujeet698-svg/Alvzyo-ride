@@ -24,6 +24,10 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
   bool _deletingAccount = false;
   String _notificationStatus = 'Not checked';
   String _locationStatus = 'Not checked';
+  final _supportSubject = TextEditingController();
+  final _supportDescription = TextEditingController();
+  bool _supportSubmitting = false;
+  String? _supportMessage;
 
   static const _copy = <String, ({String title, String intro, List<String> details})>{
     'rides': (
@@ -129,6 +133,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
   @override
   void dispose() {
     DriverThemeController.mode.removeListener(_syncThemeMode);
+    _supportSubject.dispose();
+    _supportDescription.dispose();
     super.dispose();
   }
 
@@ -195,6 +201,43 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     }
   }
 
+  Future<void> _submitDriverSupport() async {
+    final user = QuickRideAuth.currentUser;
+    if (user == null) {
+      setState(() => _supportMessage = 'Sign in before submitting a support request.');
+      return;
+    }
+    if (_supportSubject.text.trim().isEmpty ||
+        _supportDescription.text.trim().isEmpty) {
+      setState(() => _supportMessage = 'Enter a subject and describe the issue.');
+      return;
+    }
+    setState(() {
+      _supportSubmitting = true;
+      _supportMessage = null;
+    });
+    try {
+      await QuickRideBackend.client.from('ride_support_tickets').insert({
+        'submitted_by': user.id,
+        'category': 'driver',
+        'subject': _supportSubject.text.trim(),
+        'description': _supportDescription.text.trim(),
+        'priority': 'normal',
+      });
+      if (!mounted) return;
+      _supportSubject.clear();
+      _supportDescription.clear();
+      setState(() {
+        _supportMessage = 'Your support request has been submitted.';
+        _data = _load();
+      });
+    } catch (error) {
+      if (mounted) setState(() => _supportMessage = 'Could not submit your support request. Please try again.');
+    } finally {
+      if (mounted) setState(() => _supportSubmitting = false);
+    }
+  }
+
   Future<void> _signIn() async {
     if (!QuickRideBackend.isInitialized || _signInBusy) return;
     setState(() => _signInBusy = true);
@@ -249,6 +292,13 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           body: const {'action': 'get_earnings'},
         );
         return response.data;
+      case 'support':
+        return QuickRideBackend.client
+            .from('ride_support_tickets')
+            .select('id,category,subject,status,priority,admin_response,created_at,admin_responded_at')
+            .eq('submitted_by', user.id)
+            .order('created_at', ascending: false)
+            .limit(20);
       default:
         return null;
     }
@@ -323,6 +373,28 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 leading: const Icon(Icons.description_outlined),
                 title: Text(row['document_type'].toString().replaceAll('_', ' ')),
                 subtitle: Text((row['verification_status'] ?? 'pending').toString().replaceAll('_', ' ')),
+              ),
+            );
+          }).toList(),
+        );
+      case 'support':
+        final rows = value is List ? value : const [];
+        if (rows.isEmpty) return const Text('You have not submitted a support ticket yet.');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: rows.map((raw) {
+            final row = Map<String, dynamic>.from(raw as Map);
+            return Card(
+              child: ListTile(
+                leading: const Icon(Icons.support_agent_outlined),
+                title: Text(row['subject']?.toString() ?? 'Support request'),
+                subtitle: Text(
+                  (row['category']?.toString() ?? 'driver') +
+                  ' · ' + (row['status']?.toString() ?? 'open').replaceAll('_', ' ') +
+                  (row['admin_response'] is String && (row['admin_response'] as String).isNotEmpty
+                    ? '\\nAdmin: ' + row['admin_response'].toString()
+                    : ''),
+                ),
               ),
             );
           }).toList(),
@@ -448,7 +520,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
   Widget build(BuildContext context) {
     final page = _copy[widget.section] ?? _copy['about']!;
     final signedIn = QuickRideBackend.isInitialized && QuickRideAuth.currentUser != null;
-    final needsData = const {'rides', 'earnings', 'documents', 'profile'}.contains(widget.section);
+    final needsData = const {'rides', 'earnings', 'documents', 'profile', 'support'}.contains(widget.section);
     final selectedTab = switch (widget.section) {
       'rides' => 1,
       'earnings' => 2,
@@ -511,6 +583,36 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     ],
                   ),
                 )),
+          ],
+          if (widget.section == 'support' && signedIn) ...[
+            const SizedBox(height: 18),
+            Text('Create a support ticket', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _supportSubject,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Subject'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _supportDescription,
+              minLines: 3,
+              maxLines: 6,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Describe the issue'),
+            ),
+            if (_supportMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(_supportMessage!),
+            ],
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _supportSubmitting ? null : _submitDriverSupport,
+              icon: _supportSubmitting
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send_rounded),
+              label: const Text('Submit support ticket'),
+            ),
           ],
           if (widget.section == 'profile') ...[
             const SizedBox(height: 18),
