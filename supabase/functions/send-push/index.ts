@@ -363,7 +363,9 @@ Deno.serve(async (req: Request) => {
           },
           body: JSON.stringify({
             message: {
-              token: device.token,
+              // The client stores Firebase Installation IDs (FID), not legacy
+              // registration tokens. Target the FID explicitly in FCM HTTP v1.
+              fid: device.token,
               notification: { title, body: messageBody },
               data,
               android: {
