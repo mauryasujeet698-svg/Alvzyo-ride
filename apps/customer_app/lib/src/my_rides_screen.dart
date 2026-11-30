@@ -64,7 +64,14 @@ class _CustomerRidesScreenState extends State<CustomerRidesScreen> {
             ));
           }
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-          final rows = snapshot.data!.toList()
+          // Active search requests are restored from Home. Keep My Rides
+          // focused on assigned, completed, and cancelled bookings.
+          final rows = snapshot.data!
+              .where((ride) => const {
+                'accepted', 'driver_arriving', 'arrived', 'in_progress',
+                'completed', 'cancelled',
+              }.contains(ride['status']?.toString()))
+              .toList()
             ..sort((a, b) => b['created_at'].toString().compareTo(a['created_at'].toString()));
           if (rows.isEmpty) {
             return Center(
