@@ -40,8 +40,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     super.initState();
     if (QuickRideBackend.isInitialized) {
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
-        if (mounted) setState(() {});
+        if (!mounted) return;
+        setState(() {});
+        if (QuickRideAuth.currentUser != null) {
+          unawaited(_restoreActiveCustomerRide());
+        }
       });
+      if (QuickRideAuth.currentUser != null) {
+        unawaited(_restoreActiveCustomerRide());
+      }
     }
     // The first launch requests foreground location. If declined, users can
     // still set pickup and destination by searching or tapping the map.
@@ -55,6 +62,39 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _searchController.dispose();
     unawaited(_speech.cancel());
     super.dispose();
+  }
+
+  bool _restoringActiveRide = false;
+
+  Future<void> _restoreActiveCustomerRide() async {
+    if (_restoringActiveRide || !QuickRideBackend.isInitialized) return;
+    final user = QuickRideAuth.currentUser;
+    if (user == null) return;
+    _restoringActiveRide = true;
+    try {
+      final ride = await QuickRideBackend.client
+          .from('rides')
+          .select('id,status,created_at')
+          .eq('customer_id', user.id)
+          .inFilter('status', [
+            'requested', 'searching', 'offered',
+            'accepted', 'driver_arriving', 'arrived', 'in_progress',
+          ])
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      final rideId = ride?['id'];
+      if (!mounted || rideId == null || rideId.toString().isEmpty) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.go('/ride/' + Uri.encodeComponent(rideId.toString()));
+      });
+    } catch (error) {
+      // Ride restoration is best-effort; never block the booking home screen.
+      debugPrint('Active customer ride could not be restored (' + error.runtimeType.toString() + ').');
+    } finally {
+      _restoringActiveRide = false;
+    }
   }
 
   Future<void> _detectCurrentLocation() async {
