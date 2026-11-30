@@ -65,6 +65,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   bool _restoringActiveRide = false;
+  String? _restoredCustomerRideId;
 
   Future<void> _restoreActiveCustomerRide() async {
     if (_restoringActiveRide || !QuickRideBackend.isInitialized) return;
@@ -84,10 +85,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           .limit(1)
           .maybeSingle();
       final rideId = ride?['id'];
-      if (!mounted || rideId == null || rideId.toString().isEmpty) return;
+      if (!mounted || rideId == null || rideId.toString().isEmpty ||
+          rideId.toString() == _restoredCustomerRideId) return;
+      _restoredCustomerRideId = rideId.toString();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        context.go('/ride/' + Uri.encodeComponent(rideId.toString()));
+        final currentPath = GoRouter.of(context).routeInformationProvider.value.uri.path;
+        if (currentPath == '/' || currentPath == '/my-rides') {
+          context.go('/ride/' + Uri.encodeComponent(rideId.toString()));
+        }
       });
     } catch (error) {
       // Ride restoration is best-effort; never block the booking home screen.
