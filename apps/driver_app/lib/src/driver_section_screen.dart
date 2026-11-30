@@ -54,7 +54,13 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     'support': (
       title: 'Help & support',
       intro: 'Guidance for using Alvzyo Driver.',
-      details: ['Keep GPS and notifications enabled while online', 'Use the ride-linked safety controls during an active trip', 'For account or document problems, use the driver support channel provided by Alvzyo operations'],
+      details: [
+        'Before going online, confirm GPS, mobile data and ride notifications are enabled.',
+        'For document or account issues, contact Alvzyo operations with your registered phone number and application status.',
+        'During an active trip, use the in-app safety control if you need help. For immediate danger in India, call 112 directly.',
+        'Never share a customer’s phone number, pickup address, trip details or identity documents outside the trip.',
+        'Only enter the customer pickup PIN when you are physically at the pickup point and the customer is present.',
+      ],
     ),
     'privacy': (
       title: 'Privacy policy',
@@ -76,16 +82,26 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         'Only the verified account holder may use the Driver app to accept and complete rides.',
         'Keep your identity, driving licence, vehicle registration and insurance information accurate and current.',
         'Do not share your account, authentication codes or ride/customer information with unauthorized people.',
-        'Go online only when you are available, physically fit to drive and operating within a serviceable area.',
-        'Follow applicable traffic laws and use the in-app safety controls when required.',
-        'Fares, commissions, subscriptions and settlements are governed by the active commercial rules shown by Alvzyo.',
-        'Alvzyo may restrict access when verification, safety or account-security requirements are not met.',
+        'Go online only when you are available, fit to drive and operating within an approved service area.',
+        'Follow traffic laws, carry valid vehicle documents and keep your vehicle roadworthy.',
+        'Never share your account, customer details, live location links or pickup PINs with unauthorized people.',
+        'Confirm the pickup PIN only after reaching the pickup point and meeting the customer. Never start a trip without successful verification.',
+        'Review the pickup, destination and displayed fare before accepting. Do not request an off-app fare or payment that conflicts with the displayed trip terms.',
+        'Cancel only when necessary and select an accurate reason so the customer receives a clear status update.',
+        'Use SOS/safety controls during an active ride. The app does not replace emergency services; call 112 directly when immediate help is required.',
+        'Fares, commissions, subscriptions and settlements follow the active commercial terms configured for your service area.',
+        'Alvzyo may restrict access when verification, safety, legal or account-security requirements are not met.',
       ],
     ),
     'about': (
       title: 'About Alvzyo Driver',
       intro: 'Alvzyo Driver helps approved driver partners receive, manage and complete customer trips.',
-      details: ['Go online only when you are ready to accept requests.', 'Review pickup and fare details before accepting a trip.', 'Keep your vehicle and verification documents up to date.'],
+      details: [
+        'Receive ride offers, review trip details and manage assigned rides.',
+        'Navigate to pickup and destination, verify the customer pickup PIN, and update trip status.',
+        'View completed-trip history and earnings information when records are available.',
+        'Keep GPS, network access and notifications available while online.',
+      ],
     ),
   };
 
@@ -460,7 +476,18 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ));
                 }
                 if (snapshot.hasError) {
-                  return const Text('This information is temporarily unavailable. Please try again.');
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('This information is temporarily unavailable. Check your connection and try again.'),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => setState(() => _data = _load()),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  );
                 }
                 return _liveContent(snapshot.data);
               },
