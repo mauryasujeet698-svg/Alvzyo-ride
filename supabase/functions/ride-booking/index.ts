@@ -205,6 +205,91 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return error(400, "INVALID_JSON", "Request body must be valid JSON"); }
 
   const action = body.action;
+  if (action === "dispatch_retry") {
+    const rideId = String(body.rideId ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(rideId)) {
+      return error(400, "RIDE_REQUIRED", "A valid rideId is required");
+    }
+    const { data: ride, error: rideError } = await db.from("rides")
+      .select("id,status,driver_id,pincode_id")
+      .eq("id", rideId)
+      .eq("customer_id", user.id)
+      .maybeSingle();
+    if (rideError) return error(500, "RIDE_LOOKUP_FAILED", "Unable to verify this ride");
+    if (!ride) return error(404, "RIDE_NOT_FOUND", "Ride not found");
+    if (ride.driver_id || !["requested", "searching", "offered"].includes(String(ride.status))) {
+      return reply(200, { status: ride.status, dispatch: "not_needed" });
+    }
+
+    const { data: pendingOffers, error: pendingError } = await db.from("ride_offers")
+      .select("id")
+      .eq("ride_id", rideId)
+      .eq("status", "pending")
+      .gt("expires_at", new Date().toISOString());
+    if (pendingError) return error(500, "OFFER_LOOKUP_FAILED", "Unable to check current driver offers");
+    if ((pendingOffers ?? []).length > 0) {
+      return reply(200, { status: "waiting_for_responses", pending_offers: pendingOffers.length });
+    }
+
+    const { data: context, error: contextError } = await db.rpc(
+      "get_ride_dispatch_context", { p_ride_id: rideId },
+    );
+    if (contextError || !context) {
+      console.error("Ride dispatch retry context failed", contextError?.message);
+      return error(500, "DISPATCH_CONTEXT_FAILED", "Ride dispatch could not be resumed");
+    }
+    const settings = context.dispatch as Record<string, number>;
+    const initial = Number(settings.initial_radius_m ?? 2000);
+    const maximum = Number(settings.max_radius_m ?? 15000);
+    const step = Number(settings.radius_step_m ?? 2000);
+    const { data: lastAttempt, error: attemptError } = await db.from("ride_dispatch_attempts")
+      .select("search_radius_m")
+      .eq("ride_id", rideId)
+      .order("attempted_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (attemptError) return error(500, "DISPATCH_HISTORY_FAILED", "Ride dispatch history could not be loaded");
+    const radius = lastAttempt
+      ? Number(lastAttempt.search_radius_m) + step
+      : initial;
+
+    if (!Number.isFinite(radius) || radius > maximum) {
+      const { data: closedRide, error: closeError } = await db.from("rides")
+        .update({ status: "no_driver_found" })
+        .eq("id", rideId)
+        .eq("customer_id", user.id)
+        .is("driver_id", null)
+        .in("status", ["requested", "searching", "offered"])
+        .select("id")
+        .maybeSingle();
+      if (closeError) return error(500, "DISPATCH_TIMEOUT_FAILED", "The ride search could not be closed safely");
+      if (closedRide) {
+        await db.from("ride_events").insert({
+          ride_id: rideId,
+          actor_user_id: user.id,
+          event_type: "dispatch_timeout",
+          previous_status: ride.status,
+          new_status: "no_driver_found",
+          details: { max_radius_m: maximum },
+        });
+      }
+      return reply(200, { status: closedRide ? "no_driver_found" : ride.status });
+    }
+
+    const { data: outcome, error: dispatchError } = await db.rpc("create_ride_offer_batch", {
+      p_ride_id: rideId,
+      p_radius_m: radius,
+    });
+    if (dispatchError) {
+      console.error("Ride dispatch retry failed", dispatchError.message);
+      return error(500, "DISPATCH_RETRY_FAILED", "Nearby drivers could not be contacted. Please retry.");
+    }
+    if (outcome?.status === "offers_created") {
+      await notifyOfferedDrivers(db, url, serviceKey, rideId);
+    }
+    return reply(200, { status: outcome?.status ?? "unknown", dispatch: outcome });
+  }
+
   if (action === "rebook_details") {
     const rideId = String(body.rideId ?? "");
     if (!rideId) return error(400, "RIDE_REQUIRED", "rideId is required");
