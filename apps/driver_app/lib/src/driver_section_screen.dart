@@ -392,6 +392,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             Card(
               child: Column(
                 children: [
+                  ListTile(leading: const Icon(Icons.phone_outlined), title: const Text('Phone'), subtitle: Text((profile['phone_e164'] ?? 'Not provided').toString())),
+                  const Divider(height: 1),
                   ListTile(leading: const Icon(Icons.verified_user_outlined), title: const Text('Driver verification'), subtitle: Text((row['verification_status'] ?? 'Not submitted').toString().replaceAll('_', ' '))),
                   const Divider(height: 1),
                   ListTile(leading: const Icon(Icons.directions_car_outlined), title: const Text('Vehicle'), subtitle: Text([row['vehicle_make'], row['vehicle_model']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' ').trim().isEmpty ? 'Not provided' : [row['vehicle_make'], row['vehicle_model']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' '))),
