@@ -678,9 +678,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Alvzyo Driver'),
-        actions: [
-          IconButton(onPressed: QuickRideAuth.signOut, icon: const Icon(Icons.logout)),
-        ],
       ),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: profile,
