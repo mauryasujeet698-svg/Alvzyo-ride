@@ -287,7 +287,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const url = Deno.env.get("SUPABASE_URL");
-  if (!url || !Deno.env.get("GCP_WIF_PRIVATE_JWK")) {
+  if (!url || (!Deno.env.get("GCP_WIF_PRIVATE_JWK") && !Deno.env.get("FCM_SERVICE_ACCOUNT_JSON"))) {
     return respond(503, { error: "FCM_NOT_CONFIGURED" });
   }
 
@@ -363,9 +363,9 @@ Deno.serve(async (req: Request) => {
           },
           body: JSON.stringify({
             message: {
-              // The client stores Firebase Installation IDs (FID), not legacy
-              // registration tokens. Target the FID explicitly in FCM HTTP v1.
-              fid: device.token,
+              // FCM HTTP v1 accepts an FCM registration token here.
+              // Firebase Installation IDs are not valid message targets.
+              token: device.token,
               notification: { title, body: messageBody },
               data,
               android: {
