@@ -272,14 +272,29 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             .order('created_at', ascending: false)
             .limit(50);
       case 'profile':
-        final rows = await Future.wait([
-          QuickRideBackend.client.from('profiles')
-              .select('full_name,phone_e164,account_status').eq('id', user.id).maybeSingle(),
-          QuickRideBackend.client.from('driver_profiles')
+        dynamic profileRow;
+        dynamic driverRow;
+        String? profileLoadIssue;
+        String? driverLoadIssue;
+        try {
+          profileRow = await QuickRideBackend.client.from('profiles')
+              .select('full_name,phone_e164,account_status').eq('id', user.id).maybeSingle();
+        } catch (error) {
+          profileLoadIssue = error.toString();
+        }
+        try {
+          driverRow = await QuickRideBackend.client.from('driver_profiles')
               .select('verification_status,vehicle_make,vehicle_model,vehicle_registration,vehicle_color,active_pincode_id')
-              .eq('user_id', user.id).maybeSingle(),
-        ]);
-        return {'profile': rows[0], 'driver': rows[1]};
+              .eq('user_id', user.id).maybeSingle();
+        } catch (error) {
+          driverLoadIssue = error.toString();
+        }
+        return {
+          'profile': profileRow,
+          'driver': driverRow,
+          'profile_load_issue': profileLoadIssue,
+          'driver_load_issue': driverLoadIssue,
+        };
       case 'documents':
         final response = await QuickRideBackend.invoke(
           'driver-ride-actions',
@@ -333,29 +348,55 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         final profile = Map<String, dynamic>.from(value['profile'] as Map? ?? const {});
         final row = Map<String, dynamic>.from(value['driver'] as Map? ?? const {});
         final user = QuickRideAuth.currentUser;
+        final profileIssue = value['profile_load_issue']?.toString();
+        final driverIssue = value['driver_load_issue']?.toString();
+        final displayName = (profile['full_name'] ?? user?.userMetadata?['full_name'] ?? 'Driver partner').toString();
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-                    title: Text((profile['full_name'] ?? user?.userMetadata?['full_name'] ?? 'Driver partner').toString()),
-                    subtitle: Text(user?.email ?? 'Email unavailable'),
-                  ),
-                  ListTile(title: const Text('Phone'), subtitle: Text((profile['phone_e164'] ?? 'Not provided').toString())),
-                  ListTile(title: const Text('Account status'), subtitle: Text((profile['account_status'] ?? 'active').toString())),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    CircleAvatar(radius: 27, child: Text(displayName.trim().isEmpty ? 'D' : displayName.trim()[0].toUpperCase())),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(displayName, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 3),
+                          Text(user?.email ?? 'Email unavailable'),
+                          Text('Account · ${(profile['account_status'] ?? 'Active').toString()}', style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+            if (profileIssue != null || driverIssue != null) ...[
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(Icons.info_outline_rounded, color: Theme.of(context).colorScheme.error),
+                  title: const Text('Some profile details could not be loaded'),
+                  subtitle: const Text('Your other profile and app sections remain available. Check your connection and retry.'),
+                  trailing: IconButton(tooltip: 'Retry', onPressed: () => setState(() => _data = _load()), icon: const Icon(Icons.refresh_rounded)),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             Card(
               child: Column(
                 children: [
-                  ListTile(title: const Text('Driver verification'), subtitle: Text((row['verification_status'] ?? 'not submitted').toString())),
-                  ListTile(title: const Text('Vehicle'), subtitle: Text([row['vehicle_make'], row['vehicle_model']].where((v) => v != null).join(' ').trim().isEmpty ? 'Not provided' : [row['vehicle_make'], row['vehicle_model']].where((v) => v != null).join(' '))),
-                  ListTile(title: const Text('Registration'), subtitle: Text((row['vehicle_registration'] ?? 'Not provided').toString())),
-                  ListTile(title: const Text('Colour'), subtitle: Text((row['vehicle_color'] ?? 'Not provided').toString())),
+                  ListTile(leading: const Icon(Icons.verified_user_outlined), title: const Text('Driver verification'), subtitle: Text((row['verification_status'] ?? 'Not submitted').toString().replaceAll('_', ' '))),
+                  const Divider(height: 1),
+                  ListTile(leading: const Icon(Icons.directions_car_outlined), title: const Text('Vehicle'), subtitle: Text([row['vehicle_make'], row['vehicle_model']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' ').trim().isEmpty ? 'Not provided' : [row['vehicle_make'], row['vehicle_model']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' '))),
+                  ListTile(leading: const Icon(Icons.confirmation_number_outlined), title: const Text('Registration'), subtitle: Text((row['vehicle_registration'] ?? 'Not provided').toString())),
+                  ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Colour'), subtitle: Text((row['vehicle_color'] ?? 'Not provided').toString())),
                 ],
               ),
             ),
@@ -548,17 +589,14 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ));
                 }
                 if (snapshot.hasError) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('This information is temporarily unavailable. Check your connection and try again.'),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: () => setState(() => _data = _load()),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Retry'),
-                      ),
-                    ],
+                  return Card(
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.cloud_off_outlined, color: Theme.of(context).colorScheme.error),
+                      title: const Text('This section could not be loaded'),
+                      subtitle: const Text('Your other app sections are still available. Check your connection and retry.'),
+                      trailing: IconButton(tooltip: 'Retry', onPressed: () => setState(() => _data = _load()), icon: const Icon(Icons.refresh_rounded)),
+                    ),
                   );
                 }
                 return _liveContent(snapshot.data);
@@ -616,37 +654,36 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           ],
           if (widget.section == 'profile') ...[
             const SizedBox(height: 18),
-            Text('App information', style: Theme.of(context).textTheme.titleMedium),
+            Text('Partner account', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('Documents'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/documents'),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Documents'), subtitle: const Text('View verification documents and their status'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/section/documents')),
+                  const Divider(height: 1),
+                  ListTile(leading: const Icon(Icons.settings_outlined), title: const Text('Settings'), subtitle: const Text('Theme, permissions and account security'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/section/settings')),
+                  const Divider(height: 1),
+                  ListTile(leading: const Icon(Icons.support_agent_outlined), title: const Text('Help & support'), subtitle: const Text('Create a support request and view replies'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/section/support')),
+                ],
+              ),
             ),
-            ListTile(
-              leading: const Icon(Icons.settings_outlined),
-              title: const Text('Settings'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/settings'),
+            const SizedBox(height: 16),
+            Text('Information & policies', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('Privacy policy'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/section/privacy')),
+                  const Divider(height: 1),
+                  ListTile(leading: const Icon(Icons.article_outlined), title: const Text('Terms and conditions'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/section/terms')),
+                  const Divider(height: 1),
+                  ListTile(leading: const Icon(Icons.info_outline), title: const Text('About Alvzyo Driver'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/section/about')),
+                ],
+              ),
             ),
-            ListTile(
-              leading: const Icon(Icons.support_agent_outlined),
-              title: const Text('Help & support'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/support'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.privacy_tip_outlined),
-              title: const Text('Privacy policy'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/privacy'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('About Alvzyo Driver'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/about'),
+            const SizedBox(height: 16),
+            Card(
+              child: ListTile(leading: const Icon(Icons.help_outline_rounded), title: const Text('Need help with your account?'), subtitle: const Text('Support is available for account, document and ride-related questions.'), trailing: const Icon(Icons.arrow_forward_rounded), onTap: () => context.push('/section/support')),
             ),
           ],
           if (!signedIn && needsData)
