@@ -645,7 +645,62 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final selectedCategory = _categories.firstWhere(
+      (item) => (item['id'] as num?)?.toInt() == _categoryId,
+      orElse: () => {'name': 'Ride'},
+    );
+    final selectedVehicleName = _rideMode == 'shared_auto'
+        ? 'Shared Auto'
+        : selectedCategory['name'].toString();
+    final selectedAvailability =
+        ((_quote?['availability'] as Map?)?['available_count'] as num?)?.toInt() ?? 0;
+
     return Scaffold(
+      bottomNavigationBar: _quote == null || _editingLocation
+          ? null
+          : SafeArea(
+              top: false,
+              child: Material(
+                elevation: 12,
+                color: Theme.of(context).colorScheme.surface,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              selectedVehicleName,
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          Text(
+                            '₹${(_quote!['estimated_fare'] as num).toStringAsFixed(0)}',
+                            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: _busy
+                              ? null
+                              : selectedAvailability > 0
+                                  ? _bookRide
+                                  : _getQuote,
+                          child: Text(selectedAvailability > 0
+                              ? 'Book $selectedVehicleName'
+                              : 'Search for $selectedVehicleName again'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
       body: CustomScrollView(
         slivers: [
           CollapsibleMapSliver(
@@ -963,31 +1018,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                             '${((_quote!['distance_m'] as num) / 1000).toStringAsFixed(1)} km · ${(((_quote!['duration_s'] as num) / 60).ceil())} min',
                           ),
                           const SizedBox(height: 10),
-                          Builder(
-                            builder: (context) {
-                              final available = ((_quote!['availability'] as Map?)?['available_count'] as num?)?.toInt() ?? 0;
-                              final selectedCategory = _categories.firstWhere(
-                                (item) => (item['id'] as num).toInt() == _categoryId,
-                                orElse: () => {'name': 'Ride'},
-                              );
-                              final selectedName = _rideMode == 'shared_auto'
-                                  ? 'Shared Auto'
-                                  : selectedCategory['name'].toString();
-                              return SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : available > 0
-                                          ? _bookRide
-                                          : _getQuote,
-                                  child: Text(available > 0
-                                      ? 'Book $selectedName'
-                                      : 'Search for $selectedName again'),
-                                ),
-                              );
-                            },
-                          ),
+
                         ],
                       ),
                     ),
