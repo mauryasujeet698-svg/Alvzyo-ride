@@ -79,6 +79,19 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     super.dispose();
   }
 
+  List<Map<String, dynamic>> _asRows(dynamic value) {
+    if (value is List) {
+      return value
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList(growable: false);
+    }
+    if (value is Map) {
+      return [Map<String, dynamic>.from(value)];
+    }
+    return const [];
+  }
+
   Future<void> _refreshAdminAccess() async {
     bool allowed = false;
     try {
@@ -245,7 +258,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   }
 
   Future<void> _editDispatchConfig(Map<String, dynamic> pincode) async {
-    final configs = pincode['service_area_dispatch_configs'] as List<dynamic>? ?? [];
+    final configs = _asRows(pincode['service_area_dispatch_configs']);
     final current = configs.isEmpty
         ? <String, dynamic>{}
         : Map<String, dynamic>.from(configs.first as Map);
@@ -438,7 +451,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   }
 
   Future<void> _configureSharedAuto(Map<String, dynamic> pincode) async {
-    final configRows = pincode['shared_auto_configs'] as List<dynamic>? ?? [];
+    final configRows = _asRows(pincode['shared_auto_configs']);
     final current = configRows.isEmpty
         ? <String, dynamic>{}
         : Map<String, dynamic>.from(configRows.first as Map);
@@ -996,12 +1009,12 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                     title: Text(area['name'].toString() + ' · ' + area['city'].toString()),
                     children: pins.map((item) {
                       final pincode = Map<String, dynamic>.from(item as Map);
-                      final configs = pincode['service_area_commercial_configs'] as List<dynamic>? ?? [];
+                      final configs = _asRows(pincode['service_area_commercial_configs']);
                       final activeConfigs = configs.where((c) => c['is_active'] == true).toList();
                       final modelName = activeConfigs.isEmpty
                           ? 'Not configured'
                           : activeConfigs.last['business_model'].toString();
-                      final dispatchRows = pincode['service_area_dispatch_configs'] as List<dynamic>? ?? [];
+                      final dispatchRows = _asRows(pincode['service_area_dispatch_configs']);
                       final dispatch = dispatchRows.isEmpty
                           ? <String, dynamic>{}
                           : Map<String, dynamic>.from(dispatchRows.first as Map);
