@@ -41,8 +41,7 @@ class QuickRideNotifications {
   static FirebaseMessaging? _messaging;
   static StreamSubscription<AuthState>? _authSubscription;
   static StreamSubscription<String>? _tokenSubscription;
-  static StreamSubscription<String>? _unregisteredSubscription;
-  static String? _currentInstallationId;
+  static String? _currentFcmToken;
   static StreamSubscription<RemoteMessage>? _openedSubscription;
   static StreamSubscription<RemoteMessage>? _foregroundSubscription;
   static RemoteMessage? _initialMessage;
@@ -88,26 +87,12 @@ class QuickRideNotifications {
       _messaging = FirebaseMessaging.instance;
       FirebaseMessaging.onBackgroundMessage(quickRideFirebaseBackgroundHandler);
 
-      // firebase_messaging 17 registers a Firebase Installation ID (FID).
-      // The server sends this through FCM HTTP v1's message.fid target.
-      // ignore: deprecated_member_use
-      _tokenSubscription ??= _messaging!.onRegistered.listen((installationId) {
-        _currentInstallationId = installationId;
+      // FCM HTTP v1 requires an FCM registration token, not a Firebase
+      // Installation ID. Keep the server-side token in sync when it rotates.
+      _tokenSubscription ??= _messaging!.onTokenRefresh.listen((token) {
+        _currentFcmToken = token;
         final user = QuickRideBackend.client.auth.currentUser;
-        if (user != null) {
-          unawaited(_saveToken(user.id, installationId));
-        }
-      });
-      _unregisteredSubscription ??=
-          _messaging!.onUnregistered.listen((installationId) {
-        _currentInstallationId = null;
-        if (!QuickRideBackend.isInitialized) return;
-        unawaited(
-          QuickRideBackend.client
-              .from('device_push_tokens')
-              .delete()
-              .eq('token', installationId),
-        );
+        if (user != null) unawaited(_saveToken(user.id, token));
       });
 
       _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen(
@@ -129,7 +114,7 @@ class QuickRideNotifications {
       );
       _initialized = true;
       final user = QuickRideBackend.client.auth.currentUser;
-      // Permission prompts and FID registration must never block startup.
+      // Permission prompts and token registration must never block startup.
       if (user != null) unawaited(_registerToken());
       return true;
     } catch (error, stack) {
@@ -238,9 +223,14 @@ class QuickRideNotifications {
           settings.authorizationStatus != AuthorizationStatus.provisional) {
         return;
       }
-      // Firebase Messaging 17 registers the FID. The send-push Edge Function
-      // persists and uses this FID with the FCM HTTP v1 message.fid target.
-      await messaging.register();
+      final token = await messaging.getToken();
+      if (token == null || token.isEmpty) {
+        debugPrint('Alvzyo FCM registration token is not available yet.');
+        return;
+      }
+      _currentFcmToken = token;
+      final user = QuickRideBackend.client.auth.currentUser;
+      if (user != null) await _saveToken(user.id, token);
     } catch (error) {
       debugPrint('Quick-Ride could not register this device for push: $error');
     }
@@ -277,15 +267,15 @@ class QuickRideNotifications {
     if (user == null) return;
     try {
       // ignore: deprecated_member_use
-      final installationId = _currentInstallationId;
-      if (installationId == null) return;
+      final token = _currentFcmToken;
+      if (token == null) return;
       await QuickRideBackend.client
           .from('device_push_tokens')
           .delete()
           .eq('user_id', user.id)
-          .eq('token', installationId);
-      await _messaging?.unregister();
-      _currentInstallationId = null;
+          .eq('token', token);
+      await _messaging?.deleteToken();
+      _currentFcmToken = null;
     } catch (error) {
       debugPrint('Quick-Ride could not unregister this device: $error');
     }
@@ -294,13 +284,11 @@ class QuickRideNotifications {
   static Future<void> dispose() async {
     await _authSubscription?.cancel();
     await _tokenSubscription?.cancel();
-    await _unregisteredSubscription?.cancel();
     await _openedSubscription?.cancel();
     await _foregroundSubscription?.cancel();
     _authSubscription = null;
     _tokenSubscription = null;
-    _unregisteredSubscription = null;
-    _currentInstallationId = null;
+    _currentFcmToken = null;
     _openedSubscription = null;
     _foregroundSubscription = null;
     _messaging = null;
