@@ -734,7 +734,11 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
                                           style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
                                         ),
                                         Text(
-                                          _active ? 'This ride is in progress. Status refreshes automatically.' : 'This ride is no longer active.',
+                                          const {'requested', 'searching', 'offered'}.contains(ride['status'])
+                                              ? 'Looking for a nearby driver. Your search can remain active for up to 5 minutes.'
+                                              : _active
+                                                  ? 'Your ride is active. Status and driver location refresh automatically.'
+                                                  : 'This ride is no longer active.',
                                           style: Theme.of(context).textTheme.bodySmall,
                                         ),
                                       ],
