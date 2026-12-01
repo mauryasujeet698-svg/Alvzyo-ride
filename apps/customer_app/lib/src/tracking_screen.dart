@@ -40,6 +40,7 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
   bool _sharingRide = false;
   bool _shareLinkActive = false;
   bool _dispatchRetryInFlight = false;
+  bool _cancellingRide = false;
 
   Map<String, dynamic>? get _ride =>
       _tracking?['ride'] is Map
@@ -180,6 +181,69 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
       debugPrint('Ride dispatch retry deferred (' + error.runtimeType.toString() + ').');
     } finally {
       _dispatchRetryInFlight = false;
+    }
+  }
+
+  Future<void> _cancelRide() async {
+    if (_cancellingRide || !_active) return;
+    const reasons = <String>[
+      'Changed my plans',
+      'Booked by mistake',
+      'Pickup location is incorrect',
+      'Destination is incorrect',
+      'Waiting too long for a driver',
+      'Fare is higher than expected',
+      'Other reason',
+    ];
+    String selectedReason = reasons.first;
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Cancel this ride?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Align(alignment: Alignment.centerLeft, child: Text('Please select a reason for cancelling.')),
+              const SizedBox(height: 8),
+              ...reasons.map((item) => RadioListTile<String>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: item,
+                    groupValue: selectedReason,
+                    title: Text(item),
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setDialogState(() => selectedReason = value);
+                    },
+                  )),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Keep ride')),
+            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(selectedReason), child: const Text('Confirm cancellation')),
+          ],
+        ),
+      ),
+    );
+    if (reason == null || !mounted) return;
+    setState(() {
+      _cancellingRide = true;
+      _error = null;
+    });
+    try {
+      await QuickRideBackend.invoke(
+        'ride-booking',
+        body: {'action': 'cancel', 'rideId': widget.rideId, 'reason': reason},
+      );
+      await _refresh();
+      if (mounted && !_active) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Your ride has been cancelled.')));
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = 'We could not cancel this ride. Please try again.');
+    } finally {
+      if (mounted) setState(() => _cancellingRide = false);
     }
   }
 
@@ -554,6 +618,17 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
 
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              context.pop();
+            } else {
+              context.go('/');
+            }
+          },
+        ),
         title: const Text('Track your ride'),
         actions: [
           IconButton(
@@ -812,6 +887,50 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
                             ),
                           ),
                           if (_active) ...[
+                            if (const {'requested', 'searching', 'offered'}.contains(ride['status'])) ...[
+                              const SizedBox(height: 10),
+                              Card(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.search_rounded),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Searching for nearby ${ride['vehicle_category'] ?? 'vehicles'}',
+                                              style: Theme.of(context).textTheme.titleMedium,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 5),
+                                      const Text('We will keep looking for a driver for up to 5 minutes. You can return to booking or cancel at any time.'),
+                                      const SizedBox(height: 8),
+                                      OutlinedButton.icon(
+                                        onPressed: _cancellingRide ? null : _cancelRide,
+                                        icon: _cancellingRide
+                                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                            : const Icon(Icons.close_rounded),
+                                        label: const Text('Cancel ride'),
+                                        style: OutlinedButton.styleFrom(foregroundColor: colors.error),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ] else ...[
+                              const SizedBox(height: 10),
+                              OutlinedButton.icon(
+                                onPressed: _cancellingRide ? null : _cancelRide,
+                                icon: const Icon(Icons.cancel_outlined),
+                                label: const Text('Cancel ride'),
+                                style: OutlinedButton.styleFrom(foregroundColor: colors.error),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             OutlinedButton.icon(
                               onPressed: _sharingRide ? null : () => _shareRide(context),
