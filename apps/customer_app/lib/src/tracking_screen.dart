@@ -80,7 +80,13 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
   void initState() {
     super.initState();
     _ensureRideChangesSubscription();
-    unawaited(_refresh());
+    unawaited(_refresh().then((_) {
+      if (mounted &&
+          const {'requested', 'searching', 'offered'}.contains(_ride?['status'])) {
+        // Resume dispatch immediately after restoring an in-progress search.
+        unawaited(_retryExpiredDispatchOffers());
+      }
+    }));
     // Realtime is the primary update path. This slower poll repairs missed
     // events after a short connection interruption or app resume.
     _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
