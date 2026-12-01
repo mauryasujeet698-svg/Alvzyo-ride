@@ -580,7 +580,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         body: {..._request('book'), 'idempotencyKey': key},
       );
       final data = Map<String, dynamic>.from(response.data as Map);
-      if (mounted) setState(() {
+      if (!mounted) return;
+      setState(() {
         _booking = Map<String, dynamic>.from(data['ride'] as Map);
         _sharedAuto = data['shared_auto'] is Map
             ? Map<String, dynamic>.from(data['shared_auto'] as Map)
@@ -588,6 +589,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _pickupOtp = data['pickup_otp']?.toString();
       });
     });
+    final rideId = _booking?['id']?.toString();
+    if (mounted && rideId != null && rideId.isNotEmpty) {
+      context.push('/ride/' + Uri.encodeComponent(rideId));
+    }
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -961,15 +966,25 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                           Builder(
                             builder: (context) {
                               final available = ((_quote!['availability'] as Map?)?['available_count'] as num?)?.toInt() ?? 0;
-                              return FilledButton(
-                                onPressed: _busy
-                                    ? null
-                                    : available > 0
-                                        ? _bookRide
-                                        : _getQuote,
-                                child: Text(available > 0
-                                    ? 'Confirm booking'
-                                    : 'Search for this vehicle again'),
+                              final selectedCategory = _categories.firstWhere(
+                                (item) => (item['id'] as num).toInt() == _categoryId,
+                                orElse: () => {'name': 'Ride'},
+                              );
+                              final selectedName = _rideMode == 'shared_auto'
+                                  ? 'Shared Auto'
+                                  : selectedCategory['name'].toString();
+                              return SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : available > 0
+                                          ? _bookRide
+                                          : _getQuote,
+                                  child: Text(available > 0
+                                      ? 'Book $selectedName'
+                                      : 'Search for $selectedName again'),
+                                ),
                               );
                             },
                           ),
