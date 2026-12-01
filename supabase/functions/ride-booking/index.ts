@@ -211,7 +211,7 @@ Deno.serve(async (req: Request) => {
       return error(400, "RIDE_REQUIRED", "A valid rideId is required");
     }
     const { data: ride, error: rideError } = await db.from("rides")
-      .select("id,status,driver_id,pincode_id")
+      .select("id,status,driver_id,pincode_id,created_at")
       .eq("id", rideId)
       .eq("customer_id", user.id)
       .maybeSingle();
@@ -219,6 +219,32 @@ Deno.serve(async (req: Request) => {
     if (!ride) return error(404, "RIDE_NOT_FOUND", "Ride not found");
     if (ride.driver_id || !["requested", "searching", "offered"].includes(String(ride.status))) {
       return reply(200, { status: ride.status, dispatch: "not_needed" });
+    }
+
+    // Keep customer searches bounded to five minutes. The persisted ride row
+    // is the source of truth when the app is closed and later reopened.
+    const requestedAt = Date.parse(String(ride.created_at ?? ""));
+    if (!Number.isFinite(requestedAt) || Date.now() - requestedAt >= 5 * 60 * 1000) {
+      const { data: closedRide, error: closeError } = await db.from("rides")
+        .update({ status: "no_driver_found" })
+        .eq("id", rideId)
+        .eq("customer_id", user.id)
+        .is("driver_id", null)
+        .in("status", ["requested", "searching", "offered"])
+        .select("id")
+        .maybeSingle();
+      if (closeError) return error(500, "DISPATCH_TIMEOUT_FAILED", "The ride search could not be closed safely");
+      if (closedRide) {
+        await db.from("ride_events").insert({
+          ride_id: rideId,
+          actor_user_id: user.id,
+          event_type: "dispatch_timeout",
+          previous_status: ride.status,
+          new_status: "no_driver_found",
+          details: { search_limit_seconds: 300 },
+        });
+      }
+      return reply(200, { status: closedRide ? "no_driver_found" : ride.status, search_expired: true });
     }
 
     const { data: pendingOffers, error: pendingError } = await db.from("ride_offers")
