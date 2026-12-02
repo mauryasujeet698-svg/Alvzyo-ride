@@ -406,21 +406,6 @@ Deno.serve(async (req: Request) => {
       return response(before ? 200 : 201, { pincode: data, requires_commercial_configuration: true });
     }
 
-    if (action === "set_pincode_boundary") {
-      const pincodeId = Number(body.pincodeId);
-      const boundary = body.geojson;
-      if (!Number.isSafeInteger(pincodeId) || !boundary || typeof boundary !== "object") {
-        return fail(400, "A valid pincodeId and GeoJSON Polygon or MultiPolygon are required");
-      }
-      const { data, error } = await admin.rpc("admin_set_pincode_boundary", {
-        p_actor: user.id,
-        p_pincode_id: pincodeId,
-        p_geojson: boundary,
-      });
-      if (error) return fail(400, error.message);
-      return response(200, { pincode_boundary: data });
-    }
-
     if (action === "set_pincode_active") {
       const pincodeId = Number(body.pincodeId);
       const isActive = body.isActive;
@@ -429,9 +414,8 @@ Deno.serve(async (req: Request) => {
       if (!before) return fail(404, "Pincode not found");
       if (isActive) {
         const { data: pin } = await admin.from("service_area_pincodes")
-          .select("id,boundary,service_area_id,service_areas!inner(is_active)")
+          .select("id,service_area_id,service_areas!inner(is_active)")
           .eq("id", pincodeId).maybeSingle();
-        if (!pin?.boundary) return fail(409, "Set an operations-verified GeoJSON boundary before activating this pincode");
         const area = pin.service_areas as unknown as { is_active?: boolean } | null;
         if (area?.is_active !== true) return fail(409, "Activate the parent service area before activating this pincode");
         const now = new Date().toISOString();
