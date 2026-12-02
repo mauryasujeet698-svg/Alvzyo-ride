@@ -694,6 +694,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              Text('Ride offers', style: Theme.of(context).textTheme.titleLarge),
+                            StreamBuilder<List<Map<String, dynamic>>>(
+                              stream: offers,
+                              builder: (context, offerSnapshot) {
+                                final rows = (offerSnapshot.data ?? [])
+                                    .where((row) => row['status'] == 'pending' &&
+                                        DateTime.tryParse(row['expires_at'].toString())?.isAfter(DateTime.now()) == true)
+                                    .toList();
+                                for (final row in rows) {
+                                  final offerId = row['id'].toString();
+                                  if (_seenOfferIds.add(offerId)) {
+                                    unawaited(SystemSound.play(SystemSoundType.alert));
+                                  }
+                                }
+                                if (offerSnapshot.hasError) return Text('Offer updates unavailable: ${offerSnapshot.error}');
+                                if (!offerSnapshot.hasData) return const LinearProgressIndicator();
+                                if (rows.isEmpty) return const Text('No active ride offers.');
+                                return Column(children: rows.map(_offerCard).toList());
+                              },
+                            ),
+              
+              const SizedBox(height: 16),
               _captainMap(height: 290),
               const SizedBox(height: 12),
               _availabilityCard(),
@@ -703,26 +725,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 Text(_message!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ],
               const SizedBox(height: 20),
-              Text('Ride offers', style: Theme.of(context).textTheme.titleLarge),
-              StreamBuilder<List<Map<String, dynamic>>>(
-                stream: offers,
-                builder: (context, offerSnapshot) {
-                  final rows = (offerSnapshot.data ?? [])
-                      .where((row) => row['status'] == 'pending' &&
-                          DateTime.tryParse(row['expires_at'].toString())?.isAfter(DateTime.now()) == true)
-                      .toList();
-                  for (final row in rows) {
-                    final offerId = row['id'].toString();
-                    if (_seenOfferIds.add(offerId)) {
-                      unawaited(SystemSound.play(SystemSoundType.alert));
-                    }
-                  }
-                  if (offerSnapshot.hasError) return Text('Offer updates unavailable: ${offerSnapshot.error}');
-                  if (!offerSnapshot.hasData) return const LinearProgressIndicator();
-                  if (rows.isEmpty) return const Text('No active ride offers.');
-                  return Column(children: rows.map(_offerCard).toList());
-                },
-              ),
               const SizedBox(height: 20),
               Text('Next rides near your destination', style: Theme.of(context).textTheme.titleLarge),
               StreamBuilder<List<Map<String, dynamic>>>(
