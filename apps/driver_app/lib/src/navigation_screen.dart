@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:quick_ride_maps/quick_ride_maps.dart';
@@ -41,6 +43,8 @@ class _DriverRideNavigationScreenState
   int _mapRecenterSignal = 0;
   bool _routeRequestInFlight = false;
   bool _arrived = false;
+  bool _arrivalTransitionInFlight = false;
+  String? _customerPhone;
   bool _finishing = false;
   bool _voiceGuidanceEnabled = true;
   String? _lastAnnouncedInstruction;
@@ -91,6 +95,7 @@ class _DriverRideNavigationScreenState
       final payload = Map<String, dynamic>.from(response as Map);
       final ride = Map<String, dynamic>.from(payload['ride'] as Map);
       final status = ride['status']?.toString() ?? '';
+      _customerPhone = ride['customer_phone']?.toString();
 
       if (status == 'arrived') {
         if (!mounted) return;
@@ -179,13 +184,17 @@ class _DriverRideNavigationScreenState
       (position.longitude as num).toDouble(),
     );
     final previousInstruction = _instruction;
+    final distanceToTarget = _distanceMeters(next, _targetPosition!);
     setState(() {
       _currentPosition = next;
       _updateCurrentInstruction();
-      if (_distanceMeters(next, _targetPosition!) <= 40) {
+      if (!_navigatingToDestination && distanceToTarget <= 50) {
         _arrived = true;
       }
     });
+    if (!_navigatingToDestination && distanceToTarget <= 50) {
+      unawaited(_markPickupArrival());
+    }
     if (_instruction != null && _instruction != previousInstruction) {
       unawaited(_announceInstruction(_instruction!));
     }
@@ -199,6 +208,49 @@ class _DriverRideNavigationScreenState
     if (!_arrived && (moved || elapsed)) {
       unawaited(_loadRoute());
     }
+  }
+
+  Future<void> _markPickupArrival() async {
+    if (_arrivalTransitionInFlight || _status == 'arrived' || _navigatingToDestination) return;
+    _arrivalTransitionInFlight = true;
+    try {
+      if (_status == 'accepted') {
+        final arriving = await QuickRideBackend.invoke(
+          'driver-ride-actions',
+          body: {'action': 'arriving', 'rideId': widget.rideId},
+        );
+        final arrivingData = Map<String, dynamic>.from(arriving.data as Map);
+        if (arrivingData['result'] is Map &&
+            (arrivingData['result'] as Map)['ok'] != true) {
+          throw StateError('Could not update driver arrival status.');
+        }
+      }
+      final response = await QuickRideBackend.invoke(
+        'driver-ride-actions',
+        body: {'action': 'arrived', 'rideId': widget.rideId},
+      );
+      final data = Map<String, dynamic>.from(response.data as Map);
+      if (data['result'] is Map && (data['result'] as Map)['ok'] != true) {
+        throw StateError('Arrival update was rejected.');
+      }
+      if (mounted) setState(() => _status = 'arrived');
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'You are near the pickup, but arrival could not be confirmed. Please retry.');
+      }
+    } finally {
+      _arrivalTransitionInFlight = false;
+    }
+  }
+
+  Future<void> _callCustomer() async {
+    final phone = _customerPhone?.trim() ?? '';
+    if (phone.isEmpty) {
+      if (mounted) setState(() => _error = 'Customer phone number is not available.');
+      return;
+    }
+    final opened = await launchUrl(Uri(scheme: 'tel', path: phone));
+    if (!opened && mounted) setState(() => _error = 'Could not open the phone dialer.');
   }
 
   Future<void> _loadRoute({bool force = false}) async {
@@ -296,7 +348,7 @@ class _DriverRideNavigationScreenState
     if (_finishing) return;
     setState(() => _finishing = true);
     await _locationSubscription?.cancel();
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) context.go('/');
   }
 
   String _formatDistance(double? meters) {
@@ -324,6 +376,11 @@ class _DriverRideNavigationScreenState
 
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back to ride controls',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: _finishing ? null : _finishNavigation,
+        ),
         title: Text(_arrived ? 'Route destination reached' : targetLabel),
         actions: [
           IconButton(
@@ -468,9 +525,17 @@ class _DriverRideNavigationScreenState
                 ],
               ),
               const SizedBox(height: 12),
+              if (_customerPhone != null && _customerPhone!.trim().isNotEmpty) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _callCustomer,
+                  icon: const Icon(Icons.call_outlined),
+                  label: const Text('Call customer'),
+                ),
+              ],
               OutlinedButton.icon(
                 onPressed: _finishing ? null : _finishNavigation,
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.arrow_back_rounded),
                 label: const Text('Return to ride controls'),
               ),
             ],
