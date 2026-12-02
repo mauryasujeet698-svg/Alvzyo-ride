@@ -280,6 +280,7 @@ class QuickRideMapView extends StatefulWidget {
     this.currentPosition, this.cameraTarget, this.pickup, this.destination,
     this.routePoints = const [], this.onMapCreated, this.onTap,
     this.followCurrentPosition = false, this.navigationCamera = false,
+    this.vehicleMarker = false,
     this.recenterSignal = 0, this.fitRouteBottomInset = 300,
     this.userAgentPackageName = 'com.alvzyo.ride.customer',
   });
@@ -295,6 +296,7 @@ class QuickRideMapView extends StatefulWidget {
   final ValueChanged<LatLng>? onTap;
   final bool followCurrentPosition;
   final bool navigationCamera;
+  final bool vehicleMarker;
   final int recenterSignal;
   final double fitRouteBottomInset;
   final String userAgentPackageName;
@@ -340,8 +342,25 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
     }
     final current = widget.showUserLocation ? widget.currentPosition : null;
     if (current != null) {
-      add(LatLng(current.latitude + 0.00010, current.longitude), const Color(0xFF159B65), 16);
-      add(current, const Color(0xFF2463EB), 12);
+      if (widget.vehicleMarker) {
+        result.add(fm.Marker(
+          point: current,
+          width: 46,
+          height: 46,
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF145A78),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 3),
+              boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 6)],
+            ),
+            child: const Icon(Icons.directions_car_filled_rounded, color: Colors.white, size: 25),
+          ),
+        ));
+      } else {
+        add(LatLng(current.latitude + 0.00010, current.longitude), const Color(0xFF159B65), 16);
+        add(current, const Color(0xFF2463EB), 12);
+      }
     }
     final pickup = widget.pickup;
     if (pickup != null && (current == null || pickup != current)) {
