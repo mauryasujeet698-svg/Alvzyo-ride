@@ -1344,14 +1344,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               ),
             ],
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : () => _openEmergencyDialer(id),
-              icon: const Icon(Icons.call_rounded),
-              label: const Text('Emergency · Call 112'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.error,
+            if (status != 'cancelled')
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _openEmergencyDialer(id),
+                icon: const Icon(Icons.call_rounded),
+                label: const Text('Emergency · Call 112'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
               ),
-            ),
             if (['accepted', 'driver_arriving', 'arrived'].contains(status))
               TextButton(
                 onPressed: _busy ? null : () => _transition('cancel', id),
