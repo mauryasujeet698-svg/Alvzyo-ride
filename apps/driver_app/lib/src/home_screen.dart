@@ -747,9 +747,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 builder: (context, rideSnapshot) {
                   if (rideSnapshot.hasError) return Text('Ride status unavailable: ${rideSnapshot.error}');
                   if (!rideSnapshot.hasData) return const LinearProgressIndicator();
-                  final active = rideSnapshot.data!.where((row) => [
-                    'accepted', 'driver_arriving', 'arrived', 'in_progress',
-                  ].contains(row['status'])).toList();
+                  final active = rideSnapshot.data!.where((row) {
+                    final status = row['status']?.toString();
+                    if (const {'accepted', 'driver_arriving', 'arrived', 'in_progress'}.contains(status)) return true;
+                    if (status == 'cancelled') {
+                      final cancelledAt = DateTime.tryParse(row['cancelled_at']?.toString() ?? '');
+                      return cancelledAt != null && DateTime.now().difference(cancelledAt.toLocal()) < const Duration(minutes: 10);
+                    }
+                    return false;
+                  }).toList();
                   if (active.isEmpty) return const Text('No active ride.');
                   final sharedTripIds = active
                       .where((row) => row['shared_auto_trip_id'] != null)
@@ -1287,6 +1293,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           children: [
             Text('Ride ' + id, style: Theme.of(context).textTheme.titleMedium),
             Text('Status: ' + status.replaceAll('_', ' ')),
+            if (status == 'cancelled')
+              const ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.info_outline_rounded),
+                title: Text('This ride was cancelled.'),
+                subtitle: Text('The ride has been removed from your active work.'),
+              ),
             if (ride['pickup_address'] != null) Text('Pickup: ' + ride['pickup_address'].toString()),
             if (ride['destination_address'] != null) Text('Destination: ' + ride['destination_address'].toString()),
             const SizedBox(height: 8),
