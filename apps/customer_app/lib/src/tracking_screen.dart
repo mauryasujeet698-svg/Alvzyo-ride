@@ -631,7 +631,8 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
             if (Navigator.of(context).canPop()) {
               context.pop();
             } else {
-              context.go('/');
+              // Do not land on home, where active-ride recovery can reopen tracking.
+              context.go('/book');
             }
           },
         ),
