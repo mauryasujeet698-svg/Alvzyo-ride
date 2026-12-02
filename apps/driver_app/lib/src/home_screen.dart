@@ -14,7 +14,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class DriverHomeScreen extends StatefulWidget {
-  const DriverHomeScreen({super.key});
+  const DriverHomeScreen({super.key, this.suppressAutoRestore = false});
+  final bool suppressAutoRestore;
   @override
   State<DriverHomeScreen> createState() => _DriverHomeScreenState();
 }
@@ -88,7 +89,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   String? _restoredRideId;
 
   Future<void> _restoreActiveDriverRide() async {
-    if (_restoringActiveRide || !QuickRideBackend.isInitialized) return;
+    if (widget.suppressAutoRestore || _restoringActiveRide || !QuickRideBackend.isInitialized) return;
     final user = QuickRideAuth.currentUser;
     if (user == null) return;
     _restoringActiveRide = true;
