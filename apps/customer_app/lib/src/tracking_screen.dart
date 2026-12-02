@@ -858,6 +858,22 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
                                 ),
                               ),
                             ),
+                            if ((driver['phone']?.toString() ?? '').trim().isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              FilledButton.icon(
+                                onPressed: () async {
+                                  final phone = driver['phone'].toString().trim();
+                                  final opened = await launchUrl(Uri(scheme: 'tel', path: phone));
+                                  if (!opened && context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Could not open the phone dialer.')),
+                                    );
+                                  }
+                                },
+                                icon: const Icon(Icons.call_rounded),
+                                label: const Text('Call driver'),
+                              ),
+                            ],
                           ] else if (_active) ...[
                             const SizedBox(height: 12),
                             const Card(
