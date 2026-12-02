@@ -89,6 +89,12 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
       QuickRideDriverApp.router.go('/offer/${Uri.encodeComponent(offerId)}');
       return;
     }
+    if (data['type'] == 'ride_chain_offer') {
+      // The chain offer is shown in the Driver home "Next rides" section;
+      // keep the current passenger's navigation untouched.
+      QuickRideDriverApp.router.go('/');
+      return;
+    }
     final rideId = data['ride_id'];
     if (rideId is String && rideId.isNotEmpty) {
       QuickRideDriverApp.router.go(
