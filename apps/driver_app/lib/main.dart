@@ -174,7 +174,12 @@ class QuickRideDriverApp extends StatelessWidget {
   const QuickRideDriverApp({super.key});
 
   static final router = GoRouter(routes: [
-    GoRoute(path: '/', builder: (_, __) => const DriverHomeScreen()),
+    GoRoute(
+      path: '/',
+      builder: (_, state) => DriverHomeScreen(
+        suppressAutoRestore: state.uri.queryParameters['rideControls'] == '1',
+      ),
+    ),
     GoRoute(
       path: '/section/:section',
       builder: (_, state) => DriverSectionScreen(
