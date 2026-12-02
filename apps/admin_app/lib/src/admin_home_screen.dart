@@ -21,7 +21,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   final pin = TextEditingController();
   final subscriptionAmount = TextEditingController(text: '0');
   final commissionPercent = TextEditingController(text: '0');
-  final boundaryJson = TextEditingController();
   final categoryCode = TextEditingController();
   final categoryName = TextEditingController();
   final baseFare = TextEditingController();
@@ -66,7 +65,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     pin.dispose();
     subscriptionAmount.dispose();
     commissionPercent.dispose();
-    boundaryJson.dispose();
     categoryCode.dispose();
     categoryName.dispose();
     baseFare.dispose();
@@ -430,20 +428,11 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       }
       await call('configure_commercial', config);
 
-      final rawBoundary = boundaryJson.text.trim();
-      if (rawBoundary.isNotEmpty) {
-        await call('set_pincode_boundary', {
-          'pincodeId': pincodeId,
-          'geojson': jsonDecode(rawBoundary),
-        });
-      }
       await loadWithoutBusy();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(
-            rawBoundary.isEmpty
-                ? 'Pincode and model saved. Add a GeoJSON boundary before activation.'
-                : 'Pincode and model saved. Activate the parent service area, then the pincode.',
+          const SnackBar(content: Text(
+            'Pincode and commercial model saved. You can activate it after enabling a vehicle category and publishing its fare.',
           )),
         );
       }
@@ -982,15 +971,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               ),
             ],
             const SizedBox(height: 8),
-            TextField(
-              controller: boundaryJson,
-              minLines: 3,
-              maxLines: 6,
-              decoration: const InputDecoration(
-                labelText: 'Verified GeoJSON Polygon or MultiPolygon boundary',
-                helperText: 'Required to activate booking service in this pincode.',
-              ),
-            ),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: busy || areas.isEmpty ? null : savePincode,
