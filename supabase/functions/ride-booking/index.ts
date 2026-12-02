@@ -863,6 +863,27 @@ Deno.serve(async (req: Request) => {
         const { data: chained, error: chainError } = await db.rpc("create_ride_chain_offer_batch", {
           p_next_ride_id: ride.id,
         });
+        if (!chainError && chained?.status === "offers_created") {
+          const { data: chainRows, error: chainRowsError } = await db.from("ride_chain_offers")
+            .select("id,driver_id")
+            .eq("next_ride_id", String(ride.id))
+            .eq("status", "offered")
+            .gt("expires_at", new Date().toISOString());
+          if (!chainRowsError) {
+            for (const chainOffer of chainRows ?? []) {
+              await notifyUsers(
+                url, serviceKey, [String(chainOffer.driver_id)], "driver",
+                "Next ride available near your destination",
+                "A customer has booked a ride near your current destination. You can review it without interrupting your active trip.",
+                {
+                  type: "ride_chain_offer",
+                  chain_offer_id: String(chainOffer.id),
+                  ride_id: String(ride.id),
+                },
+              );
+            }
+          }
+        }
         dispatch = {
           ...outcome,
           chain_dispatch: chainError ? { status: "unavailable" } : chained,
