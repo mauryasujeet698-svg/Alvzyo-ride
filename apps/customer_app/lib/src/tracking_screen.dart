@@ -666,6 +666,7 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
                             initialZoom: _position(ride['pickup']) == null ? 4.5 : 14,
                             showUserLocation: false,
                             currentPosition: _position(location),
+                            vehicleMarker: driver != null && location != null,
                             pickup: _position(ride['pickup']),
                             destination: _position(ride['destination']),
                             routePoints: _routePoints,
