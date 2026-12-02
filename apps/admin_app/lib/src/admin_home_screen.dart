@@ -19,8 +19,8 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   final city = TextEditingController();
   final state = TextEditingController();
   final pin = TextEditingController();
-  final subscriptionAmount = TextEditingController();
-  final commissionPercent = TextEditingController();
+  final subscriptionAmount = TextEditingController(text: '0');
+  final commissionPercent = TextEditingController(text: '0');
   final boundaryJson = TextEditingController();
   final categoryCode = TextEditingController();
   final categoryName = TextEditingController();
