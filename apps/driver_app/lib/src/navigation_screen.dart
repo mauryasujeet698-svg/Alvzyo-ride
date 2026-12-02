@@ -577,9 +577,17 @@ class _DriverRideNavigationScreenState
                 ),
                 const SizedBox(height: 8),
                 Text(subtitle, textAlign: TextAlign.center),
+                if (_customerPhone != null && _customerPhone!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  OutlinedButton.icon(
+                    onPressed: _callCustomer,
+                    icon: const Icon(Icons.call_outlined),
+                    label: const Text('Call customer'),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: _finishNavigation,
+                  onPressed: _finishing ? null : _finishNavigation,
                   icon: const Icon(Icons.arrow_back),
                   label: const Text('Return to ride controls'),
                 ),
