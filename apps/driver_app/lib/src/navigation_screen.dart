@@ -610,9 +610,10 @@ class _DriverRideNavigationScreenState
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Back to ride'),
+              FilledButton.icon(
+                onPressed: () => context.go('/'),
+                icon: const Icon(Icons.arrow_back_rounded),
+                label: const Text('Back to ride controls'),
               ),
             ],
           ),
