@@ -376,18 +376,15 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 ),
               ),
             ),
-            if (profileIssue != null || driverIssue != null) ...[
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  dense: true,
-                  leading: Icon(Icons.info_outline_rounded, color: Theme.of(context).colorScheme.error),
-                  title: const Text('Some profile details could not be loaded'),
-                  subtitle: const Text('Your other profile and app sections remain available. Check your connection and retry.'),
-                  trailing: IconButton(tooltip: 'Retry', onPressed: () => setState(() => _data = _load()), icon: const Icon(Icons.refresh_rounded)),
+            if (profileIssue != null || driverIssue != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _data = _load()),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Refresh profile details'),
                 ),
               ),
-            ],
             const SizedBox(height: 10),
             Card(
               child: Column(
@@ -399,6 +396,75 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ListTile(leading: const Icon(Icons.directions_car_outlined), title: const Text('Vehicle'), subtitle: Text([row['vehicle_make'], row['vehicle_model']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' ').trim().isEmpty ? 'Not provided' : [row['vehicle_make'], row['vehicle_model']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' '))),
                   ListTile(leading: const Icon(Icons.confirmation_number_outlined), title: const Text('Registration'), subtitle: Text((row['vehicle_registration'] ?? 'Not provided').toString())),
                   ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Colour'), subtitle: Text((row['vehicle_color'] ?? 'Not provided').toString())),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text('Account & verification', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined),
+                    title: const Text('Documents'),
+                    subtitle: const Text('Upload and review your verification documents'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/section/documents'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text('Preferences & support', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.settings_outlined),
+                    title: const Text('Settings'),
+                    subtitle: const Text('Theme, notifications, location and account'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/section/settings'),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.support_agent_outlined),
+                    title: const Text('Help & support'),
+                    subtitle: const Text('Get help with your account or a trip'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/section/support'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text('Legal & app information', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.privacy_tip_outlined),
+                    title: const Text('Privacy policy'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/section/privacy'),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.article_outlined),
+                    title: const Text('Terms & conditions'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/section/terms'),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('About Alvzyo Driver'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/section/about'),
+                  ),
                 ],
               ),
             ),
