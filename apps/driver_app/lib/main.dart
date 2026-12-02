@@ -89,9 +89,12 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
       QuickRideDriverApp.router.go('/offer/${Uri.encodeComponent(offerId)}');
       return;
     }
-    if (data['type'] == 'ride_chain_offer' || data['type'] == 'ride_cancelled') {
-      // Next-ride offers and cancellations belong on the Driver home screen;
-      // never send a cancelled ride into active navigation.
+    if (data['type'] == 'ride_chain_offer') {
+      // Keep the current navigation route untouched; the offer is also
+      // available in the Driver home "Next rides" section.
+      return;
+    }
+    if (data['type'] == 'ride_cancelled') {
       QuickRideDriverApp.router.go('/');
       return;
     }
