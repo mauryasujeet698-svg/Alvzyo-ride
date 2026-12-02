@@ -340,7 +340,7 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
         )),
       ));
     }
-    final current = widget.showUserLocation ? widget.currentPosition : null;
+    final current = (widget.showUserLocation || widget.vehicleMarker) ? widget.currentPosition : null;
     if (current != null) {
       if (widget.vehicleMarker) {
         result.add(fm.Marker(
