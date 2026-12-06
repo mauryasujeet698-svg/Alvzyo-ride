@@ -330,4 +330,4 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-# Release workflow manually refreshed on 2026-11-29 to request a fresh signed APK build.
+# Release workflow refreshed on 2026-12-06 to build the latest Alvzyo Customer, Driver and Admin APKs.
