@@ -330,4 +330,4 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-# Release workflow refreshed on 2026-12-07 to build the updated Alvzyo Customer, Driver and Admin APKs.
+# Release workflow refreshed on 2026-12-07 after customer PIN display fix.
