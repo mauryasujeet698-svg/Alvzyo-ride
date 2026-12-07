@@ -348,7 +348,12 @@ class _DriverRideNavigationScreenState
     if (_finishing) return;
     setState(() => _finishing = true);
     await _locationSubscription?.cancel();
-    if (mounted) context.go('/?rideControls=1');
+    if (!mounted) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      GoRouter.of(context).go('/?rideControls=1');
+    }
   }
 
   String _formatDistance(double? meters) {
