@@ -521,7 +521,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       if (!mounted) return;
       setState(() {
         _serviceQuotes = results;
-        _quote = null;
+        final selected = results.where((item) =>
+          (item['category_id'] as num).toInt() == _categoryId &&
+          item['ride_mode'] == _rideMode &&
+          item['quote'] is Map).firstOrNull;
+        _quote = selected == null ? null : Map<String, dynamic>.from(selected['quote'] as Map);
         _booking = null;
         _sharedAuto = null;
         _pickupOtp = null;
