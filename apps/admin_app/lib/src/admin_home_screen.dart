@@ -414,6 +414,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       });
       final pincode = Map<String, dynamic>.from(created['pincode'] as Map);
       final pincodeId = (pincode['id'] as num).toInt();
+      selectedPincodeId = pincodeId;
       final config = <String, dynamic>{
         'pincodeId': pincodeId,
         'businessModel': model,
