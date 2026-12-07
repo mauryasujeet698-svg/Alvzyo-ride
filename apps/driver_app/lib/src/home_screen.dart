@@ -1232,9 +1232,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                               TextField(
                                 controller: _otp,
                                 keyboardType: TextInputType.number,
-                                maxLength: 6,
+                                maxLength: 4,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                 decoration: const InputDecoration(
-                                  labelText: 'This passenger’s pickup OTP',
+                                  labelText: '4-digit customer pickup PIN',
                                   counterText: '',
                                 ),
                               ),
@@ -1346,8 +1347,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               TextField(
                 controller: _otp,
                 keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(labelText: 'Customer pickup OTP', counterText: ''),
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(labelText: '4-digit customer pickup PIN', counterText: ''),
               ),
               FilledButton(
                 onPressed: _busy ? null : () => _transition('start', id),
