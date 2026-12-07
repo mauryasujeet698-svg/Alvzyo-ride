@@ -30,7 +30,7 @@ function validPoint(value: unknown): value is PointInput {
 function secureOtp(): string {
   const bytes = new Uint32Array(1);
   crypto.getRandomValues(bytes);
-  return String(bytes[0] % 1_000_000).padStart(6, "0");
+  return String(bytes[0] % 10_000).padStart(4, "0");
 }
 async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
