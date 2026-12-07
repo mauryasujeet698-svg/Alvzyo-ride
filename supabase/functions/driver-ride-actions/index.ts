@@ -565,7 +565,7 @@ Deno.serve(async (req: Request) => {
       let otpHash: string | null = null;
       if (action === "start") {
         const otp = typeof body.pickupOtp === "string" ? body.pickupOtp.trim() : "";
-        if (!/^\d{6}$/.test(otp)) return fail(400, "INVALID_OTP", "Enter the six-digit pickup OTP");
+        if (!/^\d{4}$/.test(otp)) return fail(400, "INVALID_OTP", "Enter the four-digit pickup PIN");
         otpHash = await sha256(otp);
       }
       const { data: rideBefore } = await db.from("rides").select("customer_id")
