@@ -83,12 +83,12 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       title: 'Terms and conditions',
       intro: 'These terms describe the basic conditions for using Alvzyo Driver.',
       details: [
-        'Only the verified account holder may use the Driver app to accept and complete rides.',
-        'Keep your identity, driving licence, vehicle registration and insurance information accurate and current.',
-        'Do not share your account, authentication codes or ride/customer information with unauthorized people.',
-        'Go online only when you are available, fit to drive and operating within an approved service area.',
-        'Follow traffic laws, carry valid vehicle documents and keep your vehicle roadworthy.',
-        'Never share your account, customer details, live location links or pickup PINs with unauthorized people.',
+        '1. Account ownership and permitted use: The Alvzyo Driver app may only be used by the person whose identity and driver account have been verified. You must not lend, rent, transfer or share your account with another person. Every ride accepted through your account is your responsibility.',
+        '2. Accurate documents and profile: Keep your name, contact details, driving licence, vehicle registration certificate, insurance, permits and vehicle information accurate and up to date. Inform Alvzyo when a document expires, is suspended or changes. False, altered or expired documents may result in suspension.',
+        '3. Customer privacy: We share only the information necessary to complete a ride, such as your relevant driver and vehicle details and the pickup or trip information needed by the customer. You must keep customer names, phone numbers, addresses, live locations and trip details confidential and must not copy, sell, publish or use them outside the ride.',
+        '4. Availability and location: Go online only when you are ready to accept rides, legally permitted and fit to drive. Keep location permission and a reliable network enabled while online and during an active trip. Alvzyo may use your location for service-area checks, dispatch, navigation, safety and customer tracking.',
+        '5. Safe and lawful driving: Follow all applicable traffic rules, speed limits and local laws. Keep the vehicle clean, safe and roadworthy, and carry the documents required by law. Never drive under the influence of alcohol, drugs or any substance that affects safe driving.',
+        '6. Ride requests and customer information: Review the pickup, destination, vehicle type and fare information before accepting a request. Do not ask customers to pay an undisclosed amount or move a booking outside the app. Use customer information only to fulfil the assigned ride.',
         'Confirm the pickup PIN only after reaching the pickup point and meeting the customer. Never start a trip without successful verification.',
         'Review the pickup, destination and displayed fare before accepting. Do not request an off-app fare or payment that conflicts with the displayed trip terms.',
         'Cancel only when necessary and select an accurate reason so the customer receives a clear status update.',
@@ -683,7 +683,16 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.check_circle_outline_rounded, size: 19),
+                      if (widget.section == 'terms' || widget.section == 'privacy')
+                        SizedBox(
+                          width: 26,
+                          child: Text(
+                            '${page.details.indexOf(detail) + 1}.',
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        )
+                      else
+                        const Icon(Icons.check_circle_outline_rounded, size: 19),
                       const SizedBox(width: 10),
                       Expanded(child: Text(detail)),
                     ],
