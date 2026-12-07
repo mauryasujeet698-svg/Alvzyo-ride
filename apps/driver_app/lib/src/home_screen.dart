@@ -50,6 +50,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   void initState() {
     super.initState();
     unawaited(_detectCurrentPosition());
+    if (QuickRideBackend.isInitialized && QuickRideAuth.currentUser != null) {
+      unawaited(_ensureOfflineAtStartup());
+    }
     if (QuickRideBackend.isInitialized) {
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
         if (!mounted) return;
@@ -83,6 +86,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _locationSubscription?.cancel();
     _authSubscription?.cancel();
     super.dispose();
+  }
+
+  Future<void> _ensureOfflineAtStartup() async {
+    final user = QuickRideAuth.currentUser;
+    if (user == null || !QuickRideBackend.isInitialized) return;
+    try {
+      final active = await QuickRideBackend.client.from('rides')
+          .select('id').eq('driver_id', user.id)
+          .inFilter('status', ['accepted', 'driver_arriving', 'arrived', 'in_progress'])
+          .limit(1);
+      if (active.isNotEmpty) return;
+      await _invoke('set_offline');
+      if (mounted) setState(() { _online = false; _activePincodeLabel = ''; });
+    } catch (error) {
+      debugPrint('Could not reset driver availability at startup (${error.runtimeType}).');
+    }
   }
 
   bool _restoringActiveRide = false;
@@ -678,7 +697,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Alvzyo Driver'),
+        title: const Text(''),
+        actions: [
+          IconButton(tooltip: 'Profile', onPressed: () => context.push('/section/profile'), icon: const Icon(Icons.account_circle_outlined)),
+        ],
       ),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: profile,
@@ -695,8 +717,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text('Ride offers', style: Theme.of(context).textTheme.titleLarge),
-                            StreamBuilder<List<Map<String, dynamic>>>(
+              StreamBuilder<List<Map<String, dynamic>>>(
                               stream: offers,
                               builder: (context, offerSnapshot) {
                                 final rows = (offerSnapshot.data ?? [])
@@ -716,8 +737,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                               },
                             ),
               
-              const SizedBox(height: 16),
               _captainMap(height: 290),
+              const SizedBox(height: 12),
               const SizedBox(height: 12),
               _availabilityCard(),
               const SizedBox(height: 12),
