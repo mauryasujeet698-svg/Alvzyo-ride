@@ -69,6 +69,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           _locationSubscription = null;
           _online = false;
           _documents = [];
+          _polledOffers.clear();
+          _offerPollReady = false;
         } else {
           _loadCategories();
           _loadDocuments();
@@ -752,7 +754,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                     unawaited(SystemSound.play(SystemSoundType.alert));
                                   }
                                 }
-                                if (offerSnapshot.hasError) return Text('Offer updates unavailable: ${offerSnapshot.error}');
+                                if (offerSnapshot.hasError && !_offerPollReady) return Text('Offer updates unavailable: ${offerSnapshot.error}');
                                 if (!offerSnapshot.hasData && !_offerPollReady) return const LinearProgressIndicator();
                                 if (rows.isEmpty) return const Text('No active ride offers.');
                                 return Column(children: rows.map(_offerCard).toList());
