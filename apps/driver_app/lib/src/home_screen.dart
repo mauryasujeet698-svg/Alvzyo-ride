@@ -748,7 +748,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                   }
                                 }
                                 if (offerSnapshot.hasError) return Text('Offer updates unavailable: ${offerSnapshot.error}');
-                                if (!offerSnapshot.hasData) return const LinearProgressIndicator();
+                                if (!offerSnapshot.hasData && !_offerPollReady) return const LinearProgressIndicator();
                                 if (rows.isEmpty) return const Text('No active ride offers.');
                                 return Column(children: rows.map(_offerCard).toList());
                               },
