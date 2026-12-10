@@ -68,7 +68,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   List<Map<String, dynamic>> _serviceQuotes = [];
   Map<String, dynamic>? _booking;
   Map<String, dynamic>? _sharedAuto;
-  String? _pickupOtp;
   List<LatLng> _previewRoutePoints = const [];
   bool _loadingPreviewRoute = false;
   int _mapRecenterSignal = 0;
@@ -590,7 +589,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _sharedAuto = data['shared_auto'] is Map
             ? Map<String, dynamic>.from(data['shared_auto'] as Map)
             : null;
-        _pickupOtp = data['pickup_otp']?.toString();
       });
     });
     final rideId = _booking?['id']?.toString();
