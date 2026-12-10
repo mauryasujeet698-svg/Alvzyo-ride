@@ -893,6 +893,15 @@ Deno.serve(async (req: Request) => {
 
     let otpForCustomer: string | undefined;
     if (bookingResult.created === true) {
+      const { error: pinSaveError } = await db.from("ride_pickup_pin_secrets").upsert({
+        ride_id: ride.id,
+        customer_id: user.id,
+        pickup_pin: otp,
+      }, { onConflict: "ride_id" });
+      if (pinSaveError) {
+        console.error("Could not persist customer pickup PIN", pinSaveError.message);
+        return error(500, "PICKUP_PIN_SAVE_FAILED", "The pickup PIN could not be saved. Please retry opening your ride.");
+      }
       await notifyOfferedDrivers(db, url, serviceKey, String(ride.id));
       otpForCustomer = otp;
     } else if (["requested", "searching", "offered"].includes(String(ride.status))) {
@@ -901,7 +910,18 @@ Deno.serve(async (req: Request) => {
         p_ride_id: ride.id,
         p_otp_sha256: otpHash,
       });
-      if (!rotateError) otpForCustomer = otp;
+      if (!rotateError) {
+        const { error: pinSaveError } = await db.from("ride_pickup_pin_secrets").upsert({
+          ride_id: ride.id,
+          customer_id: user.id,
+          pickup_pin: otp,
+        }, { onConflict: "ride_id" });
+        if (pinSaveError) {
+          console.error("Could not refresh customer pickup PIN", pinSaveError.message);
+        } else {
+          otpForCustomer = otp;
+        }
+      }
     }
 
     return reply(bookingResult.created === true ? 201 : 200, {
