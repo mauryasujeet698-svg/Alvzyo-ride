@@ -55,6 +55,7 @@ begin
       WHEN r.driver_id IS NULL OR dp.user_id IS NULL THEN NULL
       ELSE jsonb_build_object(
         'name', COALESCE(NULLIF(p.full_name, ''), 'Alvzyo driver'),
+        'phone', p.phone_e164,
         'avatar_url', p.avatar_url,
         'vehicle_make', dp.vehicle_make,
         'vehicle_model', dp.vehicle_model,
