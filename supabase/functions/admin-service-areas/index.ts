@@ -402,6 +402,22 @@ Deno.serve(async (req: Request) => {
       const { error: dispatchError } = await admin.from("service_area_dispatch_configs")
         .upsert({ pincode_id: data.id }, { onConflict: "pincode_id", ignoreDuplicates: true });
       if (dispatchError) return fail(500, "Pincode saved but dispatch defaults could not be prepared");
+
+      // New pincodes inherit every currently active vehicle category so the
+      // admin can publish a dedicated fare for each vehicle immediately.
+      const { data: categories, error: categoryError } = await admin.from("vehicle_categories")
+        .select("id").eq("is_active", true);
+      if (categoryError) return fail(500, "Pincode saved but vehicle categories could not be prepared");
+      if (categories?.length) {
+        const mappings = categories.map((category: { id: number }) => ({
+          pincode_id: data.id,
+          vehicle_category_id: Number(category.id),
+          is_enabled: true,
+        }));
+        const { error: mappingError } = await admin.from("service_area_pincode_vehicles")
+          .upsert(mappings, { onConflict: "pincode_id,vehicle_category_id", ignoreDuplicates: true });
+        if (mappingError) return fail(500, "Pincode saved but vehicle categories could not be enabled");
+      }
       await audit(before ? "pincode.updated" : "pincode.created", "service_area_pincodes", String(data.id), before, data);
       return response(before ? 200 : 201, { pincode: data, requires_commercial_configuration: true });
     }
