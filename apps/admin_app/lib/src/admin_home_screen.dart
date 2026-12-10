@@ -782,7 +782,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             const Divider(height: 32),
             Text('Fare rules by service area and vehicle', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 6),
-            const Text('Publish a new effective-dated fare rule. Existing rides keep the fare snapshot they were quoted.'),
+            const Text('Each pincode can have its own fare for every vehicle category. New pincodes automatically enable all currently active vehicle types; select the pincode and vehicle below, enter the rates, then publish. Existing rides keep the fare snapshot they were quoted.'),
             DropdownButtonFormField<String>(
               initialValue: selectedAreaId,
               decoration: const InputDecoration(labelText: 'Service area'),
