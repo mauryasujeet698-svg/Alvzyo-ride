@@ -792,6 +792,7 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
                           ],
                           if (_error != null) ...[
                             const SizedBox(height: 8),
+                            Text(_error!, style: TextStyle(color: colors.error)),
                           ],
                           if (_routeDistanceMeters != null) ...[
                             const SizedBox(height: 12),
