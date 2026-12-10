@@ -577,7 +577,16 @@ Deno.serve(async (req: Request) => {
         p_otp_sha256: otpHash,
       });
       if (error) return fail(409, "RIDE_TRANSITION_FAILED", error.message);
-      if (data?.ok !== true) return fail(409, String(data?.code ?? "RIDE_TRANSITION_REJECTED"), "The ride cannot move to this status");
+      if (data?.ok !== true) {
+        const code = String(data?.code ?? "RIDE_TRANSITION_REJECTED");
+        if (action === "start" && code === "OTP_INVALID") {
+          return fail(409, "OTP_INVALID", "Wrong pickup PIN. Please check the PIN with the customer and try again.");
+        }
+        if (action === "start" && code === "OTP_RATE_LIMIT") {
+          return fail(429, "OTP_RATE_LIMIT", "Too many incorrect PIN attempts. Please contact support.");
+        }
+        return fail(409, code, "The ride cannot move to this status");
+      }
       if (rideBefore?.customer_id) {
         const eventMessages: Record<string, { title: string; body: string }> = {
           arriving: { title: "Your driver is on the way", body: "Your Quick-Ride driver is heading to the pickup point." },
