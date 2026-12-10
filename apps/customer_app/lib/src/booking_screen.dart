@@ -595,39 +595,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
     final rideId = _booking?['id']?.toString();
     if (mounted && rideId != null && rideId.isNotEmpty) {
-      final pin = _pickupOtp;
-      if (pin != null && pin.length == 4) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Your ride confirmation PIN'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Share this four-digit PIN with your driver only after the driver reaches your pickup point.'),
-                const SizedBox(height: 14),
-                SelectableText(
-                  pin,
-                  style: Theme.of(dialogContext).textTheme.displaySmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 8,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text('Do not share this PIN over a phone call or before meeting your driver.'),
-              ],
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Continue to ride tracking'),
-              ),
-            ],
-          ),
-        );
-      }
-      if (mounted) context.push('/ride/' + Uri.encodeComponent(rideId));
+      context.push('/ride/' + Uri.encodeComponent(rideId));
     }
   }
 
