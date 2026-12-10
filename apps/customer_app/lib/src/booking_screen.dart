@@ -1050,12 +1050,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               Text('Shared trip status: ' + _sharedAuto!['status'].toString().replaceAll('_', ' ')),
                           ],
                           Text('Status: ' + _booking!['status'].toString()),
-                          if (_pickupOtp != null) ...[
-                            const SizedBox(height: 8),
-                            Text('Pickup OTP: ' + _pickupOtp!,
-                                style: Theme.of(context).textTheme.headlineSmall),
-                            const Text('Share this code with your driver when you are ready to start the trip.'),
-                          ],
                         ],
                       ),
                     ),
