@@ -763,37 +763,7 @@ class _CustomerRideTrackingScreenState extends State<CustomerRideTrackingScreen>
                             ),
                           ),
                           if (ride['pickup_pin'] is String &&
-                              RegExp(r'^\d{4}$').hasMatch(ride['pickup_pin'].toString()) &&
-                              const {'requested', 'searching', 'offered', 'accepted', 'driver_arriving', 'arrived'}.contains(ride['status'])) ...[
-                            const SizedBox(height: 12),
-                            Card(
-                              color: colors.primaryContainer,
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(children: [
-                                      Icon(Icons.lock_outline, color: colors.onPrimaryContainer),
-                                      const SizedBox(width: 8),
-                                      Expanded(child: Text('Your 4-digit pickup PIN',
-                                        style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colors.onPrimaryContainer, fontWeight: FontWeight.w800))),
-                                    ]),
-                                    const SizedBox(height: 8),
-                                    Center(child: SelectableText(ride['pickup_pin'].toString(),
-                                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(color: colors.onPrimaryContainer, fontWeight: FontWeight.w900, letterSpacing: 8))),
-                                    const SizedBox(height: 6),
-                                    Text('Share this PIN with your driver only when they are at your pickup point and you are ready to board.',
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                          if (_error != null) ...[
-                            const SizedBox(height: 8),
-                            Text(_error!, style: TextStyle(color: colors.error)),
-                          ],
+                              RegExp(r'^\d{4}
                           if (_routeDistanceMeters != null) ...[
                             const SizedBox(height: 12),
                             Card(
@@ -1095,8 +1065,7 @@ class _RouteDetail extends StatelessWidget {
       );
 }
 ).hasMatch(ride['pickup_pin'].toString()) &&
-                              const {'requested', 'searching', 'offered', 'accepted', 'driver_arriving', 'arrived'}
-                                  .contains(ride['status'])) ...[
+                              const {'requested', 'searching', 'offered', 'accepted', 'driver_arriving', 'arrived'}.contains(ride['status'])) ...[
                             const SizedBox(height: 12),
                             Card(
                               color: colors.primaryContainer,
@@ -1105,35 +1074,18 @@ class _RouteDetail extends StatelessWidget {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
-                                      children: [
-                                        Icon(Icons.lock_outline, color: colors.onPrimaryContainer),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text('Your 4-digit pickup PIN',
-                                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                              color: colors.onPrimaryContainer,
-                                              fontWeight: FontWeight.w800,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                    Row(children: [
+                                      Icon(Icons.lock_outline, color: colors.onPrimaryContainer),
+                                      const SizedBox(width: 8),
+                                      Expanded(child: Text('Your 4-digit pickup PIN',
+                                        style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colors.onPrimaryContainer, fontWeight: FontWeight.w800))),
+                                    ]),
                                     const SizedBox(height: 8),
-                                    Center(
-                                      child: SelectableText(
-                                        ride['pickup_pin'].toString(),
-                                        style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                                          color: colors.onPrimaryContainer,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 8,
-                                        ),
-                                      ),
-                                    ),
+                                    Center(child: SelectableText(ride['pickup_pin'].toString(),
+                                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(color: colors.onPrimaryContainer, fontWeight: FontWeight.w900, letterSpacing: 8))),
                                     const SizedBox(height: 6),
                                     Text('Share this PIN with your driver only when they are at your pickup point and you are ready to board.',
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer),
-                                    ),
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer)),
                                   ],
                                 ),
                               ),
