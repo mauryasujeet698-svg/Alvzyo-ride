@@ -45,11 +45,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   final Map<String, DateTime?> _documentExpiryDates = {};
   final Set<String> _seenOfferIds = <String>{};
   final Map<String, Future<Map<String, dynamic>>> _offerDetailsCache = {};
+  final List<Map<String, dynamic>> _polledOffers = [];
+  bool _offerPollReady = false;
+  Timer? _offerPollTimer;
 
   @override
   void initState() {
     super.initState();
     unawaited(_detectCurrentPosition());
+    _offerPollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      unawaited(_pollPendingOffers());
+    });
+    if (QuickRideAuth.currentUser != null) unawaited(_pollPendingOffers());
     if (QuickRideBackend.isInitialized && QuickRideAuth.currentUser != null) {
       unawaited(_ensureOfflineAtStartup());
     }
@@ -65,6 +72,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         } else {
           _loadCategories();
           _loadDocuments();
+          unawaited(_pollPendingOffers());
           unawaited(_restoreActiveDriverRide());
         }
       });
@@ -85,7 +93,39 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _otp.dispose();
     _locationSubscription?.cancel();
     _authSubscription?.cancel();
+    _offerPollTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _pollPendingOffers() async {
+    final user = QuickRideAuth.currentUser;
+    if (user == null || !QuickRideBackend.isInitialized) return;
+    try {
+      final rows = await QuickRideBackend.client
+          .from('ride_offers')
+          .select()
+          .eq('driver_id', user.id)
+          .eq('status', 'pending')
+          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+          .order('created_at', ascending: false)
+          .limit(20);
+      if (!mounted) return;
+      final fresh = rows.map((row) => Map<String, dynamic>.from(row)).toList();
+      for (final row in fresh) {
+        final offerId = row['id'].toString();
+        if (_seenOfferIds.add(offerId)) {
+          unawaited(SystemSound.play(SystemSoundType.alert));
+        }
+      }
+      setState(() {
+        _polledOffers
+          ..clear()
+          ..addAll(fresh);
+        _offerPollReady = true;
+      });
+    } catch (error) {
+      debugPrint('Pending ride-offer refresh failed (' + error.runtimeType.toString() + ').');
+    }
   }
 
   Future<void> _ensureOfflineAtStartup() async {
@@ -516,11 +556,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               QuickRideMapView(
                 userAgentPackageName: 'com.alvzyo.ride.driver',
                 key: const ValueKey('alvzyo-driver-map'),
-                initialCenter: _currentPosition ?? const LatLng(20.5937, 78.9629),
-                initialZoom: _currentPosition == null ? 4.5 : 15.5,
+                initialCenter: _currentPosition ?? const LatLng(25.45, 81.85),
+                initialZoom: 13.5,
                 currentPosition: _currentPosition,
-                followCurrentPosition: true,
-                navigationCamera: true,
+                cameraTarget: _currentPosition,
+                followCurrentPosition: false,
                 recenterSignal: _mapRecenterSignal,
               ),
               Positioned(
@@ -532,32 +572,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       ? _detectCurrentPosition
                       : _recenterMap,
                   child: const Icon(Icons.my_location_rounded),
-                ),
-              ),
-              Positioned(
-                left: 12,
-                top: 12,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.94),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.circle, size: 9,
-                            color: _online ? Colors.green : Colors.grey),
-                        const SizedBox(width: 7),
-                        Text(_online ? 'You are online' : 'You are offline',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: Colors.black87,
-                            )),
-                      ],
-                    ),
-                  ),
                 ),
               ),
             ],
@@ -720,7 +734,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               StreamBuilder<List<Map<String, dynamic>>>(
                               stream: offers,
                               builder: (context, offerSnapshot) {
-                                final rows = (offerSnapshot.data ?? [])
+                                final sourceRows = _offerPollReady
+                                    ? _polledOffers
+                                    : (offerSnapshot.data ?? []);
+                                final rows = sourceRows
                                     .where((row) => row['status'] == 'pending' &&
                                         DateTime.tryParse(row['expires_at'].toString())?.isAfter(DateTime.now()) == true)
                                     .toList();
