@@ -261,7 +261,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _serviceQuotes = [];
         _booking = null;
         _sharedAuto = null;
-        _pickupOtp = null;
       });
       if (_selectPickup) {
         await _loadCategories();
@@ -527,7 +526,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _quote = selected == null ? null : Map<String, dynamic>.from(selected['quote'] as Map);
         _booking = null;
         _sharedAuto = null;
-        _pickupOtp = null;
         _error = results.every((item) => item['quote'] == null)
             ? (failures.isEmpty
                 ? 'Vehicle types are listed, but fares are not configured yet.'
@@ -548,7 +546,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       _sharedAutoCapacity = ((_quote?['shared_auto'] as Map?)?['max_passengers'] as num?)?.toInt() ?? 3;
       _booking = null;
       _sharedAuto = null;
-      _pickupOtp = null;
     });
   }
 
