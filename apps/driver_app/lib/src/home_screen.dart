@@ -220,8 +220,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (mounted) {
         final details = error.toString().replaceFirst('Exception: ', '').replaceFirst('StateError: ', '');
         final safeDetails = details.length > 180 ? details.substring(0, 180) : details;
-        final friendlyMessage = details.contains('OTP_INVALID')
-            ? 'Wrong pickup PIN. Please check the PIN with the customer and try again.'
+        final friendlyMessage = details.contains('OTP_INVALID') || details.toLowerCase().contains('wrong pickup pin')
+            ? 'Wrong PIN. Please check the customer PIN and try again.'
             : (details.contains('OTP_RATE_LIMIT')
                 ? 'Too many incorrect PIN attempts. Please contact support.'
                 : (safeDetails.isEmpty ? 'The requested action could not be completed. Please try again.' : safeDetails));
