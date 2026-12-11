@@ -429,9 +429,11 @@ Deno.serve(async (req: Request) => {
       const { data: before } = await admin.from("service_area_pincodes").select("*").eq("id", pincodeId).maybeSingle();
       if (!before) return fail(404, "Pincode not found");
       if (isActive) {
-        const { data: pin } = await admin.from("service_area_pincodes")
+        const { data: pin, error: pinError } = await admin.from("service_area_pincodes")
           .select("id,service_area_id,service_areas!inner(is_active)")
           .eq("id", pincodeId).maybeSingle();
+        if (pinError) return fail(500, "Unable to verify the parent service area");
+        if (!pin) return fail(404, "Pincode or parent service area not found");
         const area = pin.service_areas as unknown as { is_active?: boolean } | null;
         if (area?.is_active !== true) return fail(409, "Activate the parent service area before activating this pincode");
         const now = new Date().toISOString();
