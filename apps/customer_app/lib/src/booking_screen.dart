@@ -755,7 +755,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                     elevation: 3,
                     child: IconButton(
                       tooltip: 'Back',
-                      onPressed: () => context.pop(),
+                      onPressed: () => context.go('/'),
                       icon: const Icon(Icons.arrow_back_rounded),
                     ),
                   ),
