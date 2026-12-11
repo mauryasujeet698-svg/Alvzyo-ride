@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -42,6 +43,7 @@ class QuickRideNotifications {
   static StreamSubscription<AuthState>? _authSubscription;
   static StreamSubscription<String>? _tokenSubscription;
   static String? _currentFcmToken;
+  static AppLifecycleListener? _lifecycleListener;
   static StreamSubscription<RemoteMessage>? _openedSubscription;
   static StreamSubscription<RemoteMessage>? _foregroundSubscription;
   static RemoteMessage? _initialMessage;
@@ -60,7 +62,12 @@ class QuickRideNotifications {
     // Local inbox hydration is not required for app startup.
     unawaited(_loadInbox());
     if (_initialized) return true;
-    if (!QuickRideBackend.isInitialized) return false;
+    if (!QuickRideBackend.isInitialized ||
+        kIsWeb ||
+        !const {TargetPlatform.android, TargetPlatform.iOS}
+            .contains(defaultTargetPlatform)) {
+      return false;
+    }
 
     const apiKey = String.fromEnvironment('FIREBASE_API_KEY');
     const appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -92,7 +99,7 @@ class QuickRideNotifications {
       _tokenSubscription ??= _messaging!.onTokenRefresh.listen((token) {
         _currentFcmToken = token;
         final user = QuickRideBackend.client.auth.currentUser;
-        if (user != null) unawaited(_saveToken(user.id, token));
+        if (user != null) unawaited(_registerToken(token: token));
       });
 
       _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen(
@@ -107,15 +114,18 @@ class QuickRideNotifications {
       _authSubscription ??= QuickRideBackend.client.auth.onAuthStateChange.listen(
         (state) {
           final user = state.session?.user;
-          if (user != null) {
-            unawaited(_registerToken());
+          if (user != null && state.event == AuthChangeEvent.signedIn) {
+            unawaited(_requestAndRegister());
           }
         },
+      );
+      _lifecycleListener ??= AppLifecycleListener(
+        onResume: () => unawaited(_registerToken()),
       );
       _initialized = true;
       final user = QuickRideBackend.client.auth.currentUser;
       // Permission prompts and token registration must never block startup.
-      if (user != null) unawaited(_registerToken());
+      if (user != null) unawaited(_requestAndRegister());
       return true;
     } catch (error, stack) {
       debugPrint('Quick-Ride push initialization failed: $error\n$stack');
@@ -132,6 +142,9 @@ class QuickRideNotifications {
       sound: true,
       provisional: false,
     );
+    if (_allowsNotifications(settings)) {
+      unawaited(_registerToken());
+    }
     return settings.authorizationStatus.name;
   }
 
@@ -209,28 +222,34 @@ class QuickRideNotifications {
     return value;
   }
 
-  static Future<void> _registerToken() async {
-    final messaging = _messaging;
-    if (messaging == null || !QuickRideBackend.isInitialized) return;
+  static bool _allowsNotifications(NotificationSettings settings) =>
+      settings.authorizationStatus == AuthorizationStatus.authorized ||
+      settings.authorizationStatus == AuthorizationStatus.provisional;
+
+  static Future<void> _requestAndRegister() async {
     try {
-      final settings = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: false,
-      );
-      if (settings.authorizationStatus != AuthorizationStatus.authorized &&
-          settings.authorizationStatus != AuthorizationStatus.provisional) {
+      await requestPermission();
+    } catch (error) {
+      debugPrint('Quick-Ride could not request push permission: $error');
+    }
+  }
+
+  static Future<void> _registerToken({String? token}) async {
+    final messaging = _messaging;
+    final user = QuickRideBackend.client.auth.currentUser;
+    if (messaging == null || user == null) return;
+    try {
+      final settings = await messaging.getNotificationSettings();
+      if (!_allowsNotifications(settings)) return;
+
+      final registrationToken = token ?? await messaging.getToken();
+      if (registrationToken == null || registrationToken.isEmpty) return;
+      if (QuickRideBackend.client.auth.currentUser?.id != user.id ||
+          (token != null && _currentFcmToken != token)) {
         return;
       }
-      final token = await messaging.getToken();
-      if (token == null || token.isEmpty) {
-        debugPrint('Alvzyo FCM registration token is not available yet.');
-        return;
-      }
-      _currentFcmToken = token;
-      final user = QuickRideBackend.client.auth.currentUser;
-      if (user != null) await _saveToken(user.id, token);
+      _currentFcmToken = registrationToken;
+      await _saveToken(user.id, registrationToken);
     } catch (error) {
       debugPrint('Quick-Ride could not register this device for push: $error');
     }
@@ -240,6 +259,10 @@ class QuickRideNotifications {
     if (!QuickRideBackend.isInitialized || _appRole == null) return;
     final platform = defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
     for (var attempt = 0; attempt < 2; attempt++) {
+      if (QuickRideBackend.client.auth.currentUser?.id != userId ||
+          _currentFcmToken != token) {
+        return;
+      }
       try {
         await QuickRideBackend.client.from('device_push_tokens').upsert({
           'user_id': userId,
@@ -282,6 +305,8 @@ class QuickRideNotifications {
   }
 
   static Future<void> dispose() async {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
     await _authSubscription?.cancel();
     await _tokenSubscription?.cancel();
     await _openedSubscription?.cancel();

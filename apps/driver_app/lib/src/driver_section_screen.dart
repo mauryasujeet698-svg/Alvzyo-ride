@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quick_ride_notifications/quick_ride_notifications.dart';
 import 'package:go_router/go_router.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
@@ -18,6 +17,7 @@ class DriverSectionScreen extends StatefulWidget {
 
 class _DriverSectionScreenState extends State<DriverSectionScreen> {
   late Future<dynamic> _data;
+  late final AppLifecycleListener _lifecycleListener;
   bool _signInBusy = false;
   ThemeMode _themeMode = DriverThemeController.mode.value;
   bool _notificationsBusy = false;
@@ -114,6 +114,11 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     super.initState();
     _data = _load();
     DriverThemeController.mode.addListener(_syncThemeMode);
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (widget.section == 'settings') _refreshPermissionStatus();
+      },
+    );
     if (widget.section == 'settings') _refreshPermissionStatus();
   }
 
@@ -132,6 +137,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     DriverThemeController.mode.removeListener(_syncThemeMode);
     _supportSubject.dispose();
     _supportDescription.dispose();
@@ -140,28 +146,43 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
 
   Future<void> _refreshPermissionStatus() async {
     try {
+      final status = await QuickRideNotifications.getPermissionStatus();
+      if (mounted && !_notificationsBusy) {
+        setState(() => _notificationStatus = _formatNotificationStatus(status));
+      }
+    } catch (_) {
+      if (mounted && !_notificationsBusy) {
+        setState(() => _notificationStatus = 'Unavailable');
+      }
+    }
+
+    try {
       final permission = await Geolocator.checkPermission();
       final enabled = await Geolocator.isLocationServiceEnabled();
-      final notificationStatus = await QuickRideNotifications.getPermissionStatus();
-      if (!mounted) return;
-      setState(() {
-        _locationStatus = enabled ? permission.name : 'GPS disabled';
-        _notificationStatus = notificationStatus ?? 'Not available';
-      });
+      if (mounted) {
+        setState(() => _locationStatus = enabled ? permission.name : 'GPS disabled');
+      }
     } catch (_) {
       if (mounted) setState(() => _locationStatus = 'Unavailable');
     }
   }
+
+  String _formatNotificationStatus(String? status) => switch (status) {
+    'authorized' => 'Allowed on this device',
+    'provisional' => 'Delivered quietly on this device',
+    'denied' => 'Off. Allow notifications in device app settings.',
+    'notDetermined' => 'Permission has not been requested',
+    _ => 'Unavailable',
+  };
 
   Future<void> _enableNotifications() async {
     if (_notificationsBusy) return;
     setState(() => _notificationsBusy = true);
     try {
       final status = await QuickRideNotifications.requestPermission();
-      final value = status ?? 'Unavailable';
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('alvzyo_driver_notification_status', value);
-      if (mounted) setState(() => _notificationStatus = value);
+      if (mounted) {
+        setState(() => _notificationStatus = _formatNotificationStatus(status));
+      }
     } catch (_) {
       if (mounted) setState(() => _notificationStatus = 'Permission request failed');
     } finally {

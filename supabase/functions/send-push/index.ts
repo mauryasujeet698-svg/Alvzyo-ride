@@ -81,7 +81,7 @@ async function signWorkloadAssertion(privateJwkJson: string, audience: string): 
 }
 
 function pemBytes(pem: string): ArrayBuffer {
-  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   const binary = atob(body);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
@@ -384,7 +384,13 @@ Deno.serve(async (req: Request) => {
       );
       if (response.ok) return { sent: true, stale: false, status: 200 };
       const resultText = await response.text();
-      const stale = response.status === 404 || resultText.includes("UNREGISTERED");
+      const fcmError = await new Response(resultText).json().catch(() => null);
+      const details: unknown = fcmError?.error?.details;
+      const stale = response.status === 404 && Array.isArray(details) &&
+        details.some((detail) =>
+          detail?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
+          detail.errorCode === "UNREGISTERED"
+        );
       if (!stale) console.error("FCM send failed", response.status, resultText.slice(0, 400));
       return { sent: false, stale, status: response.status, detail: resultText.slice(0, 400) };
     } catch (error) {
@@ -394,9 +400,12 @@ Deno.serve(async (req: Request) => {
   }));
 
   const staleIds = devices.filter((_: unknown, index: number) => results[index].stale).map((device: { id: string }) => device.id);
+  let staleTokensRemoved = 0;
   if (staleIds.length) {
-    const { error } = await db.from("device_push_tokens").delete().in("id", staleIds);
+    const { error, count } = await db.from("device_push_tokens")
+      .delete({ count: "exact" }).in("id", staleIds);
     if (error) console.error("Unable to remove stale FCM tokens", error.message);
+    staleTokensRemoved = count ?? 0;
   }
   const sentCount = results.filter((result: { sent: boolean }) => result.sent).length;
   const permissionFailure = results.find((result: { status?: number }) => result.status === 401 || result.status === 403);
@@ -406,7 +415,7 @@ Deno.serve(async (req: Request) => {
       message: "Firebase rejected the sender identity. Grant Firebase Cloud Messaging API Admin (roles/firebasecloudmessaging.admin) to the service account used by this function on project alvzyo-ride, then retry.",
       attempted: devices.length,
       sent: sentCount,
-      stale_tokens_removed: staleIds.length,
+      stale_tokens_removed: staleTokensRemoved,
     });
   }
   if (sentCount === 0 && devices.length > staleIds.length) {
@@ -415,12 +424,12 @@ Deno.serve(async (req: Request) => {
       message: "Firebase rejected every attempted notification. Check the send-push function logs for the provider response.",
       attempted: devices.length,
       sent: sentCount,
-      stale_tokens_removed: staleIds.length,
+      stale_tokens_removed: staleTokensRemoved,
     });
   }
   return respond(200, {
     attempted: devices.length,
     sent: sentCount,
-    stale_tokens_removed: staleIds.length,
+    stale_tokens_removed: staleTokensRemoved,
   });
 });
