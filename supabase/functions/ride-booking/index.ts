@@ -180,8 +180,7 @@ Deno.serve(async (req: Request) => {
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const workerToken = req.headers.get("X-Dispatch-Worker");
   if (workerToken) {
-    if (!/^[a-f0-9]{64}$/.test(workerToken)) return error(401, "AUTH_REQUIRED", "Unauthorized");
-    const { data: valid } = await db.rpc("is_dispatch_worker", { p_hash: await sha256Hex(workerToken) });
+    const { data: valid } = await db.rpc("consume_dispatch_worker_proof", { p_proof: workerToken });
     if (valid !== true) return error(401, "AUTH_REQUIRED", "Unauthorized");
     const { data: rides, error: queueError } = await db.from("rides")
       .select("id").is("driver_id", null).in("status", ["requested", "searching", "offered"])
