@@ -696,7 +696,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           ),
         ],
       ),
-      ),
       bottomNavigationBar: const DriverBottomNavigationBar(currentIndex: 0),
     );
   }
@@ -831,6 +830,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             ],
           );
         },
+      ),
       ),
       bottomNavigationBar: const DriverBottomNavigationBar(currentIndex: 0),
     );
