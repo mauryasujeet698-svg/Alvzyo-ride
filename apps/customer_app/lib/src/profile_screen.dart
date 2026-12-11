@@ -647,13 +647,23 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
 
 
   Future<void> _manageNotifications() async {
-    final status = await QuickRideNotifications.requestPermission();
+    String? status;
+    try {
+      status = await QuickRideNotifications.requestPermission();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_t('Could not check notification permission.', 'सूचना अनुमति की जांच नहीं हो सकी।')),
+      ));
+      return;
+    }
     if (!mounted) return;
-    final message = status == null
-        ? _t('Notifications are unavailable in this build.', 'इस बिल्ड में सूचनाएं उपलब्ध नहीं हैं।')
-        : status == 'authorized' || status == 'provisional'
-            ? _t('Notifications are enabled on this device.', 'इस डिवाइस पर सूचनाएं चालू हैं।')
-            : _t('Notifications are not enabled. Allow them in Android app settings.', 'सूचनाएं चालू नहीं हैं। Android ऐप सेटिंग में अनुमति दें।');
+    final message = switch (status) {
+      null => _t('Notifications are unavailable in this build.', 'इस बिल्ड में सूचनाएं उपलब्ध नहीं हैं।'),
+      'authorized' => _t('Notifications are allowed on this device.', 'इस डिवाइस पर सूचनाओं की अनुमति है।'),
+      'provisional' => _t('Notifications are delivered quietly on this device.', 'इस डिवाइस पर सूचनाएं बिना आवाज़ के आती हैं।'),
+      _ => _t('Notifications are off. Allow them in device app settings.', 'सूचनाएं बंद हैं। डिवाइस की ऐप सेटिंग में अनुमति दें।'),
+    };
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
