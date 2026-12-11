@@ -17,6 +17,8 @@ dependencies:
   shared_preferences: ^2.5.3
   quick_ride_notifications:
     path: ../../packages/quick_ride_notifications
+  quick_ride_support:
+    path: ../../packages/quick_ride_support
   quick_ride_auth:
     path: ../../packages/quick_ride_auth
   quick_ride_backend:

@@ -13,3 +13,4 @@ workspace:
   - packages/quick_ride_maps
   - packages/quick_ride_domain
   - packages/quick_ride_notifications
+  - packages/quick_ride_support

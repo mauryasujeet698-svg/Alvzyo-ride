@@ -1,5 +1,4 @@
-name: Build Alvzyo Customer, Driver and Admin Test APKs
-# Test APK workflow supports debug signing until Play Store release preparation.
+name: Build Alvzyo Customer, Driver and Admin Release APKs
 on:
   workflow_dispatch:
   push:
@@ -198,20 +197,13 @@ jobs:
           fi
           echo "GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID" >> "$GITHUB_ENV"
           signing_values=("$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD")
-          has_release_signing=true
           for value in "${signing_values[@]}"; do
             if [[ -z "$value" ]]; then
-              has_release_signing=false
-              break
+              echo "::error::The existing Android release signing configuration is incomplete."
+              exit 1
             fi
           done
-          echo "HAS_RELEASE_SIGNING=$has_release_signing" >> "$GITHUB_ENV"
-          if [[ "$has_release_signing" == "true" ]]; then
-            echo "Permanent release signing is available."
-          else
-            echo "No permanent release keystore configured; building installable test APKs with Android debug signing."
-          fi
-          echo "Test build configuration validation passed."
+          echo "Permanent release signing is available."
           firebase_values=("$FIREBASE_API_KEY" "$FIREBASE_PROJECT_ID" "$FIREBASE_MESSAGING_SENDER_ID" "$FIREBASE_APP_ID_CUSTOMER" "$FIREBASE_APP_ID_DRIVER" "$FIREBASE_APP_ID_ADMIN")
           for value in "${firebase_values[@]}"; do
             if [[ -z "$value" ]]; then
@@ -266,9 +258,8 @@ jobs:
               encoding="utf-8",
           )
           PY
-              if [[ "$HAS_RELEASE_SIGNING" == "true" ]]; then
-                printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/quickride-release.jks
-                python3 - <<'PY'
+              printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/quickride-release.jks
+              python3 - <<'PY'
           from pathlib import Path
           path = Path("android/app/build.gradle.kts")
           text = path.read_text()
@@ -291,10 +282,7 @@ jobs:
           text = text.replace(old, 'signingConfig = signingConfigs.getByName("quickrideRelease")', 1)
           path.write_text(text)
           PY
-                keytool -list -v -keystore android/app/quickride-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" 2>/dev/null | awk '/SHA1:/{print "Android release signing SHA-1: " $2; exit}'
-              else
-                echo "Using the generated Android debug keystore for this test APK."
-              fi
+              keytool -list -v -keystore android/app/quickride-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" 2>/dev/null | awk '/SHA1:/{print "Android release signing SHA-1: " $2; exit}'
               flutter build apk --release \
                 --build-name="1.0.${GITHUB_RUN_NUMBER}" \
                 --build-number="${GITHUB_RUN_NUMBER}" \
@@ -318,16 +306,34 @@ jobs:
           {
             echo "Alvzyo Android release build"
             echo "Version: 1.0.${GITHUB_RUN_NUMBER} (${GITHUB_RUN_NUMBER})"
-            echo "Signing: ${HAS_RELEASE_SIGNING:-false} (permanent keystore if configured; otherwise Android debug signing)"
+            echo "Signing: configured release keystore"
             find dist -type f -name '*.apk' -printf '%p %s bytes\n' | sort
           } > dist/RELEASE_INFO.txt
           (cd dist && find . -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum) > dist/SHA256SUMS.txt
           cat dist/RELEASE_INFO.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: alvzyo-test-apks
-          path: dist/*
+          name: alvzyo-customer-release
+          path: dist/customer/alvzyo-customer.apk
           if-no-files-found: error
           retention-days: 1
-
-# Release workflow refreshed on 2026-12-07 after customer PIN display fix.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alvzyo-driver-release
+          path: dist/driver/alvzyo-driver.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alvzyo-admin-release
+          path: dist/admin/alvzyo-admin.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alvzyo-release-checksums
+          path: |
+            dist/RELEASE_INFO.txt
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1

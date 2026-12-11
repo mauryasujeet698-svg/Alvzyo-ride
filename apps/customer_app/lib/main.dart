@@ -1,3 +1,4 @@
+import 'package:quick_ride_support/quick_ride_support.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -25,12 +26,14 @@ import 'src/tracking_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.dark,
-    systemNavigationBarColor: Colors.transparent,
-    systemNavigationBarIconBrightness: Brightness.light,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
   runApp(const ProviderScope(child: QuickRideCustomerBootstrap()));
 }
 
@@ -42,7 +45,8 @@ class QuickRideCustomerBootstrap extends StatefulWidget {
       _QuickRideCustomerBootstrapState();
 }
 
-class _QuickRideCustomerBootstrapState extends State<QuickRideCustomerBootstrap> {
+class _QuickRideCustomerBootstrapState
+    extends State<QuickRideCustomerBootstrap> {
   bool _ready = false;
   StreamSubscription<dynamic>? _openedSubscription;
   StreamSubscription<dynamic>? _foregroundSubscription;
@@ -65,24 +69,29 @@ class _QuickRideCustomerBootstrapState extends State<QuickRideCustomerBootstrap>
         unawaited(_initializePushNotifications());
       }
     } catch (error) {
-      debugPrint('Quick-Ride Customer startup failed (' + error.runtimeType.toString() + ').');
+      debugPrint(
+        'Quick-Ride Customer startup failed (' +
+            error.runtimeType.toString() +
+            ').',
+      );
     } finally {
       if (mounted) setState(() => _ready = true);
     }
   }
 
-
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(appRole: 'customer')
-          .timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(
+        appRole: 'customer',
+      ).timeout(const Duration(seconds: 8));
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;
-      _openedSubscription =
-          QuickRideNotifications.openedMessages.listen(_handleOpenedMessage);
-      _foregroundSubscription =
-          QuickRideNotifications.foregroundMessages.listen(_handleForegroundMessage);
+      _openedSubscription = QuickRideNotifications.openedMessages.listen(
+        _handleOpenedMessage,
+      );
+      _foregroundSubscription = QuickRideNotifications.foregroundMessages
+          .listen(_handleForegroundMessage);
       final initial = await QuickRideNotifications.consumeInitialMessage()
           .timeout(const Duration(seconds: 3));
       if (initial != null) _handleOpenedMessage(initial);
@@ -91,14 +100,23 @@ class _QuickRideCustomerBootstrapState extends State<QuickRideCustomerBootstrap>
     }
   }
 
+  String? _notificationRoute(dynamic message) {
+    final ticket = message.data['ticket_id'];
+    if (ticket is String && ticket.isNotEmpty)
+      return '/support/request/${Uri.encodeComponent(ticket)}';
+    final ride = message.data['ride_id'];
+    if (ride is String && ride.isNotEmpty)
+      return '/ride/${Uri.encodeComponent(ride)}';
+    return null;
+  }
+
   void _handleOpenedMessage(dynamic message) {
     unawaited(QuickRideNotifications.recordMessage(message));
-    final data = message.data;
-    final rideId = data['ride_id'];
-    if (rideId is String && rideId.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        QuickRideCustomerApp.router.go('/ride/${Uri.encodeComponent(rideId)}');
-      });
+    final route = _notificationRoute(message);
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => QuickRideCustomerApp.router.push(route),
+      );
     }
   }
 
@@ -106,23 +124,18 @@ class _QuickRideCustomerBootstrapState extends State<QuickRideCustomerBootstrap>
     unawaited(QuickRideNotifications.recordMessage(message));
     final notification = message.notification;
     if (notification == null) return;
-    final rideId = message.data['ride_id'];
+    final route = _notificationRoute(message);
     QuickRideCustomerApp.messengerKey.currentState?.showSnackBar(
       SnackBar(
         content: Text(
-          '${notification.title ?? 'Quick-Ride'}\n'
-          '${notification.body ?? 'You have an update.'}',
+          '${notification.title ?? 'Alvzyo Rides'}\n${notification.body ?? 'You have an update.'}',
         ),
-        action: SnackBarAction(
-          label: 'OPEN',
-          onPressed: () {
-            if (rideId is String && rideId.isNotEmpty) {
-              QuickRideCustomerApp.router.go(
-                '/ride/${Uri.encodeComponent(rideId)}',
-              );
-            }
-          },
-        ),
+        action: route == null
+            ? null
+            : SnackBarAction(
+                label: 'OPEN',
+                onPressed: () => QuickRideCustomerApp.router.push(route),
+              ),
       ),
     );
   }
@@ -224,27 +237,32 @@ class QuickRideCustomerApp extends StatelessWidget {
               pincode: data['pincode']?.toString(),
             );
           }
+
           return CustomerBookingScreen(
             initialPickup: parsePoint(extra['pickup']),
             initialDestination: parsePoint(extra['destination']),
-            initialVehicleCategoryId:
-                (extra['vehicleCategoryId'] as num?)?.toInt(),
-            initialVehicleCategoryCode:
-                extra['vehicleCategoryCode']?.toString(),
+            initialVehicleCategoryId: (extra['vehicleCategoryId'] as num?)
+                ?.toInt(),
+            initialVehicleCategoryCode: extra['vehicleCategoryCode']
+                ?.toString(),
           );
         },
       ),
       GoRoute(
         path: '/ride/:rideId',
-        builder: (_, state) => CustomerRideTrackingScreen(
-          rideId: state.pathParameters['rideId']!,
-        ),
+        builder: (_, state) =>
+            CustomerRideTrackingScreen(rideId: state.pathParameters['rideId']!),
       ),
       GoRoute(
         path: '/support',
         builder: (_, state) => CustomerSupportScreen(
           initialRideId: state.uri.queryParameters['rideId'],
         ),
+      ),
+      GoRoute(
+        path: '/support/request/:ticketId',
+        builder: (_, state) =>
+            AlvzyoSupportRequest(id: state.pathParameters['ticketId']!),
       ),
       GoRoute(
         path: '/saved-addresses',
@@ -254,34 +272,45 @@ class QuickRideCustomerApp extends StatelessWidget {
         path: '/payments',
         builder: (_, __) => const CustomerPaymentsScreen(),
       ),
-      GoRoute(path: '/settings', builder: (_, __) => const CustomerSettingsScreen()),
-      GoRoute(path: '/notifications', builder: (_, __) => const CustomerNotificationsScreen()),
+      GoRoute(
+        path: '/settings',
+        builder: (_, __) => const CustomerSettingsScreen(),
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (_, __) => const CustomerNotificationsScreen(),
+      ),
       GoRoute(
         path: '/privacy-policy',
         builder: (_, __) => const CustomerInformationScreen(page: 'privacy'),
       ),
-      GoRoute(path: '/terms', builder: (_, __) => const CustomerInformationScreen(page: 'terms')),
-      GoRoute(path: '/about', builder: (_, __) => const CustomerInformationScreen(page: 'about')),
+      GoRoute(
+        path: '/terms',
+        builder: (_, __) => const CustomerInformationScreen(page: 'terms'),
+      ),
+      GoRoute(
+        path: '/about',
+        builder: (_, __) => const CustomerInformationScreen(page: 'about'),
+      ),
     ],
   );
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
-        valueListenable: QuickRideCustomerPreferences.themeMode,
-        builder: (context, themeMode, _) =>
-            ValueListenableBuilder<Locale>(
-          valueListenable: QuickRideCustomerPreferences.locale,
-          builder: (context, locale, __) => MaterialApp.router(
-            scaffoldMessengerKey: messengerKey,
-            title: 'Quick Ride',
-            theme: QuickRideTheme.light(),
-            darkTheme: QuickRideTheme.dark(),
-            themeMode: themeMode,
-            locale: locale,
-            supportedLocales: const [Locale('en'), Locale('hi')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            routerConfig: router,
-          ),
-        ),
-      );
+    valueListenable: QuickRideCustomerPreferences.themeMode,
+    builder: (context, themeMode, _) => ValueListenableBuilder<Locale>(
+      valueListenable: QuickRideCustomerPreferences.locale,
+      builder: (context, locale, __) => MaterialApp.router(
+        scaffoldMessengerKey: messengerKey,
+        title: 'Quick Ride',
+        theme: QuickRideTheme.light(),
+        darkTheme: QuickRideTheme.dark(),
+        themeMode: themeMode,
+        locale: locale,
+        supportedLocales: const [Locale('en'), Locale('hi')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        routerConfig: router,
+      ),
+    ),
+  );
 }

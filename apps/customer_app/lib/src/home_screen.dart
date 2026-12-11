@@ -39,16 +39,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void initState() {
     super.initState();
     if (QuickRideBackend.isInitialized) {
+      _bindActiveRides();
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
-        if (!mounted) return;
-        setState(() {});
-        if (QuickRideAuth.currentUser != null) {
-          unawaited(_restoreActiveCustomerRide());
-        }
+        if (mounted) setState(_bindActiveRides);
       });
-      if (QuickRideAuth.currentUser != null) {
-        unawaited(_restoreActiveCustomerRide());
-      }
     }
     // The first launch requests foreground location. If declined, users can
     // still set pickup and destination by searching or tapping the map.
@@ -64,43 +58,30 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     super.dispose();
   }
 
-  bool _restoringActiveRide = false;
-  String? _restoredCustomerRideId;
+  String? _rideStreamUser;
+  Stream<List<Map<String, dynamic>>>? _activeRideStream;
+  static const _activeStatuses = {
+    'requested',
+    'searching',
+    'offered',
+    'accepted',
+    'driver_arriving',
+    'arrived',
+    'in_progress',
+  };
 
-  Future<void> _restoreActiveCustomerRide() async {
-    if (_restoringActiveRide || !QuickRideBackend.isInitialized) return;
-    final user = QuickRideAuth.currentUser;
-    if (user == null) return;
-    _restoringActiveRide = true;
-    try {
-      final ride = await QuickRideBackend.client
-          .from('rides')
-          .select('id,status,created_at')
-          .eq('customer_id', user.id)
-          .inFilter('status', [
-            'requested', 'searching', 'offered',
-            'accepted', 'driver_arriving', 'arrived', 'in_progress',
-          ])
-          .order('created_at', ascending: false)
-          .limit(1)
-          .maybeSingle();
-      final rideId = ride?['id'];
-      if (!mounted || rideId == null || rideId.toString().isEmpty ||
-          rideId.toString() == _restoredCustomerRideId) return;
-      _restoredCustomerRideId = rideId.toString();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final currentPath = GoRouter.of(context).routeInformationProvider.value.uri.path;
-        if (currentPath == '/' || currentPath == '/my-rides') {
-          context.go('/ride/' + Uri.encodeComponent(rideId.toString()));
-        }
-      });
-    } catch (error) {
-      // Ride restoration is best-effort; never block the booking home screen.
-      debugPrint('Active customer ride could not be restored (' + error.runtimeType.toString() + ').');
-    } finally {
-      _restoringActiveRide = false;
-    }
+  void _bindActiveRides() {
+    final userId = QuickRideAuth.currentUser?.id;
+    if (userId == _rideStreamUser) return;
+    _rideStreamUser = userId;
+    _activeRideStream = userId == null
+        ? null
+        : QuickRideBackend.client
+              .from('rides')
+              .stream(primaryKey: ['id'])
+              .eq('customer_id', userId)
+              .order('created_at', ascending: false)
+              .limit(15);
   }
 
   Future<void> _detectCurrentLocation() async {
@@ -114,9 +95,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         address = 'Current location';
       }
       if (!mounted) return;
-      final postalCode = RegExp(r'(?<![0-9])[1-9][0-9]{5}(?![0-9])')
-          .firstMatch(address)
-          ?.group(0);
+      final postalCode = RegExp(
+        r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
+      ).firstMatch(address)?.group(0);
       setState(() {
         _currentPosition = point;
         _mapRecenterSignal += 1;
@@ -133,7 +114,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted) return;
       setState(() {
         _loadingLocation = false;
-        _error = 'Location is unavailable. Search for your pickup or enter it manually.';
+        _error =
+            'Location is unavailable. Search for your pickup or enter it manually.';
       });
     }
   }
@@ -163,7 +145,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted) return;
       setState(() => _suggestions = results);
     } catch (error) {
-      if (mounted) setState(() => _error = 'Search is temporarily unavailable. Please try again.');
+      if (mounted)
+        setState(
+          () => _error = 'Search is temporarily unavailable. Please try again.',
+        );
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -199,14 +184,18 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       });
       if (mounted) setState(() {});
       await _refreshRoute();
-      if (!wasSelectingPickup && _pickup != null && _destination != null && mounted) {
+      if (!wasSelectingPickup &&
+          _pickup != null &&
+          _destination != null &&
+          mounted) {
         _openBooking();
       }
     } catch (error) {
-      if (mounted) setState(() {
-        _searching = false;
-        _error = 'Could not select that location. Please search again.';
-      });
+      if (mounted)
+        setState(() {
+          _searching = false;
+          _error = 'Could not select that location. Please search again.';
+        });
     }
   }
 
@@ -229,10 +218,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         _error = null;
       });
     } catch (error) {
-      if (mounted) setState(() {
-        _route = null;
-        _error = 'Route preview is temporarily unavailable. You can still continue to fare search.';
-      });
+      if (mounted)
+        setState(() {
+          _route = null;
+          _error =
+              'Route preview is temporarily unavailable. You can still continue to fare search.';
+        });
     } finally {
       if (mounted) setState(() => _loadingRoute = false);
     }
@@ -252,21 +243,27 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         if (mounted) {
           setState(() {
             _listening = false;
-            _error = 'Voice search is unavailable. You can type your destination instead.';
+            _error =
+                'Voice search is unavailable. You can type your destination instead.';
           });
         }
       },
     );
     if (!ready) {
       if (mounted) {
-        setState(() => _error = 'Microphone permission or speech recognition is unavailable.');
+        setState(
+          () => _error =
+              'Microphone permission or speech recognition is unavailable.',
+        );
       }
       return;
     }
     setState(() => _listening = true);
     await _speech.listen(
       listenOptions: stt.SpeechListenOptions(
-        localeId: QuickRideCustomerPreferences.locale.value.languageCode == 'hi' ? 'hi_IN' : 'en_IN',
+        localeId: QuickRideCustomerPreferences.locale.value.languageCode == 'hi'
+            ? 'hi_IN'
+            : 'en_IN',
         listenFor: const Duration(seconds: 45),
         pauseFor: const Duration(seconds: 4),
       ),
@@ -287,37 +284,44 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final pickup = _pickup;
     final destination = _destination;
     if (pickup == null || destination == null) {
-      setState(() => _error = 'Select both pickup and destination to continue.');
+      setState(
+        () => _error = 'Select both pickup and destination to continue.',
+      );
       return;
     }
-    context.push('/book', extra: {
-      'pickup': {
-        'longitude': pickup.point.longitude,
-        'latitude': pickup.point.latitude,
-        'address': pickup.address,
-        'pincode': pickup.postalCode,
+    context.push(
+      '/book',
+      extra: {
+        'pickup': {
+          'longitude': pickup.point.longitude,
+          'latitude': pickup.point.latitude,
+          'address': pickup.address,
+          'pincode': pickup.postalCode,
+        },
+        'destination': {
+          'longitude': destination.point.longitude,
+          'latitude': destination.point.latitude,
+          'address': destination.address,
+        },
       },
-      'destination': {
-        'longitude': destination.point.longitude,
-        'latitude': destination.point.latitude,
-        'address': destination.address,
-      },
-    });
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final pickupLabel = _pickup?.address ??
-        (_loadingLocation ? 'Detecting your location…' : 'Choose pickup location');
+    final pickupLabel =
+        _pickup?.address ??
+        (_loadingLocation
+            ? 'Detecting your location…'
+            : 'Choose pickup location');
 
     final map = Stack(
       fit: StackFit.expand,
       children: [
         QuickRideMapView(
-          initialCenter: _pickup?.point ??
-              _currentPosition ??
-              const LatLng(25.45, 81.85),
+          initialCenter:
+              _pickup?.point ?? _currentPosition ?? const LatLng(25.45, 81.85),
           initialZoom: 13.5,
           currentPosition: _currentPosition,
           cameraTarget: _pickup?.point ?? _currentPosition,
@@ -449,10 +453,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: colors.error),
-                ),
+                child: Text(_error!, style: TextStyle(color: colors.error)),
               ),
             ],
           ],
@@ -463,118 +464,164 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final recentPlaces = QuickRideCustomerPreferences.recentPlaces.value;
     return Scaffold(
       body: CustomScrollView(
-          slivers: [
-            CollapsibleMapSliver(
-              child: map,
-              expandedHeightFactor: 0.336,
-              collapsedHeightFactor: 0.20,
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  bookingCard,
-                  if (recentPlaces.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Recent places',
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
+        slivers: [
+          CollapsibleMapSliver(
+            child: map,
+            expandedHeightFactor: 0.336,
+            collapsedHeightFactor: 0.20,
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                if (_activeRideStream != null)
+                  StreamBuilder(
+                    stream: _activeRideStream,
+                    builder: (context, snapshot) {
+                      final active = (snapshot.data ?? [])
+                          .where(
+                            (ride) => _activeStatuses.contains(ride['status']),
+                          )
+                          .firstOrNull;
+                      if (active == null) return const SizedBox.shrink();
+                      return Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.route_outlined),
+                          title: const Text('Track your ride'),
+                          subtitle: Text(
+                            active['status'].toString().replaceAll('_', ' '),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => context.push(
+                            '/ride/${Uri.encodeComponent(active['id'].toString())}',
                           ),
                         ),
-                        TextButton(
-                          onPressed: QuickRideCustomerPreferences.clearRecentPlaces,
-                          child: const Text('Clear'),
-                        ),
-                      ],
-                    ),
-                    ...recentPlaces.map((place) {
-                      final title = place['name']?.toString() ?? 'Recent place';
-                      final address = place['address']?.toString() ?? '';
-                      final latitude = (place['latitude'] as num).toDouble();
-                      final longitude = (place['longitude'] as num).toDouble();
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.history_rounded),
-                        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(address, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: ValueListenableBuilder<List<Map<String, dynamic>>>(
-                          valueListenable: QuickRideCustomerPreferences.savedPlaces,
-                          builder: (context, savedPlaces, _) {
-                            final isFavourite = savedPlaces.any((saved) =>
-                                saved['is_favorite'] == true &&
-                                (saved['latitude'] as num?)?.toDouble() == latitude &&
-                                (saved['longitude'] as num?)?.toDouble() == longitude);
-                            return IconButton(
-                              tooltip: isFavourite ? 'Remove from favourites' : 'Add to favourites',
-                              icon: Icon(
-                                isFavourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                color: isFavourite ? const Color(0xFFE45872) : null,
-                              ),
-                              onPressed: () async {
-                                if (isFavourite) {
-                                  await QuickRideCustomerPreferences.removeSavedPlace(place);
-                                } else {
-                                  await QuickRideCustomerPreferences.addSavedPlace({
-                                    ...place,
-                                    'is_favorite': true,
-                                  });
-                                }
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(isFavourite
-                                          ? 'Removed from favourites'
-                                          : 'Added to favourites'),
-                                      duration: const Duration(seconds: 1),
-                                    ),
-                                  );
-                                }
-                              },
-                            );
-                          },
-                        ),
-                        onTap: () {
-                          final selected = QuickRidePlace(
-                            point: LatLng(latitude, longitude),
-                            name: title,
-                            address: address,
-                            postalCode: place['postalCode']?.toString(),
-                          );
-                          final wasSelectingPickup = _selectingPickup;
-                          setState(() {
-                            if (wasSelectingPickup) {
-                              _pickup = selected;
-                              _mapRecenterSignal += 1;
-                              _selectingPickup = false;
-                            } else {
-                              _destination = selected;
-                            }
-                          });
-                          unawaited(() async {
-                            await _refreshRoute();
-                            if (!wasSelectingPickup &&
-                                _pickup != null &&
-                                _destination != null &&
-                                mounted) {
-                              _openBooking();
-                            }
-                          }());
-                        },
                       );
-                    }),
-                  ],
-                ]),
-              ),
+                    },
+                  ),
+                bookingCard,
+                if (recentPlaces.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Recent places',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed:
+                            QuickRideCustomerPreferences.clearRecentPlaces,
+                        child: const Text('Clear'),
+                      ),
+                    ],
+                  ),
+                  ...recentPlaces.map((place) {
+                    final title = place['name']?.toString() ?? 'Recent place';
+                    final address = place['address']?.toString() ?? '';
+                    final latitude = (place['latitude'] as num).toDouble();
+                    final longitude = (place['longitude'] as num).toDouble();
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.history_rounded),
+                      title: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: ValueListenableBuilder<List<Map<String, dynamic>>>(
+                        valueListenable:
+                            QuickRideCustomerPreferences.savedPlaces,
+                        builder: (context, savedPlaces, _) {
+                          final isFavourite = savedPlaces.any(
+                            (saved) =>
+                                saved['is_favorite'] == true &&
+                                (saved['latitude'] as num?)?.toDouble() ==
+                                    latitude &&
+                                (saved['longitude'] as num?)?.toDouble() ==
+                                    longitude,
+                          );
+                          return IconButton(
+                            tooltip: isFavourite
+                                ? 'Remove from favourites'
+                                : 'Add to favourites',
+                            icon: Icon(
+                              isFavourite
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              color: isFavourite
+                                  ? const Color(0xFFE45872)
+                                  : null,
+                            ),
+                            onPressed: () async {
+                              if (isFavourite) {
+                                await QuickRideCustomerPreferences.removeSavedPlace(
+                                  place,
+                                );
+                              } else {
+                                await QuickRideCustomerPreferences.addSavedPlace(
+                                  {...place, 'is_favorite': true},
+                                );
+                              }
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFavourite
+                                          ? 'Removed from favourites'
+                                          : 'Added to favourites',
+                                    ),
+                                    duration: const Duration(seconds: 1),
+                                  ),
+                                );
+                              }
+                            },
+                          );
+                        },
+                      ),
+                      onTap: () {
+                        final selected = QuickRidePlace(
+                          point: LatLng(latitude, longitude),
+                          name: title,
+                          address: address,
+                          postalCode: place['postalCode']?.toString(),
+                        );
+                        final wasSelectingPickup = _selectingPickup;
+                        setState(() {
+                          if (wasSelectingPickup) {
+                            _pickup = selected;
+                            _mapRecenterSignal += 1;
+                            _selectingPickup = false;
+                          } else {
+                            _destination = selected;
+                          }
+                        });
+                        unawaited(() async {
+                          await _refreshRoute();
+                          if (!wasSelectingPickup &&
+                              _pickup != null &&
+                              _destination != null &&
+                              mounted) {
+                            _openBooking();
+                          }
+                        }());
+                      },
+                    );
+                  }),
+                ],
+              ]),
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
     );
   }
-
 }

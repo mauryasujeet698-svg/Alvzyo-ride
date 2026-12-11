@@ -304,40 +304,37 @@ Deno.serve(async (req: Request) => {
 
       if (pincodeId !== null) {
         const { data: pin, error: pinError } = await admin.from("service_area_pincodes")
-          .select("id,pincode,service_area_id").eq("id", pincodeId).maybeSingle();
-        if (pinError || !pin) return fail(404, "Service pincode not found");
-        if (Number(pin.service_area_id) !== serviceAreaId) {
-          return fail(400, "The selected pincode does not belong to the selected service area");
+          .select("service_area_id").eq("id", pincodeId).maybeSingle();
+        if (pinError || !pin || Number(pin.service_area_id) !== serviceAreaId) {
+          return fail(400, "Select a pincode in the chosen service area");
         }
-        const { data: enabled, error: enabledError } = await admin.from("service_area_pincode_vehicles")
-          .select("id").eq("pincode_id", pincodeId)
-          .eq("vehicle_category_id", categoryId).eq("is_enabled", true).maybeSingle();
-        if (enabledError) return fail(500, "Unable to verify the pincode vehicle setting");
-        if (!enabled) return fail(409, "Enable this vehicle category for the pincode before publishing its fare");
+        const { data: published, error: publishError } = await admin.rpc("publish_pincode_fares", {
+          p_pincode_id: pincodeId,
+          p_fares: [{ vehicle_category_id: categoryId, base_fare: values.baseFare,
+            per_km_rate: values.perKmRate, per_minute_rate: values.perMinuteRate,
+            minimum_fare: values.minimumFare, booking_fee: values.bookingFee, multiplier: values.multiplier }],
+        });
+        if (publishError) {
+          console.error("Pincode fare publish failed", publishError.code);
+          return fail(409, "Could not publish this pincode fare. Check enabled vehicles and scheduled fares");
+        }
+        const fare = published[0];
+        await audit("fare_config.created", "fare_configs", String(fare.id), null, fare);
+        return response(201, { fare_config: fare });
       }
 
       const validFrom = new Date().toISOString();
-      let existingQuery = admin.from("fare_configs")
-        .select("id,valid_from,is_active")
-        .eq("service_area_id", serviceAreaId)
-        .eq("vehicle_category_id", categoryId)
-        .eq("is_active", true);
-      existingQuery = pincodeId === null
-        ? existingQuery.is("pincode_id", null)
-        : existingQuery.eq("pincode_id", pincodeId);
+      const existingQuery = admin.from("fare_configs")
+        .select("id,valid_from,is_active").eq("service_area_id", serviceAreaId)
+        .eq("vehicle_category_id", categoryId).eq("is_active", true).is("pincode_id", null);
       const { data: existing, error: existingError } = await existingQuery;
       if (existingError) return fail(500, "Unable to check the current fare configuration");
       const overlappingFuture = (existing ?? []).some((item) => Date.parse(String(item.valid_from)) >= Date.now());
       if (overlappingFuture) return fail(409, "A future fare configuration already exists for this fare scope");
-      let closeQuery = admin.from("fare_configs")
+      const closeQuery = admin.from("fare_configs")
         .update({ is_active: false, valid_until: validFrom })
-        .eq("service_area_id", serviceAreaId)
-        .eq("vehicle_category_id", categoryId)
-        .eq("is_active", true)
-        .lt("valid_from", validFrom);
-      closeQuery = pincodeId === null
-        ? closeQuery.is("pincode_id", null)
-        : closeQuery.eq("pincode_id", pincodeId);
+        .eq("service_area_id", serviceAreaId).eq("vehicle_category_id", categoryId)
+        .eq("is_active", true).lt("valid_from", validFrom).is("pincode_id", null);
       const { error: closeError } = await closeQuery;
       if (closeError) return fail(500, "Unable to close the previous fare configuration");
 
@@ -358,6 +355,20 @@ Deno.serve(async (req: Request) => {
       if (error) return fail(400, error.message);
       await audit("fare_config.created", "fare_configs", String(data.id), existing ?? null, data);
       return response(201, { fare_config: data });
+    }
+
+    if (action === "publish_pincode_fares") {
+      const pincodeId = Number(body.pincodeId);
+      if (!Number.isSafeInteger(pincodeId) || !Array.isArray(body.fares)) {
+        return fail(400, "Provide a pincode and the vehicle fares to publish");
+      }
+      const { data, error } = await admin.rpc("publish_pincode_fares", { p_pincode_id: pincodeId, p_fares: body.fares });
+      if (error) {
+        console.error("Pincode fare batch failed", error.code);
+        return fail(409, "Could not publish these fares. Verify the enabled vehicle categories and fare amounts");
+      }
+      await audit("fare_config.batch_published", "service_area_pincodes", String(pincodeId), null, data);
+      return response(201, { fare_configs: data });
     }
 
     if (action === "create_service_area") {
@@ -442,17 +453,19 @@ Deno.serve(async (req: Request) => {
           .or(`valid_until.is.null,valid_until.gt.${now}`).limit(1).maybeSingle();
         if (!config) return fail(409, "Configure a current commercial model before activating this pincode");
         const { data: mappings, error: mappingsError } = await admin.from("service_area_pincode_vehicles")
-          .select("vehicle_category_id").eq("pincode_id", pincodeId).eq("is_enabled", true);
+          .select("vehicle_category_id,vehicle_categories!inner(is_active)").eq("pincode_id", pincodeId).eq("is_enabled", true).eq("vehicle_categories.is_active", true);
         if (mappingsError) return fail(500, "Unable to verify enabled vehicle categories");
         const categoryIds = (mappings ?? []).map((item) => Number(item.vehicle_category_id));
         if (!categoryIds.length) return fail(409, "Enable at least one vehicle category for this pincode");
         const { data: fares, error: faresError } = await admin.from("fare_configs")
-          .select("id").eq("service_area_id", Number(pin.service_area_id))
+          .select("vehicle_category_id").eq("service_area_id", Number(pin.service_area_id))
           .eq("pincode_id", pincodeId).eq("is_active", true)
           .in("vehicle_category_id", categoryIds).lte("valid_from", now)
-          .or(`valid_until.is.null,valid_until.gt.${now}`).limit(1);
+          .or(`valid_until.is.null,valid_until.gt.${now}`);
         if (faresError) return fail(500, "Unable to verify pincode-specific fare rules");
-        if (!fares?.length) return fail(409, "Publish at least one fare for an enabled vehicle category before activating this pincode");
+        if (!categoryIds.every((id) => fares?.some((fare) => Number(fare.vehicle_category_id) === id))) {
+          return fail(409, "Publish fares for every enabled vehicle category before activating this pincode");
+        }
       }
       const { data, error } = await admin.from("service_area_pincodes")
         .update({ is_active: isActive }).eq("id", pincodeId).select("*").single();
@@ -963,8 +976,11 @@ Deno.serve(async (req: Request) => {
     if (action === "list_support_tickets") {
       const requestedStatus = typeof body.status === "string" ? body.status : "active";
       let request = admin.from("ride_support_tickets")
-        .select("id,ride_id,submitted_by,category,subject,description,status,priority,assigned_to,created_at,updated_at,admin_response,admin_responded_at,rides(id,status,pickup_address,destination_address)")
+        .select("id,ride_id,submitted_by,category,subject,description,status,priority,assigned_to,created_at,updated_at,app_role,admin_unread,attachment_path,admin_response,admin_responded_at,rides(id,status,pickup_address,destination_address)")
         .order("created_at", { ascending: false }).limit(100);
+      if (body.appRole === "customer" || body.appRole === "driver") {
+        request = request.eq("app_role", body.appRole);
+      }
       if (requestedStatus === "active") {
         request = request.in("status", ["open", "in_progress", "waiting_for_customer"]);
       } else if (requestedStatus !== "all") {
@@ -983,9 +999,26 @@ Deno.serve(async (req: Request) => {
       const names = new Map((profiles ?? []).map((profile) => [String(profile.id), profile.full_name]));
       const tickets = (data ?? []).map((ticket) => ({
         ...ticket,
-        customer_name: names.get(String(ticket.submitted_by)) ?? "Quick-Ride customer",
+        customer_name: names.get(String(ticket.submitted_by)) ?? "Alvzyo user",
       }));
       return response(200, { tickets });
+    }
+
+    if (action === "get_support_conversation") {
+      const ticketId = String(body.ticketId ?? "");
+      if (!/^[0-9a-f-]{36}$/i.test(ticketId)) return fail(400, "A valid ticket is required");
+      const { data: ticket, error: ticketError } = await admin.from("ride_support_tickets")
+        .select("id,attachment_path,updated_at").eq("id", ticketId).maybeSingle();
+      if (ticketError || !ticket) return fail(404, "Support ticket not found");
+      const { data: messages, error: messageError } = await admin.from("ride_support_messages")
+        .select("author_role,body,created_at").eq("ticket_id", ticketId).order("created_at").order("id");
+      if (messageError) return fail(500, "Could not open the support conversation");
+      const attachment = ticket.attachment_path
+        ? (await admin.storage.from("ride-support").createSignedUrl(ticket.attachment_path, 120)).data?.signedUrl
+        : null;
+      await admin.from("ride_support_tickets").update({ admin_unread: false })
+        .eq("id", ticketId).eq("updated_at", ticket.updated_at);
+      return response(200, { messages: messages ?? [], attachment_url: attachment });
     }
 
     if (action === "update_support_ticket") {
@@ -1020,12 +1053,9 @@ Deno.serve(async (req: Request) => {
         .update(updates).eq("id", ticketId).select("*").single();
       if (error) return fail(400, "Unable to update support ticket");
       await audit("support_ticket.updated", "ride_support_tickets", ticketId, before, data);
-      if (responseText !== undefined) {
+      if (responseText !== undefined || status !== before.status) {
         try {
-          const { data: roles } = await admin.from("user_roles")
-            .select("role").eq("user_id", before.submitted_by)
-            .in("role", ["customer", "driver"]);
-          const audience = (roles ?? []).some((row) => row.role === "driver") ? "driver" : "customer";
+          const audience = before.app_role === "driver" ? "driver" : "customer";
           const push = await fetch(`${supabaseUrl}/functions/v1/send-push`, {
             method: "POST",
             headers: {
@@ -1036,8 +1066,8 @@ Deno.serve(async (req: Request) => {
             body: JSON.stringify({
               userIds: [String(before.submitted_by)],
               appRole: audience,
-              title: "Alvzyo Support replied",
-              body: responseText.slice(0, 180),
+              title: "Alvzyo Support update",
+              body: "Open My Support Requests to view the latest update.",
               data: { notification_source: "support_reply", ticket_id: ticketId },
             }),
             signal: AbortSignal.timeout(15000),

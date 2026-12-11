@@ -1,0 +1,16 @@
+name: quick_ride_support
+publish_to: none
+environment:
+  sdk: ^3.12.0
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  quick_ride_backend:
+    path: ../quick_ride_backend
+  quick_ride_auth:
+    path: ../quick_ride_auth
+  file_picker: ^13.3.2
+  supabase_flutter: ^2.18.3
+  url_launcher: ^6.3.2
+  uuid: ^4.5.3
