@@ -557,7 +557,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Widget _captainMap({double height = 270}) => SizedBox(
         height: height,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.zero,
           child: Stack(
             children: [
               QuickRideMapView(
@@ -718,6 +718,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     return Scaffold(
       body: SafeArea(
+        top: false,
         bottom: false,
         child: StreamBuilder<List<Map<String, dynamic>>>(
         stream: profile,
@@ -732,7 +733,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           unawaited(_syncAvailabilityFromProfile(driver));
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            padding: const EdgeInsets.only(bottom: 16),
             children: [
               _captainMap(height: 290),
               const SizedBox(height: 12),
@@ -754,7 +755,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                 }
                                 if (offerSnapshot.hasError && !_offerPollReady) return Text('Offer updates unavailable: ${offerSnapshot.error}');
                                 if (!offerSnapshot.hasData && !_offerPollReady) return const LinearProgressIndicator();
-                                if (rows.isEmpty) return const Text('No active ride offers.');
+                                if (rows.isEmpty) return const SizedBox.shrink();
                                 return Column(children: rows.map(_offerCard).toList());
                               },
                             ),
