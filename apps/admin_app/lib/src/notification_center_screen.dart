@@ -35,7 +35,9 @@ class _AdminNotificationCenterScreenState
 
   Future<void> _send() async {
     if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null) {
-      setState(() => _error = 'Sign in with an authorized Admin account first.');
+      setState(
+        () => _error = 'Sign in with an authorized Admin account first.',
+      );
       return;
     }
     if (_title.text.trim().isEmpty || _body.text.trim().isEmpty) {
@@ -98,11 +100,12 @@ class _AdminNotificationCenterScreenState
       final data = Map<String, dynamic>.from(response.data as Map);
       if (!mounted) return;
       setState(() => _result = data);
-    } catch (error) {
+    } catch (_) {
       if (mounted) {
-        final details = error.toString().replaceFirst('FunctionException', '').trim();
-        final safeDetails = details.length > 220 ? details.substring(0, 220) : details;
-        setState(() => _error = 'Notification failed: $safeDetails');
+        setState(
+          () => _error =
+              'Alvzyo could not send this notification. Please try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -112,8 +115,8 @@ class _AdminNotificationCenterScreenState
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final hasAdminSession = QuickRideBackend.isInitialized &&
-        QuickRideAuth.currentUser != null;
+    final hasAdminSession =
+        QuickRideBackend.isInitialized && QuickRideAuth.currentUser != null;
     return Scaffold(
       drawer: const AdminNavigationDrawer(),
       appBar: AppBar(title: const Text('Notification centre')),
@@ -129,11 +132,15 @@ class _AdminNotificationCenterScreenState
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.notifications_active_outlined,
-                          color: colors.primary),
+                      Icon(
+                        Icons.notifications_active_outlined,
+                        color: colors.primary,
+                      ),
                       const SizedBox(width: 10),
-                      Text('Send push notification',
-                          style: Theme.of(context).textTheme.titleLarge),
+                      Text(
+                        'Send push notification',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -143,19 +150,28 @@ class _AdminNotificationCenterScreenState
                   const SizedBox(height: 18),
                   DropdownButtonFormField<String>(
                     initialValue: _appRole,
-                    decoration:
-                        const InputDecoration(labelText: 'Application audience'),
+                    decoration: const InputDecoration(
+                      labelText: 'Application audience',
+                    ),
                     items: const [
                       DropdownMenuItem(
-                          value: 'customer', child: Text('Quick Ride · Customer')),
+                        value: 'customer',
+                        child: Text('Quick Ride · Customer'),
+                      ),
                       DropdownMenuItem(
-                          value: 'driver', child: Text('Quick Ride Captain · Driver')),
+                        value: 'driver',
+                        child: Text('Quick Ride Captain · Driver'),
+                      ),
                       DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                      DropdownMenuItem(value: 'all', child: Text('All three applications')),
+                      DropdownMenuItem(
+                        value: 'all',
+                        child: Text('All three applications'),
+                      ),
                     ],
                     onChanged: _sending
                         ? null
-                        : (value) => setState(() => _appRole = value ?? 'customer'),
+                        : (value) =>
+                              setState(() => _appRole = value ?? 'customer'),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -163,17 +179,24 @@ class _AdminNotificationCenterScreenState
                     decoration: const InputDecoration(labelText: 'Recipients'),
                     items: const [
                       DropdownMenuItem(
-                          value: 'self', child: Text('My test devices')),
+                        value: 'self',
+                        child: Text('My test devices'),
+                      ),
                       DropdownMenuItem(
-                          value: 'selected', child: Text('Selected user UUIDs')),
+                        value: 'selected',
+                        child: Text('Selected user UUIDs'),
+                      ),
                       DropdownMenuItem(
-                          value: 'app_users',
-                          child: Text('Registered users in selected app (max 100)')),
+                        value: 'app_users',
+                        child: Text(
+                          'Registered users in selected app (max 100)',
+                        ),
+                      ),
                     ],
                     onChanged: _sending
                         ? null
-                        : (value) => setState(
-                            () => _recipientMode = value ?? 'self'),
+                        : (value) =>
+                              setState(() => _recipientMode = value ?? 'self'),
                   ),
                   if (_recipientMode == 'self') ...[
                     const SizedBox(height: 8),
@@ -189,7 +212,8 @@ class _AdminNotificationCenterScreenState
                       maxLines: 4,
                       decoration: const InputDecoration(
                         labelText: 'Recipient user UUIDs',
-                        hintText: 'Paste one or more UUIDs, separated by commas or new lines',
+                        hintText:
+                            'Paste one or more UUIDs, separated by commas or new lines',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -216,8 +240,7 @@ class _AdminNotificationCenterScreenState
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 8),
-                    Text(_error!,
-                        style: TextStyle(color: colors.error)),
+                    Text(_error!, style: TextStyle(color: colors.error)),
                   ],
                   const SizedBox(height: 12),
                   SizedBox(
@@ -253,8 +276,10 @@ class _AdminNotificationCenterScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Delivery result',
-                        style: Theme.of(context).textTheme.titleMedium),
+                    Text(
+                      'Delivery result',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                     const SizedBox(height: 8),
                     Text('Attempted: ${_result!['attempted'] ?? 0}'),
                     Text('Sent: ${_result!['sent'] ?? 0}'),
@@ -264,7 +289,9 @@ class _AdminNotificationCenterScreenState
                         'Audience was capped at 100 users. Narrow the audience or send another batch.',
                       ),
                     if (_result!['stale_tokens_removed'] != null)
-                      Text('Stale registrations removed: ${_result!['stale_tokens_removed']}'),
+                      Text(
+                        'Stale registrations removed: ${_result!['stale_tokens_removed']}',
+                      ),
                     if (_result!['message'] is String)
                       Text(_result!['message'].toString()),
                   ],

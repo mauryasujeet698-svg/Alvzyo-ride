@@ -1,6 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
 
 const encoder = new TextEncoder();
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "x-ride-share-token",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+};
 const noStoreHeaders = {
   "Cache-Control": "no-store, private",
   "Referrer-Policy": "no-referrer",
@@ -19,7 +24,7 @@ function json(status: number, body: Record<string, unknown>): Response {
     status,
     headers: {
       ...noStoreHeaders,
-      "Access-Control-Allow-Origin": "*",
+      ...corsHeaders,
       "Content-Type": "application/json; charset=utf-8",
     },
   });
@@ -32,7 +37,7 @@ function sharePage(): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Quick-Ride · Shared trip</title>
+<title>Alvzyo Rides · Shared trip</title>
 <style>
 :root{color-scheme:light;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f4f6f8;color:#17212b}
 *{box-sizing:border-box}
@@ -61,7 +66,7 @@ footer{font-size:12px;color:#64748b;line-height:1.5;margin:18px 4px}
 </head>
 <body>
 <main>
-<header><div class="logo">Q</div><div><h1>Quick-Ride · Shared trip</h1><div class="sub">Live ride information shared by a customer</div></div></header>
+<header><div class="logo">Q</div><div><h1>Alvzyo Rides · Shared trip</h1><div class="sub">Live ride information shared by a customer</div></div></header>
 <section class="card">
 <div id="status" class="status">Loading trip…</div>
 <div class="label">Ride reference</div><div id="rideId" class="value">—</div>
@@ -89,7 +94,7 @@ footer{font-size:12px;color:#64748b;line-height:1.5;margin:18px 4px}
 <p id="error" class="muted hidden"></p>
 </section>
 <footer>
-This page is available to anyone who has the private share link. Do not forward it to people you do not trust. The link expires automatically and is revoked when the customer creates a replacement link. Driver location updates are shown only when the platform has a recent GPS fix. Quick-Ride is not an emergency dispatch service.
+This page is available to anyone who has the private share link. Do not forward it to people you do not trust. The link expires automatically and is revoked when the customer creates a replacement link. Driver location updates are shown only when the platform has a recent GPS fix. Alvzyo Rides is not an emergency dispatch service.
 </footer>
 </main>
 <script>
@@ -145,11 +150,13 @@ const timer=setInterval(refresh,15000);
 }
 
 Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "GET") {
     return json(405, { error: "Use GET" });
   }
   const url = new URL(req.url);
-  const token = url.searchParams.get("token") ?? "";
+  const headerToken = req.headers.get("X-Ride-Share-Token");
+  const token = headerToken ?? url.searchParams.get("token") ?? "";
   if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) {
     return json(404, { error: "This trip link is invalid or has expired." });
   }
@@ -168,10 +175,13 @@ Deno.serve(async (req: Request) => {
     .select("id,ride_id,expires_at")
     .eq("token_hash", tokenHash)
     .is("revoked_at", null)
-    .gt("expires_at", now)
     .maybeSingle();
   if (linkError || !link) {
     return json(404, { error: "This trip link is invalid, revoked or has expired." });
+  }
+
+  if (Date.parse(link.expires_at) <= Date.parse(now)) {
+    return json(410, { error: "This trip link has expired." });
   }
 
   const { data: snapshot, error: snapshotError } = await admin.rpc(
@@ -181,11 +191,16 @@ Deno.serve(async (req: Request) => {
   if (snapshotError || !snapshot) {
     return json(404, { error: "The shared ride is no longer available." });
   }
-  await admin.from("ride_share_links")
-    .update({ last_accessed_at: now })
-    .eq("id", link.id);
+  // Keep access statistics coarse so multiple recipients do not write every refresh.
+  await admin.from("ride_share_links").update({ last_accessed_at: now })
+    .eq("id", link.id)
+    .or(`last_accessed_at.is.null,last_accessed_at.lt.${new Date(Date.now() - 300000).toISOString()}`);
 
-  if (url.searchParams.get("format") === "json") {
+  const active = ["accepted", "driver_arriving", "arrived", "in_progress"].includes(snapshot.ride?.status);
+  if (!active) snapshot.driver_location = null;
+  if (snapshot.driver) delete snapshot.driver.avatar_url;
+
+  if (headerToken || url.searchParams.get("format") === "json") {
     return json(200, {
       snapshot,
       expires_at: link.expires_at,

@@ -141,6 +141,20 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return fail(400, "INVALID_JSON", "Request body must be valid JSON"); }
   const action = body.action;
 
+  if (action === "get_my_driver_details") {
+    const [{ data: details, error: detailsError }, { data: areas, error: areasError }] = await Promise.all([
+      db.from("driver_profiles").select("verification_status,vehicle_make,vehicle_model,vehicle_registration,vehicle_color,vehicle_categories(name)").eq("user_id", user.id).maybeSingle(),
+      db.from("driver_service_pincodes").select("service_area_pincodes(pincode,service_areas(name))").eq("driver_id", user.id).eq("status", "active"),
+    ]);
+    if (detailsError || areasError) return fail(500, "DRIVER_DETAILS_FAILED", "Driver details are temporarily unavailable");
+    const category = details?.vehicle_categories as unknown as { name?: string } | null;
+    const serviceAreas = (areas ?? []).flatMap((row) => {
+      const pin = row.service_area_pincodes as unknown as { pincode?: string; service_areas?: { name?: string } } | null;
+      return pin?.pincode ? [[pin.service_areas?.name, pin.pincode].filter(Boolean).join(" · ")] : [];
+    });
+    return respond(200, { driver: details ? { ...details, vehicle_category_name: category?.name } : null, service_areas: serviceAreas });
+  }
+
   if (action === "safety_event") {
     if (!driver || driver.verification_status !== "approved") {
       return fail(403, "APPROVED_DRIVER_REQUIRED", "An approved driver account is required");
@@ -433,6 +447,18 @@ Deno.serve(async (req: Request) => {
       });
       if (error) return fail(409, "AVAILABILITY_UPDATE_FAILED", error.message);
       return respond(200, { availability: data });
+    }
+
+    if (action === "record_offline_dispatch_location") {
+      const { error } = await db.rpc("record_offline_dispatch_location", {
+        p_driver_id: user.id,
+        p_latitude: body.latitude,
+        p_longitude: body.longitude,
+        p_accuracy_m: body.accuracyM,
+        p_recorded_at: body.recordedAt,
+      });
+      if (error) return fail(400, "LOCATION_REJECTED", "A fresh and accurate GPS fix is required");
+      return respond(200, { recorded: true });
     }
 
     if (action === "update_location") {

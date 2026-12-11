@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://czbelhtemzklcmssumpc.supabase.co; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+  <title>Alvzyo Rides · Live trip</title>
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="trip.css">
+  <script defer src="vendor/leaflet.js"></script>
+  <script defer src="trip.js"></script>
+</head>
+<body>
+  <header><div class="brand">Alvzyo Rides</div><h1>Live trip</h1></header>
+  <main>
+    <p id="status" role="status">Loading trip…</p>
+    <div id="map" aria-label="Map of the shared trip" hidden></div>
+    <section id="details" hidden>
+      <dl>
+        <div><dt>Pickup</dt><dd id="pickup"></dd></div>
+        <div><dt>Destination</dt><dd id="destination"></dd></div>
+        <div><dt>Driver</dt><dd id="driver"></dd></div>
+        <div><dt>Last GPS update</dt><dd id="location"></dd></div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>

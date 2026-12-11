@@ -44,38 +44,21 @@ async function getNearbyDriverAvailability(
   db: any,
   pincodeId: number,
   vehicleCategoryId: number,
+  pickup: PointInput,
 ): Promise<{ available_count: number; checked_at: string }> {
-  const cutoff = new Date(Date.now() - 120_000).toISOString();
-  const { data: drivers, error: driverError } = await db
-    .from("driver_profiles")
-    .select("user_id")
-    .eq("verification_status", "approved")
-    .eq("availability_status", "online")
-    .eq("vehicle_category_id", vehicleCategoryId)
-    .eq("active_pincode_id", pincodeId)
-    .limit(250);
-  if (driverError) throw driverError;
-  const driverIds = [...new Set((drivers ?? [])
-    .map((row: { user_id?: string }) => row.user_id)
-    .filter((id: unknown): id is string => typeof id === "string"))];
-  if (!driverIds.length) {
-    return { available_count: 0, checked_at: new Date().toISOString() };
-  }
-
-  const { data: locations, error: locationError } = await db
-    .from("driver_locations")
-    .select("driver_id,recorded_at")
-    .in("driver_id", driverIds)
-    .gte("recorded_at", cutoff)
-    .limit(250);
-  if (locationError) throw locationError;
-  const freshDrivers = new Set((locations ?? [])
-    .map((row: { driver_id?: string }) => row.driver_id)
-    .filter((id: unknown): id is string => typeof id === "string"));
-  return {
-    available_count: freshDrivers.size,
-    checked_at: new Date().toISOString(),
-  };
+  const { data: config, error: configError } = await db.from("service_area_dispatch_configs")
+    .select("max_radius_m").eq("pincode_id", pincodeId).maybeSingle();
+  if (configError) throw configError;
+  const { data: candidates, error } = await db.rpc("find_nearby_drivers", {
+    p_ride_id: crypto.randomUUID(),
+    p_pickup_ewkt: `SRID=4326;POINT(${pickup.longitude} ${pickup.latitude})`,
+    p_pincode_id: pincodeId,
+    p_vehicle_category_id: vehicleCategoryId,
+    p_radius_m: config?.max_radius_m ?? 15000,
+    p_limit: 100,
+  });
+  if (error) throw error;
+  return { available_count: candidates?.length ?? 0, checked_at: new Date().toISOString() };
 }
 
 async function notifyUsers(
@@ -112,23 +95,20 @@ async function notifyUsers(
   }
 }
 
-async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string) {
+async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string, includeChainOffers = true) {
   const { data: offers } = await db.from("ride_offers")
     .select("id,driver_id,expires_at")
     .eq("ride_id", rideId)
-    .eq("status", "pending");
+    .eq("status", "pending").gt("expires_at", new Date().toISOString());
   const { data: ride } = await db.from("rides")
-    .select("pickup_address,destination_address,estimated_fare,estimated_distance_m,estimated_duration_s,vehicle_category_id,currency")
+    .select("vehicle_category_id")
     .eq("id", rideId)
     .maybeSingle();
   if (ride && offers?.length) {
     const { data: category } = await db.from("vehicle_categories")
       .select("name").eq("id", ride.vehicle_category_id).maybeSingle();
-    const distance = Number(ride.estimated_distance_m ?? 0);
-    const duration = Number(ride.estimated_duration_s ?? 0);
-    const fare = Number(ride.estimated_fare ?? 0);
     const vehicle = String(category?.name ?? "Ride");
-    const body = `${String(ride.pickup_address ?? "Pickup")} → ${String(ride.destination_address ?? "Destination")} · ${distance > 0 ? (distance / 1000).toFixed(1) + " km" : "distance pending"} · ${duration > 0 ? Math.ceil(duration / 60) + " min" : "time pending"} · ${fare > 0 ? "₹" + fare.toFixed(0) : "fare pending"}`;
+    const body = "Open Alvzyo Driver to review the pickup, destination and fare.";
     await Promise.all(offers.map((offer: { id: string; driver_id: string; expires_at: string }) =>
       notifyUsers(
         url,
@@ -147,6 +127,7 @@ async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, ri
     ));
   }
 
+  if (!includeChainOffers) return;
   const { data: chainOffers } = await db.from("ride_chain_offers")
     .select("id,driver_id,expires_at")
     .eq("next_ride_id", rideId)
@@ -159,7 +140,7 @@ async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, ri
         [String(offer.driver_id)],
         "driver",
         "A possible next ride is available",
-        "A new request may be available near your current destination. Review it in Quick-Ride.",
+        "A new request may be available near your current destination. Review it in Alvzyo Rides.",
         {
           type: "ride_chain_offer",
           chain_offer_id: String(offer.id),
@@ -171,17 +152,56 @@ async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, ri
   }
 }
 
+let verifiedTripSharePage: { url: string; expiresAt: number } | undefined;
+
+async function isTripSharePageAvailable(url: string): Promise<boolean> {
+  if (verifiedTripSharePage?.url === url && verifiedTripSharePage.expiresAt > Date.now()) return true;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash || parsed.search) return false;
+    const response = await fetch(parsed, { redirect: "error", signal: AbortSignal.timeout(4000) });
+    if (!response.ok || !(await response.text()).includes("<title>Alvzyo Rides · Live trip</title>")) return false;
+    verifiedTripSharePage = { url, expiresAt: Date.now() + 300000 };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return error(405, "METHOD_NOT_ALLOWED", "Use POST");
-
-  const authorization = req.headers.get("Authorization");
-  if (!authorization?.startsWith("Bearer ")) return error(401, "AUTH_REQUIRED", "Sign in before requesting a ride");
 
   const url = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !anonKey || !serviceKey) return error(500, "SERVER_CONFIG", "Supabase server configuration is incomplete");
+
+  const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const workerToken = req.headers.get("X-Dispatch-Worker");
+  if (workerToken) {
+    const { data: valid } = await db.rpc("consume_dispatch_worker_proof", { p_proof: workerToken });
+    if (valid !== true) return error(401, "AUTH_REQUIRED", "Unauthorized");
+    const { data: rides, error: queueError } = await db.from("rides")
+      .select("id").is("driver_id", null).in("status", ["requested", "searching", "offered"])
+      .order("created_at").limit(500);
+    if (queueError) return error(500, "DISPATCH_QUEUE_FAILED", "Could not load pending ride searches");
+    let failed = 0;
+    for (let offset = 0; offset < (rides?.length ?? 0); offset += 20) {
+      await Promise.all((rides ?? []).slice(offset, offset + 20).map(async (ride) => {
+        const { data: outcome, error: dispatchError } = await db.rpc("advance_ride_search", { p_ride_id: ride.id });
+        if (dispatchError) {
+          failed++;
+          console.warn("Could not advance ride search", dispatchError.code);
+        } else if (outcome?.status === "offers_created") {
+          await notifyOfferedDrivers(db, url, serviceKey, ride.id, false);
+        }
+      }));
+    }
+    return reply(200, { checked: rides?.length ?? 0, failed });
+  }
+  const authorization = req.headers.get("Authorization");
+  if (!authorization?.startsWith("Bearer ")) return error(401, "AUTH_REQUIRED", "Sign in before requesting a ride");
 
   const authClient = createClient(url, anonKey, {
     global: { headers: { Authorization: authorization } },
@@ -191,7 +211,6 @@ Deno.serve(async (req: Request) => {
   const user = authData.user;
   if (authError || !user) return error(401, "INVALID_SESSION", "Your session is invalid or expired");
 
-  const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const [{ data: roleRows, error: roleError }, { data: profile, error: profileError }] = await Promise.all([
     db.from("user_roles").select("role").eq("user_id", user.id).eq("role", "customer"),
     db.from("profiles").select("account_status").eq("id", user.id).maybeSingle(),
@@ -221,97 +240,15 @@ Deno.serve(async (req: Request) => {
       return reply(200, { status: ride.status, dispatch: "not_needed" });
     }
 
-    // Keep customer searches bounded to five minutes. The persisted ride row
-    // is the source of truth when the app is closed and later reopened.
-    const requestedAt = Date.parse(String(ride.created_at ?? ""));
-    if (!Number.isFinite(requestedAt) || Date.now() - requestedAt >= 5 * 60 * 1000) {
-      const { data: closedRide, error: closeError } = await db.from("rides")
-        .update({ status: "no_driver_found" })
-        .eq("id", rideId)
-        .eq("customer_id", user.id)
-        .is("driver_id", null)
-        .in("status", ["requested", "searching", "offered"])
-        .select("id")
-        .maybeSingle();
-      if (closeError) return error(500, "DISPATCH_TIMEOUT_FAILED", "The ride search could not be closed safely");
-      if (closedRide) {
-        await db.from("ride_events").insert({
-          ride_id: rideId,
-          actor_user_id: user.id,
-          event_type: "dispatch_timeout",
-          previous_status: ride.status,
-          new_status: "no_driver_found",
-          details: { search_limit_seconds: 300 },
-        });
-      }
-      return reply(200, { status: closedRide ? "no_driver_found" : ride.status, search_expired: true });
-    }
-
-    const { data: pendingOffers, error: pendingError } = await db.from("ride_offers")
-      .select("id")
-      .eq("ride_id", rideId)
-      .eq("status", "pending")
-      .gt("expires_at", new Date().toISOString());
-    if (pendingError) return error(500, "OFFER_LOOKUP_FAILED", "Unable to check current driver offers");
-    if ((pendingOffers ?? []).length > 0) {
-      return reply(200, { status: "waiting_for_responses", pending_offers: pendingOffers.length });
-    }
-
-    const { data: context, error: contextError } = await db.rpc(
-      "get_ride_dispatch_context", { p_ride_id: rideId },
-    );
-    if (contextError || !context) {
-      console.error("Ride dispatch retry context failed", contextError?.message);
-      return error(500, "DISPATCH_CONTEXT_FAILED", "Ride dispatch could not be resumed");
-    }
-    const settings = context.dispatch as Record<string, number>;
-    const initial = Number(settings.initial_radius_m ?? 2000);
-    const maximum = Number(settings.max_radius_m ?? 15000);
-    const step = Number(settings.radius_step_m ?? 2000);
-    const { data: lastAttempt, error: attemptError } = await db.from("ride_dispatch_attempts")
-      .select("search_radius_m")
-      .eq("ride_id", rideId)
-      .order("attempted_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (attemptError) return error(500, "DISPATCH_HISTORY_FAILED", "Ride dispatch history could not be loaded");
-    const radius = lastAttempt
-      ? Number(lastAttempt.search_radius_m) + step
-      : initial;
-
-    if (!Number.isFinite(radius) || radius > maximum) {
-      const { data: closedRide, error: closeError } = await db.from("rides")
-        .update({ status: "no_driver_found" })
-        .eq("id", rideId)
-        .eq("customer_id", user.id)
-        .is("driver_id", null)
-        .in("status", ["requested", "searching", "offered"])
-        .select("id")
-        .maybeSingle();
-      if (closeError) return error(500, "DISPATCH_TIMEOUT_FAILED", "The ride search could not be closed safely");
-      if (closedRide) {
-        await db.from("ride_events").insert({
-          ride_id: rideId,
-          actor_user_id: user.id,
-          event_type: "dispatch_timeout",
-          previous_status: ride.status,
-          new_status: "no_driver_found",
-          details: { max_radius_m: maximum },
-        });
-      }
-      return reply(200, { status: closedRide ? "no_driver_found" : ride.status });
-    }
-
-    const { data: outcome, error: dispatchError } = await db.rpc("create_ride_offer_batch", {
+    const { data: outcome, error: dispatchError } = await db.rpc("advance_ride_search", {
       p_ride_id: rideId,
-      p_radius_m: radius,
     });
     if (dispatchError) {
       console.error("Ride dispatch retry failed", dispatchError.message);
       return error(500, "DISPATCH_RETRY_FAILED", "Nearby drivers could not be contacted. Please retry.");
     }
     if (outcome?.status === "offers_created") {
-      await notifyOfferedDrivers(db, url, serviceKey, rideId);
+      await notifyOfferedDrivers(db, url, serviceKey, rideId, false);
     }
     return reply(200, { status: outcome?.status ?? "unknown", dispatch: outcome });
   }
@@ -424,6 +361,9 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "create_share_link") {
+    const tripShareUrl = Deno.env.get("TRIP_SHARE_PAGE_URL") ??
+      "https://mauryasujeet698-svg.github.io/Alvzyo-ride/";
+
     const rideId = String(body.rideId ?? "");
     if (!rideId) return error(400, "RIDE_REQUIRED", "rideId is required");
     const { data: ride, error: rideError } = await db.from("rides")
@@ -434,6 +374,9 @@ Deno.serve(async (req: Request) => {
       return error(409, "RIDE_NOT_ACTIVE", "A share link can only be created for an active assigned ride");
     }
 
+    if (!(await isTripSharePageAvailable(tripShareUrl))) {
+      return error(503, "TRIP_SHARE_UNAVAILABLE", "Live trip sharing is temporarily unavailable. Try again later.");
+    }
     const tokenBytes = new Uint8Array(32);
     crypto.getRandomValues(tokenBytes);
     const token = btoa(String.fromCharCode(...tokenBytes))
@@ -466,9 +409,7 @@ Deno.serve(async (req: Request) => {
       return error(500, "SHARE_LINK_REVOKE_FAILED", "Unable to rotate the previous trip-share link");
     }
 
-    const baseUrl = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
-    if (!baseUrl) return error(500, "SERVER_CONFIG", "Supabase URL is not configured");
-    const shareUrl = baseUrl + "/functions/v1/ride-share?token=" + encodeURIComponent(token);
+    const shareUrl = tripShareUrl + "#token=" + encodeURIComponent(token);
     const { error: auditError } = await db.from("ride_safety_events").insert({
       ride_id: rideId,
       actor_user_id: user.id,
@@ -644,6 +585,7 @@ Deno.serve(async (req: Request) => {
           db,
           Number(context.pincode_id),
           categoryId,
+          pickup,
         );
       } catch (availabilityError) {
         console.warn("Nearby driver availability could not be loaded", String(availabilityError));

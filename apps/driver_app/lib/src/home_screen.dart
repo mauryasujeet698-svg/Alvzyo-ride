@@ -46,15 +46,35 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   final Set<String> _seenOfferIds = <String>{};
   final Map<String, Future<Map<String, dynamic>>> _offerDetailsCache = {};
   final List<Map<String, dynamic>> _polledOffers = [];
+
   bool _offerPollReady = false;
   Timer? _offerPollTimer;
+  bool _offerRealtimeFailed = false;
+  bool _offerRefreshInFlight = false;
+  String? _streamUser;
+  String? _startupUser;
+  late Stream<List<Map<String, dynamic>>> _profileStream;
+  late Stream<List<Map<String, dynamic>>> _offerStream;
+  late Stream<List<Map<String, dynamic>>> _chainOfferStream;
+  late Stream<List<Map<String, dynamic>>> _ridesStream;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     unawaited(_detectCurrentPosition());
-    _offerPollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-      unawaited(_pollPendingOffers());
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        unawaited(_pollPendingOffers());
+        if (!_online) unawaited(_detectCurrentPosition());
+      },
+    );
+    _offerPollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (_online &&
+          _offerRealtimeFailed &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(_pollPendingOffers());
+      }
     });
     if (QuickRideAuth.currentUser != null) unawaited(_pollPendingOffers());
     if (QuickRideBackend.isInitialized && QuickRideAuth.currentUser != null) {
@@ -71,9 +91,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           _documents = [];
           _polledOffers.clear();
           _offerPollReady = false;
+          _offerRealtimeFailed = false;
+          _streamUser = null;
+          _startupUser = null;
+          _seenOfferIds.clear();
+          _offerDetailsCache.clear();
         } else {
           _loadCategories();
           _loadDocuments();
+          unawaited(_ensureOfflineAtStartup());
           unawaited(_pollPendingOffers());
           unawaited(_restoreActiveDriverRide());
         }
@@ -96,12 +122,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _locationSubscription?.cancel();
     _authSubscription?.cancel();
     _offerPollTimer?.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
   Future<void> _pollPendingOffers() async {
     final user = QuickRideAuth.currentUser;
-    if (user == null || !QuickRideBackend.isInitialized) return;
+    if (user == null ||
+        !QuickRideBackend.isInitialized ||
+        _offerRefreshInFlight)
+      return;
+    _offerRefreshInFlight = true;
     try {
       final rows = await QuickRideBackend.client
           .from('ride_offers')
@@ -111,7 +142,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           .gt('expires_at', DateTime.now().toUtc().toIso8601String())
           .order('created_at', ascending: false)
           .limit(20);
-      if (!mounted) return;
+      if (!mounted || QuickRideAuth.currentUser?.id != user.id) return;
       final fresh = rows.map((row) => Map<String, dynamic>.from(row)).toList();
       for (final row in fresh) {
         final offerId = row['id'].toString();
@@ -126,23 +157,45 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         _offerPollReady = true;
       });
     } catch (error) {
-      debugPrint('Pending ride-offer refresh failed (' + error.runtimeType.toString() + ').');
+      debugPrint('Pending ride-offer refresh failed (${error.runtimeType}).');
+    } finally {
+      _offerRefreshInFlight = false;
     }
   }
 
   Future<void> _ensureOfflineAtStartup() async {
     final user = QuickRideAuth.currentUser;
-    if (user == null || !QuickRideBackend.isInitialized) return;
+    if (user == null ||
+        !QuickRideBackend.isInitialized ||
+        _startupUser == user.id)
+      return;
+    _startupUser = user.id;
     try {
-      final active = await QuickRideBackend.client.from('rides')
-          .select('id').eq('driver_id', user.id)
-          .inFilter('status', ['accepted', 'driver_arriving', 'arrived', 'in_progress'])
+      final active = await QuickRideBackend.client
+          .from('rides')
+          .select('id')
+          .eq('driver_id', user.id)
+          .inFilter('status', [
+            'accepted',
+            'driver_arriving',
+            'arrived',
+            'in_progress',
+          ])
           .limit(1);
-      if (active.isNotEmpty) return;
+      if (active.isNotEmpty || QuickRideAuth.currentUser?.id != user.id) return;
       await _invoke('set_offline');
-      if (mounted) setState(() { _online = false; _activePincodeLabel = ''; });
+      if (mounted && QuickRideAuth.currentUser?.id == user.id) {
+        setState(() {
+          _online = false;
+          _activePincodeLabel = '';
+        });
+        unawaited(_detectCurrentPosition());
+      }
     } catch (error) {
-      debugPrint('Could not reset driver availability at startup (${error.runtimeType}).');
+      if (_startupUser == user.id) _startupUser = null;
+      debugPrint(
+        'Could not reset driver availability at startup (${error.runtimeType}).',
+      );
     }
   }
 
@@ -150,7 +203,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   String? _restoredRideId;
 
   Future<void> _restoreActiveDriverRide() async {
-    if (widget.suppressAutoRestore || _restoringActiveRide || !QuickRideBackend.isInitialized) return;
+    if (widget.suppressAutoRestore ||
+        _restoringActiveRide ||
+        !QuickRideBackend.isInitialized)
+      return;
     final user = QuickRideAuth.currentUser;
     if (user == null) return;
     _restoringActiveRide = true;
@@ -160,14 +216,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           .select('id,status,accepted_at,created_at')
           .eq('driver_id', user.id)
           .inFilter('status', [
-            'accepted', 'driver_arriving', 'arrived', 'in_progress',
+            'accepted',
+            'driver_arriving',
+            'arrived',
+            'in_progress',
           ])
           .order('accepted_at', ascending: false)
           .limit(1)
           .maybeSingle();
       final rideId = ride?['id']?.toString();
-      if (!mounted || rideId == null || rideId.isEmpty ||
-          rideId == _restoredRideId) return;
+      if (!mounted ||
+          rideId == null ||
+          rideId.isEmpty ||
+          rideId == _restoredRideId)
+        return;
       _restoredRideId = rideId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -175,7 +237,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       });
     } catch (error) {
       // The live ride card remains available if navigation restoration fails.
-      debugPrint('Active driver ride could not be restored (' + error.runtimeType.toString() + ').');
+      debugPrint(
+        'Active driver ride could not be restored (' +
+            error.runtimeType.toString() +
+            ').',
+      );
     } finally {
       _restoringActiveRide = false;
     }
@@ -194,7 +260,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         _categoryId = rows.isEmpty ? null : (rows.first['id'] as num).toInt();
       });
     } catch (error) {
-      if (mounted) setState(() => _message = 'Vehicle options are temporarily unavailable. Please try again.');
+      if (mounted)
+        setState(
+          () => _message =
+              'Vehicle options are temporarily unavailable. Please try again.',
+        );
     }
   }
 
@@ -218,13 +288,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       await work();
     } catch (error) {
       if (mounted) {
-        final details = error.toString().replaceFirst('Exception: ', '').replaceFirst('StateError: ', '');
-        final safeDetails = details.length > 180 ? details.substring(0, 180) : details;
-        final friendlyMessage = details.contains('OTP_INVALID') || details.toLowerCase().contains('wrong pickup pin')
+        final details = error
+            .toString()
+            .replaceFirst('Exception: ', '')
+            .replaceFirst('StateError: ', '');
+        final safeDetails = details.length > 180
+            ? details.substring(0, 180)
+            : details;
+        final friendlyMessage =
+            details.contains('OTP_INVALID') ||
+                details.toLowerCase().contains('wrong pickup pin')
             ? 'Wrong PIN. Please check the customer PIN and try again.'
             : (details.contains('OTP_RATE_LIMIT')
-                ? 'Too many incorrect PIN attempts. Please contact support.'
-                : (safeDetails.isEmpty ? 'The requested action could not be completed. Please try again.' : safeDetails));
+                  ? 'Too many incorrect PIN attempts. Please contact support.'
+                  : (safeDetails.isEmpty
+                        ? 'The requested action could not be completed. Please try again.'
+                        : safeDetails));
         setState(() => _message = friendlyMessage);
       }
     } finally {
@@ -250,13 +329,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       });
       await _loadDocuments();
       if (mounted) {
-        setState(() => _message = 'Application submitted. Admin review is required before you can go online. Your service area will be detected automatically using GPS.');
+        setState(
+          () => _message =
+              'Application submitted. Admin review is required before you can go online. Your service area will be detected automatically using GPS.',
+        );
       }
     });
   }
 
   Future<void> _loadDocuments() async {
-    if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null) return;
+    if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null)
+      return;
     if (mounted) setState(() => _loadingDocuments = true);
     try {
       final result = await _invoke('list_documents');
@@ -265,7 +348,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           .toList();
       if (mounted) setState(() => _documents = rows);
     } catch (error) {
-      if (mounted) setState(() => _message = 'Document status could not be loaded. Please try again.');
+      if (mounted)
+        setState(
+          () => _message =
+              'Document status could not be loaded. Please try again.',
+        );
     } finally {
       if (mounted) setState(() => _loadingDocuments = false);
     }
@@ -285,7 +372,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (file == null) return;
       final fileLength = file.lengthSync() ?? await file.length();
       if (fileLength == null || fileLength < 1) {
-        throw StateError('The selected file could not be read. Please choose it again.');
+        throw StateError(
+          'The selected file could not be read. Please choose it again.',
+        );
       }
       if (fileLength > 5 * 1024 * 1024) {
         throw StateError('Each document must be 5 MB or smaller.');
@@ -301,11 +390,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         'png' => 'image/png',
         _ => '',
       };
-      if (contentType.isEmpty) throw StateError('Choose a PDF, JPG or PNG file.');
+      if (contentType.isEmpty)
+        throw StateError('Choose a PDF, JPG or PNG file.');
       final safeName = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
       final suffix = Random.secure().nextInt(1 << 32).toRadixString(16);
-      final objectPath = user.id + '/' + documentType + '/' +
-          DateTime.now().millisecondsSinceEpoch.toString() + '_' + suffix + '_' + safeName;
+      final objectPath =
+          user.id +
+          '/' +
+          documentType +
+          '/' +
+          DateTime.now().millisecondsSinceEpoch.toString() +
+          '_' +
+          suffix +
+          '_' +
+          safeName;
 
       setState(() {
         _uploadingDocumentType = documentType;
@@ -316,26 +414,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           .uploadBinary(
             objectPath,
             bytes,
-            fileOptions: FileOptions(
-              contentType: contentType,
-              upsert: false,
-            ),
+            fileOptions: FileOptions(contentType: contentType, upsert: false),
           );
       await _invoke('register_document', {
         'documentType': documentType,
         'objectPath': objectPath,
         'contentType': contentType,
         'byteSize': bytes.length,
-        'expiresAt': (_documentExpiryDates[documentType] ??
-                _existingDocumentExpiry(documentType))
-            ?.toIso8601String(),
+        'expiresAt':
+            (_documentExpiryDates[documentType] ??
+                    _existingDocumentExpiry(documentType))
+                ?.toIso8601String(),
       });
       await _loadDocuments();
       if (mounted) {
-        setState(() => _message = 'Document uploaded. It is waiting for Admin review.');
+        setState(
+          () => _message = 'Document uploaded. It is waiting for Admin review.',
+        );
       }
     } catch (error) {
-      if (mounted) setState(() => _message = 'Document upload failed. Please try again.');
+      if (mounted)
+        setState(() => _message = 'Document upload failed. Please try again.');
     } finally {
       if (mounted) setState(() => _uploadingDocumentType = null);
     }
@@ -358,7 +457,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Future<void> _chooseDocumentExpiry(String documentType) async {
     final now = DateTime.now();
-    final initial = _documentExpiryDates[documentType] ??
+    final initial =
+        _documentExpiryDates[documentType] ??
         _existingDocumentExpiry(documentType) ??
         now.add(const Duration(days: 365));
     final selected = await showDatePicker(
@@ -385,36 +485,47 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Required verification documents',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Required verification documents',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 5),
-            const Text('Upload a clear PDF, JPG or PNG for each item. Maximum 5 MB per file. Add the expiry date where the document has one. Admin approval is required before you can go online.'),
+            const Text(
+              'Upload a clear PDF, JPG or PNG for each item. Maximum 5 MB per file. Add the expiry date where the document has one. Admin approval is required before you can go online.',
+            ),
             if (_loadingDocuments) const LinearProgressIndicator(),
             const SizedBox(height: 8),
             ...requiredDocuments.entries.map((entry) {
-              final matches = _documents.where(
-                (document) => document['document_type'] == entry.key,
-              ).toList();
+              final matches = _documents
+                  .where((document) => document['document_type'] == entry.key)
+                  .toList();
               final latest = matches.isEmpty ? null : matches.first;
-              final status = latest?['verification_status']?.toString() ?? 'not_uploaded';
+              final status =
+                  latest?['verification_status']?.toString() ?? 'not_uploaded';
               final existingExpiry = _existingDocumentExpiry(entry.key);
-              final selectedExpiry = _documentExpiryDates[entry.key] ?? existingExpiry;
-              final isExpired = existingExpiry != null &&
-                  DateUtils.dateOnly(existingExpiry).isBefore(DateUtils.dateOnly(DateTime.now()));
+              final selectedExpiry =
+                  _documentExpiryDates[entry.key] ?? existingExpiry;
+              final isExpired =
+                  existingExpiry != null &&
+                  DateUtils.dateOnly(
+                    existingExpiry,
+                  ).isBefore(DateUtils.dateOnly(DateTime.now()));
               final isApproved = status == 'approved' && !isExpired;
               final isUploading = _uploadingDocumentType == entry.key;
               final statusLabel = isExpired
                   ? 'Expired'
                   : status == 'not_uploaded'
-                      ? 'Not uploaded'
-                      : status.replaceAll('_', ' ');
+                  ? 'Not uploaded'
+                  : status.replaceAll('_', ' ');
               final expiryLabel = selectedExpiry == null
                   ? 'Expiry date optional'
                   : 'Expires: ' + _formatDocumentDate(selectedExpiry);
               return ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(
-                  isApproved ? Icons.verified_rounded : Icons.description_outlined,
+                  isApproved
+                      ? Icons.verified_rounded
+                      : Icons.description_outlined,
                   color: isApproved ? Colors.green : null,
                 ),
                 title: Text(entry.value),
@@ -434,7 +545,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                           : () => _chooseDocumentExpiry(entry.key),
                       icon: const Icon(Icons.calendar_month_outlined, size: 16),
                       label: Text(
-                        selectedExpiry == null ? 'Set expiry date' : 'Change expiry date',
+                        selectedExpiry == null
+                            ? 'Set expiry date'
+                            : 'Change expiry date',
                       ),
                     ),
                   ],
@@ -446,13 +559,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : isApproved
-                        ? const Icon(Icons.check_circle, color: Colors.green)
-                        : OutlinedButton(
-                            onPressed: _busy || _uploadingDocumentType != null
-                                ? null
-                                : () => _uploadDocument(entry.key),
-                            child: Text(status == 'not_uploaded' ? 'Upload' : 'Replace'),
-                          ),
+                    ? const Icon(Icons.check_circle, color: Colors.green)
+                    : OutlinedButton(
+                        onPressed: _busy || _uploadingDocumentType != null
+                            ? null
+                            : () => _uploadDocument(entry.key),
+                        child: Text(
+                          status == 'not_uploaded' ? 'Upload' : 'Replace',
+                        ),
+                      ),
               );
             }),
           ],
@@ -464,7 +579,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<void> _setOnline(bool online) async {
     await _run(() async {
       if (online) {
-        final position = await QuickRideMaps.currentPosition(forceRefresh: true);
+        final position = await QuickRideMaps.currentPosition(
+          forceRefresh: true,
+        );
         final result = await _invoke('set_online', {
           'longitude': position.longitude,
           'latitude': position.latitude,
@@ -478,15 +595,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         _activePincodeLabel = availability['pincode']?.toString() ?? '';
         if (!accepted) {
           if (mounted) {
-            setState(() => _message = availability['message']?.toString() ??
-                'Alvzyo is not serviceable at your current location.');
+            setState(
+              () => _message =
+                  availability['message']?.toString() ??
+                  'Alvzyo is not serviceable at your current location.',
+            );
           }
           return;
         }
         _startLocationUpdates();
         if (mounted) {
-          setState(() => _message = availability['message']?.toString() ??
-              'You are online and ready to receive rides.');
+          setState(
+            () => _message =
+                availability['message']?.toString() ??
+                'You are online and ready to receive rides.',
+          );
         }
       } else {
         await _invoke('set_offline');
@@ -494,14 +617,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         _activePincodeLabel = '';
         await _locationSubscription?.cancel();
         _locationSubscription = null;
-        if (mounted) setState(() => _message = 'You are offline.');
+        if (mounted) {
+          setState(() => _message = 'You are offline.');
+          unawaited(_detectCurrentPosition());
+        }
       }
     });
   }
 
-  Future<void> _syncAvailabilityFromProfile(
-    Map<String, dynamic> driver,
-  ) async {
+  Future<void> _syncAvailabilityFromProfile(Map<String, dynamic> driver) async {
     final status = driver['availability_status']?.toString() ?? 'offline';
     final pincodeId = driver['active_pincode_id'];
     final shouldShareLocation = status == 'online' || status == 'busy';
@@ -528,7 +652,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _message = 'Driver availability could not be restored. Please try again.');
+        setState(
+          () => _message =
+              'Driver availability could not be restored. Please try again.',
+        );
       }
       _availabilitySyncKey = null;
     } finally {
@@ -543,10 +670,29 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       setState(() {
         _currentPosition = LatLng(position.latitude, position.longitude);
       });
+      if (!_online &&
+          QuickRideBackend.isInitialized &&
+          QuickRideAuth.currentUser != null &&
+          position.accuracy <= 100) {
+        try {
+          await _invoke('record_offline_dispatch_location', {
+            'latitude': position.latitude,
+            'longitude': position.longitude,
+            'accuracyM': position.accuracy,
+            'recordedAt': position.timestamp.toUtc().toIso8601String(),
+          });
+        } catch (error) {
+          debugPrint(
+            'Offline dispatch location deferred (${error.runtimeType}).',
+          );
+        }
+      }
     } catch (error) {
-      if (mounted) setState(() {
-        _message = 'Location unavailable. Enable GPS and grant location permission to go online.';
-      });
+      if (mounted)
+        setState(() {
+          _message =
+              'Location unavailable. Enable GPS and grant location permission to go online.';
+        });
     }
   }
 
@@ -554,37 +700,60 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     setState(() => _mapRecenterSignal++);
   }
 
-  Widget _captainMap({double height = 270}) => SizedBox(
-        height: height,
-        child: ClipRRect(
-          borderRadius: BorderRadius.zero,
-          child: Stack(
-            children: [
-              QuickRideMapView(
-                userAgentPackageName: 'com.alvzyo.ride.driver',
-                key: const ValueKey('alvzyo-driver-map'),
-                initialCenter: _currentPosition ?? const LatLng(25.45, 81.85),
-                initialZoom: 13.5,
-                currentPosition: _currentPosition,
-                cameraTarget: _currentPosition,
-                followCurrentPosition: false,
-                recenterSignal: _mapRecenterSignal,
-              ),
-              Positioned(
-                right: 12,
-                bottom: 12,
-                child: FloatingActionButton.small(
-                  heroTag: 'captain-map-recenter',
-                  onPressed: _currentPosition == null
-                      ? _detectCurrentPosition
-                      : _recenterMap,
-                  child: const Icon(Icons.my_location_rounded),
+  Widget _captainMap({
+    double height = 270,
+    Map<String, dynamic>? offer,
+  }) => SizedBox(
+    height: height,
+    child: ClipRRect(
+      borderRadius: BorderRadius.zero,
+      child: Stack(
+        children: [
+          QuickRideMapView(
+            userAgentPackageName: 'com.alvzyo.ride.driver',
+            key: const ValueKey('alvzyo-driver-map'),
+            initialCenter: _currentPosition ?? const LatLng(25.45, 81.85),
+            initialZoom: 13.5,
+            currentPosition: _currentPosition,
+            cameraTarget: _currentPosition,
+            followCurrentPosition: false,
+            recenterSignal: _mapRecenterSignal,
+          ),
+          if (offer != null)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 8,
+              left: 12,
+              right: 12,
+              child: _OfferCountdown(
+                key: ValueKey('map-offer-${offer['id']}'),
+                expiresAt: DateTime.tryParse(offer['expires_at'].toString()),
+                builder: (seconds) => Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.notifications_active_outlined),
+                    title: const Text('Incoming ride offer'),
+                    trailing: Text('${seconds}s'),
+                    onTap: () => context.push(
+                      '/offer/${Uri.encodeComponent(offer['id'].toString())}',
+                    ),
+                  ),
                 ),
               ),
-            ],
+            ),
+          Positioned(
+            right: 12,
+            bottom: 12,
+            child: FloatingActionButton.small(
+              heroTag: 'captain-map-recenter',
+              onPressed: _currentPosition == null
+                  ? _detectCurrentPosition
+                  : _recenterMap,
+              child: const Icon(Icons.my_location_rounded),
+            ),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
   void _startLocationUpdates() {
     if (_locationSubscription != null) return;
@@ -596,7 +765,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           });
         }
         final now = DateTime.now();
-        if (now.difference(_lastLocationSent) < const Duration(seconds: 8)) return;
+        if (now.difference(_lastLocationSent) < const Duration(seconds: 8))
+          return;
         _lastLocationSent = now;
         try {
           await _invoke('update_location', {
@@ -608,11 +778,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             'recordedAt': position.timestamp.toUtc().toIso8601String(),
           });
         } catch (error) {
-          if (mounted) setState(() => _message = 'Location update failed. Check GPS and connection.');
+          if (mounted)
+            setState(
+              () => _message =
+                  'Location update failed. Check GPS and connection.',
+            );
         }
       },
       onError: (Object error) {
-        if (mounted) setState(() => _message = 'GPS updates stopped. Check location permission and GPS.');
+        if (mounted)
+          setState(
+            () => _message =
+                'GPS updates stopped. Check location permission and GPS.',
+          );
       },
     );
   }
@@ -624,7 +802,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       await _invoke(action, values);
       if (action == 'start') _otp.clear();
       if (action == 'complete' && mounted) {
-        setState(() => _message = 'Trip completed. Fare was calculated by the server.');
+        setState(
+          () => _message = 'Trip completed. Fare was calculated by the server.',
+        );
       }
     });
   }
@@ -632,7 +812,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<void> _signIn() async {
     if (!QuickRideBackend.isInitialized) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sign-in service is unavailable. Check your connection and try again.')),
+        const SnackBar(
+          content: Text(
+            'Sign-in service is unavailable. Check your connection and try again.',
+          ),
+        ),
       );
       return;
     }
@@ -648,7 +832,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     } catch (error) {
       if (mounted) {
         final details = error.toString();
-        final safeDetails = details.length > 180 ? details.substring(0, 180) : details;
+        final safeDetails = details.length > 180
+            ? details.substring(0, 180)
+            : details;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Google sign-in failed: $safeDetails')),
         );
@@ -660,9 +846,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Widget _previewScreen() {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Alvzyo Driver'),
-      ),
+      appBar: AppBar(title: const Text('Alvzyo Driver')),
       body: Column(
         children: [
           Expanded(child: _captainMap(height: double.infinity)),
@@ -707,214 +891,341 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       return _previewScreen();
     }
 
-    final profile = QuickRideBackend.client
-        .from('driver_profiles').stream(primaryKey: ['user_id']).eq('user_id', user.id);
-    final offers = QuickRideBackend.client
-        .from('ride_offers').stream(primaryKey: ['id']).eq('driver_id', user.id);
-    final chainOffers = QuickRideBackend.client
-        .from('ride_chain_offers').stream(primaryKey: ['id']).eq('driver_id', user.id);
-    final rides = QuickRideBackend.client
-        .from('rides').stream(primaryKey: ['id']).eq('driver_id', user.id);
+    if (_streamUser != user.id) {
+      _streamUser = user.id;
+      final db = QuickRideBackend.client;
+      _profileStream = db
+          .from('driver_profiles')
+          .stream(primaryKey: ['user_id'])
+          .eq('user_id', user.id);
+      _offerStream = db
+          .from('ride_offers')
+          .stream(primaryKey: ['id'])
+          .eq('driver_id', user.id);
+      _chainOfferStream = db
+          .from('ride_chain_offers')
+          .stream(primaryKey: ['id'])
+          .eq('driver_id', user.id);
+      _ridesStream = db
+          .from('rides')
+          .stream(primaryKey: ['id'])
+          .eq('driver_id', user.id);
+    }
 
     return Scaffold(
       body: SafeArea(
         top: false,
         bottom: false,
         child: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: profile,
-        builder: (context, snapshot) {
-          final driver = snapshot.data?.isNotEmpty == true ? snapshot.data!.first : null;
-          if (snapshot.connectionState == ConnectionState.waiting && driver == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (driver == null) return _applicationForm();
-          final status = driver['verification_status'].toString();
-          if (status != 'approved') return _pendingApproval(status);
-          unawaited(_syncAvailabilityFromProfile(driver));
+          stream: _profileStream,
+          builder: (context, snapshot) {
+            final driver = snapshot.data?.isNotEmpty == true
+                ? snapshot.data!.first
+                : null;
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                driver == null) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (driver == null) return _applicationForm();
+            final status = driver['verification_status'].toString();
+            if (status != 'approved') return _pendingApproval(status);
+            unawaited(_syncAvailabilityFromProfile(driver));
 
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 16),
-            children: [
-              _captainMap(height: 290),
-              const SizedBox(height: 12),
-              StreamBuilder<List<Map<String, dynamic>>>(
-                              stream: offers,
-                              builder: (context, offerSnapshot) {
-                                final sourceRows = _offerPollReady
-                                    ? _polledOffers
-                                    : (offerSnapshot.data ?? []);
-                                final rows = sourceRows
-                                    .where((row) => row['status'] == 'pending' &&
-                                        DateTime.tryParse(row['expires_at'].toString())?.isAfter(DateTime.now()) == true)
-                                    .toList();
-                                for (final row in rows) {
-                                  final offerId = row['id'].toString();
-                                  if (_seenOfferIds.add(offerId)) {
-                                    unawaited(SystemSound.play(SystemSoundType.alert));
-                                  }
-                                }
-                                if (offerSnapshot.hasError && !_offerPollReady) return Text('Offer updates unavailable: ${offerSnapshot.error}');
-                                if (!offerSnapshot.hasData && !_offerPollReady) return const LinearProgressIndicator();
-                                if (rows.isEmpty) return const SizedBox.shrink();
-                                return Column(children: rows.map(_offerCard).toList());
-                              },
-                            ),
-              
-              const SizedBox(height: 12),
-              _availabilityCard(),
-              const SizedBox(height: 12),
-              if (_message != null) ...[
-                const SizedBox(height: 8),
-                Text(_message!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
-              const SizedBox(height: 20),
-              const SizedBox(height: 20),
-              Text('Next rides near your destination', style: Theme.of(context).textTheme.titleLarge),
-              StreamBuilder<List<Map<String, dynamic>>>(
-                stream: chainOffers,
-                builder: (context, chainSnapshot) {
-                  final rows = (chainSnapshot.data ?? [])
-                      .where((row) => row['status'] == 'offered' &&
-                          DateTime.tryParse(row['expires_at'].toString())?.isAfter(DateTime.now()) == true)
-                      .toList();
-                  if (chainSnapshot.hasError) return Text('Ride-chain updates unavailable: ${chainSnapshot.error}');
-                  if (!chainSnapshot.hasData) return const LinearProgressIndicator();
-                  if (rows.isEmpty) return const Text('No nearby next-ride offers.');
-                  return Column(children: rows.map(_chainOfferCard).toList());
-                },
-              ),
-              const SizedBox(height: 20),
-              Text('Current rides', style: Theme.of(context).textTheme.titleLarge),
-              StreamBuilder<List<Map<String, dynamic>>>(
-                stream: rides,
-                builder: (context, rideSnapshot) {
-                  if (rideSnapshot.hasError) return Text('Ride status unavailable: ${rideSnapshot.error}');
-                  if (!rideSnapshot.hasData) return const LinearProgressIndicator();
-                  final active = rideSnapshot.data!.where((row) {
-                    final status = row['status']?.toString();
-                    if (const {'accepted', 'driver_arriving', 'arrived', 'in_progress'}.contains(status)) return true;
-                    if (status == 'cancelled') {
-                      final cancelledAt = DateTime.tryParse(row['cancelled_at']?.toString() ?? '');
-                      return cancelledAt != null && DateTime.now().difference(cancelledAt.toLocal()) < const Duration(minutes: 10);
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 16),
+              children: [
+                StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: _offerStream,
+                  builder: (context, offerSnapshot) {
+                    _offerRealtimeFailed = offerSnapshot.hasError;
+                    final sourceRows =
+                        offerSnapshot.hasData && !offerSnapshot.hasError
+                        ? offerSnapshot.data!
+                        : _polledOffers;
+                    final rows = sourceRows
+                        .where(
+                          (row) =>
+                              row['status'] == 'pending' &&
+                              DateTime.tryParse(
+                                    row['expires_at'].toString(),
+                                  )?.isAfter(DateTime.now()) ==
+                                  true,
+                        )
+                        .toList();
+                    for (final row in rows) {
+                      final offerId = row['id'].toString();
+                      if (_seenOfferIds.add(offerId)) {
+                        unawaited(SystemSound.play(SystemSoundType.alert));
+                      }
                     }
-                    return false;
-                  }).toList();
-                  if (active.isEmpty) return const Text('No active ride.');
-                  final sharedTripIds = active
-                      .where((row) => row['shared_auto_trip_id'] != null)
-                      .map((row) => row['shared_auto_trip_id'].toString())
-                      .toSet();
-                  final sharedRideIds = active
-                      .where((row) => row['shared_auto_trip_id'] != null)
-                      .map((row) => row['id'].toString())
-                      .toSet();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (sharedTripIds.isNotEmpty) ...[
-                        Text('Shared Auto trips', style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 8),
-                        ...sharedTripIds.map((tripId) {
-                          final leadRideId = active.firstWhere(
-                            (row) => row['shared_auto_trip_id'].toString() == tripId,
-                          )['id'].toString();
-                          return _sharedAutoTripCard(tripId, leadRideId);
-                        }),
+                    return Column(
+                      children: [
+                        AnnotatedRegion<SystemUiOverlayStyle>(
+                          value: const SystemUiOverlayStyle(
+                            statusBarColor: Colors.transparent,
+                            statusBarIconBrightness: Brightness.dark,
+                            statusBarBrightness: Brightness.light,
+                          ),
+                          child: _captainMap(
+                            height: 290,
+                            offer: rows.firstOrNull,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        if (offerSnapshot.hasError && !_offerPollReady)
+                          const Text(
+                            'Ride offer updates are temporarily unavailable.',
+                          ),
+                        ...rows.map(_offerCard),
                       ],
-                      ...active
-                          .where((row) => !sharedRideIds.contains(row['id'].toString()))
-                          .map(_activeRideCard),
-                    ],
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
+                    );
+                  },
+                ),
+
+                const SizedBox(height: 12),
+                _availabilityCard(),
+                const SizedBox(height: 12),
+                if (_message != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _message!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+                StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: _chainOfferStream,
+                  builder: (context, chainSnapshot) {
+                    final rows = (chainSnapshot.data ?? [])
+                        .where(
+                          (row) =>
+                              row['status'] == 'offered' &&
+                              DateTime.tryParse(
+                                    row['expires_at'].toString(),
+                                  )?.isAfter(DateTime.now()) ==
+                                  true,
+                        )
+                        .toList();
+                    if (chainSnapshot.hasError)
+                      return const Text(
+                        'Next-ride updates are temporarily unavailable.',
+                      );
+                    if (!chainSnapshot.hasData)
+                      return const LinearProgressIndicator();
+                    if (rows.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      children: [
+                        Text(
+                          'Next rides near your destination',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        ...rows.map(_chainOfferCard),
+                      ],
+                    );
+                  },
+                ),
+                StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: _ridesStream,
+                  builder: (context, rideSnapshot) {
+                    if (rideSnapshot.hasError)
+                      return const Text(
+                        'Ride status is temporarily unavailable.',
+                      );
+                    if (!rideSnapshot.hasData)
+                      return const LinearProgressIndicator();
+                    final active = rideSnapshot.data!.where((row) {
+                      final status = row['status']?.toString();
+                      if (const {
+                        'accepted',
+                        'driver_arriving',
+                        'arrived',
+                        'in_progress',
+                      }.contains(status))
+                        return true;
+                      if (status == 'cancelled') {
+                        final cancelledAt = DateTime.tryParse(
+                          row['cancelled_at']?.toString() ?? '',
+                        );
+                        return cancelledAt != null &&
+                            DateTime.now().difference(cancelledAt.toLocal()) <
+                                const Duration(minutes: 10);
+                      }
+                      return false;
+                    }).toList();
+                    if (active.isEmpty) return const SizedBox.shrink();
+                    final sharedTripIds = active
+                        .where((row) => row['shared_auto_trip_id'] != null)
+                        .map((row) => row['shared_auto_trip_id'].toString())
+                        .toSet();
+                    final sharedRideIds = active
+                        .where((row) => row['shared_auto_trip_id'] != null)
+                        .map((row) => row['id'].toString())
+                        .toSet();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (sharedTripIds.isNotEmpty) ...[
+                          Text(
+                            'Shared Auto trips',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          ...sharedTripIds.map((tripId) {
+                            final leadRideId = active
+                                .firstWhere(
+                                  (row) =>
+                                      row['shared_auto_trip_id'].toString() ==
+                                      tripId,
+                                )['id']
+                                .toString();
+                            return _sharedAutoTripCard(tripId, leadRideId);
+                          }),
+                        ],
+                        ...active
+                            .where(
+                              (row) =>
+                                  !sharedRideIds.contains(row['id'].toString()),
+                            )
+                            .map(_activeRideCard),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            );
+          },
+        ),
       ),
       bottomNavigationBar: const DriverBottomNavigationBar(currentIndex: 0),
     );
   }
 
   Widget _applicationForm() => ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Text('Driver onboarding', style: Theme.of(context).textTheme.headlineSmall),
-          const Text('Submit your vehicle details. Your operating area is detected automatically from GPS when you go online after approval.'),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<int>(
-            initialValue: _categoryId,
-            decoration: const InputDecoration(labelText: 'Vehicle category'),
-            items: _categories.map((row) => DropdownMenuItem(
-              value: (row['id'] as num).toInt(),
-              child: Text(row['name'].toString()),
-            )).toList(),
-            onChanged: _busy ? null : (value) => setState(() => _categoryId = value),
-          ),
-          const SizedBox(height: 8),
-          TextField(controller: _registration, decoration: const InputDecoration(labelText: 'Vehicle registration')),
-          const SizedBox(height: 8),
-          TextField(controller: _make, decoration: const InputDecoration(labelText: 'Vehicle make')),
-          const SizedBox(height: 8),
-          TextField(controller: _model, decoration: const InputDecoration(labelText: 'Vehicle model')),
-          const SizedBox(height: 8),
-          TextField(controller: _color, decoration: const InputDecoration(labelText: 'Vehicle colour (optional)')),
-          const SizedBox(height: 8),
-          if (_message != null) Text(_message!),
-          FilledButton(
-            onPressed: _busy || _categories.isEmpty ? null : _apply,
-            child: _busy ? const CircularProgressIndicator() : const Text('Submit driver application'),
-          ),
-        ],
-      );
+    padding: const EdgeInsets.all(20),
+    children: [
+      Text(
+        'Driver onboarding',
+        style: Theme.of(context).textTheme.headlineSmall,
+      ),
+      const Text(
+        'Submit your vehicle details. Your operating area is detected automatically from GPS when you go online after approval.',
+      ),
+      const SizedBox(height: 16),
+      DropdownButtonFormField<int>(
+        initialValue: _categoryId,
+        decoration: const InputDecoration(labelText: 'Vehicle category'),
+        items: _categories
+            .map(
+              (row) => DropdownMenuItem(
+                value: (row['id'] as num).toInt(),
+                child: Text(row['name'].toString()),
+              ),
+            )
+            .toList(),
+        onChanged: _busy
+            ? null
+            : (value) => setState(() => _categoryId = value),
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _registration,
+        decoration: const InputDecoration(labelText: 'Vehicle registration'),
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _make,
+        decoration: const InputDecoration(labelText: 'Vehicle make'),
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _model,
+        decoration: const InputDecoration(labelText: 'Vehicle model'),
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _color,
+        decoration: const InputDecoration(
+          labelText: 'Vehicle colour (optional)',
+        ),
+      ),
+      const SizedBox(height: 8),
+      if (_message != null) Text(_message!),
+      FilledButton(
+        onPressed: _busy || _categories.isEmpty ? null : _apply,
+        child: _busy
+            ? const CircularProgressIndicator()
+            : const Text('Submit driver application'),
+      ),
+    ],
+  );
 
   Widget _pendingApproval(String status) => ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Icon(Icons.hourglass_top, size: 48),
-          Text('Driver application: $status', style: Theme.of(context).textTheme.headlineSmall),
-          const Text('Admin verification and approved documents are required before going online. Your service area will be detected automatically from GPS.'),
-          const SizedBox(height: 12),
-          _documentsPanel(),
-          const SizedBox(height: 12),
-          if (_message != null) Text(_message!),
-        ],
-      );
+    padding: const EdgeInsets.all(20),
+    children: [
+      const Icon(Icons.hourglass_top, size: 48),
+      Text(
+        'Driver application: $status',
+        style: Theme.of(context).textTheme.headlineSmall,
+      ),
+      const Text(
+        'Admin verification and approved documents are required before going online. Your service area will be detected automatically from GPS.',
+      ),
+      const SizedBox(height: 12),
+      _documentsPanel(),
+      const SizedBox(height: 12),
+      if (_message != null) Text(_message!),
+    ],
+  );
 
   Widget _availabilityCard() => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _online ? 'You are online' : 'You are offline',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.my_location_outlined),
+            title: const Text('Detected service area'),
+            subtitle: Text(
+              _activePincodeLabel.isEmpty
+                  ? 'Automatically checked when you go online'
+                  : 'Pincode $_activePincodeLabel',
+            ),
+          ),
+          Wrap(
+            spacing: 8,
             children: [
-              Text(_online ? 'You are online' : 'You are offline',
-                  style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 8),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.my_location_outlined),
-                title: const Text('Detected service area'),
-                subtitle: Text(_activePincodeLabel.isEmpty
-                    ? 'Automatically checked when you go online'
-                    : 'Pincode $_activePincodeLabel'),
+              FilledButton(
+                onPressed: _busy || _online ? null : () => _setOnline(true),
+                child: const Text('Go online'),
               ),
-              Wrap(spacing: 8, children: [
-                FilledButton(
-                  onPressed: _busy || _online ? null : () => _setOnline(true),
-                  child: const Text('Go online'),
-                ),
-                OutlinedButton(
-                  onPressed: _busy || !_online ? null : () => _setOnline(false),
-                  child: const Text('Go offline'),
-                ),
-              ]),
+              OutlinedButton(
+                onPressed: _busy || !_online ? null : () => _setOnline(false),
+                child: const Text('Go offline'),
+              ),
             ],
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
   Widget _offerCard(Map<String, dynamic> offer) {
+    return _OfferCountdown(
+      key: ValueKey(offer['id']),
+      expiresAt: DateTime.tryParse(offer['expires_at'].toString()),
+      builder: (seconds) => _offerDetailsCard(offer, seconds),
+    );
+  }
+
+  Widget _offerDetailsCard(Map<String, dynamic> offer, int secondsLeft) {
     final offerId = offer['id'].toString();
     final future = _offerDetailsCache.putIfAbsent(
       offerId,
@@ -928,9 +1239,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             child: ListTile(
               leading: const Icon(Icons.warning_amber_rounded),
               title: const Text('New ride request'),
-              subtitle: const Text('Ride details could not be loaded. Open the notification or refresh the dashboard.'),
+              subtitle: const Text(
+                'Ride details could not be loaded. Open the notification or refresh the dashboard.',
+              ),
               trailing: IconButton(
-                onPressed: () => setState(() => _offerDetailsCache.remove(offerId)),
+                onPressed: () =>
+                    setState(() => _offerDetailsCache.remove(offerId)),
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ),
@@ -945,10 +1259,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           );
         }
         final ride = Map<String, dynamic>.from(snapshot.data!['ride'] as Map);
-        final expires = DateTime.tryParse(offer['expires_at'].toString());
-        final secondsLeft = expires == null
-            ? 0
-            : expires.difference(DateTime.now()).inSeconds.clamp(0, 3600);
         final expired = secondsLeft <= 0;
         final fare = ride['estimated_fare'];
         final distance = ride['estimated_distance_m'] as num?;
@@ -964,21 +1274,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.notifications_active_rounded, color: Color(0xFF17885C)),
+                    const Icon(
+                      Icons.notifications_active_rounded,
+                      color: Color(0xFF17885C),
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         'New ${ride['vehicle_category_name'] ?? 'ride'} request',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ),
                     Text(
                       expired ? 'Expired' : '${secondsLeft}s left',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
-                        color: expired ? Theme.of(context).colorScheme.error : const Color(0xFF17885C),
+                        color: expired
+                            ? Theme.of(context).colorScheme.error
+                            : const Color(0xFF17885C),
                       ),
                     ),
                   ],
@@ -986,16 +1300,32 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 const SizedBox(height: 10),
                 Text('Pickup: ${ride['pickup_address'] ?? 'Unavailable'}'),
                 const SizedBox(height: 4),
-                Text('Destination: ${ride['destination_address'] ?? 'Unavailable'}'),
+                Text(
+                  'Destination: ${ride['destination_address'] ?? 'Unavailable'}',
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 16,
                   runSpacing: 6,
                   children: [
-                    Text(fare is num ? '₹${fare.toStringAsFixed(0)}' : 'Fare pending',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
-                    Text(distance == null ? 'Distance pending' : '${(distance.toDouble() / 1000).toStringAsFixed(1)} km'),
-                    Text(duration == null ? 'Time pending' : '${(duration.toDouble() / 60).ceil()} min'),
+                    Text(
+                      fare is num
+                          ? '₹${fare.toStringAsFixed(0)}'
+                          : 'Fare pending',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      distance == null
+                          ? 'Distance pending'
+                          : '${(distance.toDouble() / 1000).toStringAsFixed(1)} km',
+                    ),
+                    Text(
+                      duration == null
+                          ? 'Time pending'
+                          : '${(duration.toDouble() / 60).ceil()} min',
+                    ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1006,9 +1336,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         onPressed: _busy || expired
                             ? null
                             : () => _run(() async {
-                                  await _invoke('accept_offer', {'offerId': offerId});
-                                  if (mounted) context.go('/ride/${Uri.encodeComponent(rideId)}/navigation');
-                                }),
+                                await _invoke('accept_offer', {
+                                  'offerId': offerId,
+                                });
+                                if (mounted)
+                                  context.go(
+                                    '/ride/${Uri.encodeComponent(rideId)}/navigation',
+                                  );
+                              }),
                         icon: const Icon(Icons.check_circle_outline_rounded),
                         label: const Text('Accept'),
                         style: FilledButton.styleFrom(
@@ -1024,9 +1359,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         onPressed: _busy || expired
                             ? null
                             : () => _run(() async {
-                                  await _invoke('reject_offer', {'offerId': offerId});
-                                  if (mounted) setState(() => _offerDetailsCache.remove(offerId));
-                                }),
+                                await _invoke('reject_offer', {
+                                  'offerId': offerId,
+                                });
+                                if (mounted)
+                                  setState(
+                                    () => _offerDetailsCache.remove(offerId),
+                                  );
+                              }),
                         icon: const Icon(Icons.close_rounded),
                         label: const Text('Reject'),
                         style: OutlinedButton.styleFrom(
@@ -1040,7 +1380,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: () => context.push('/offer/${Uri.encodeComponent(offerId)}'),
+                    onPressed: () =>
+                        context.push('/offer/${Uri.encodeComponent(offerId)}'),
                     child: const Text('View full offer'),
                   ),
                 ),
@@ -1053,22 +1394,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Widget _chainOfferCard(Map<String, dynamic> offer) => Card(
-        child: ListTile(
-          leading: const Icon(Icons.alt_route),
-          title: const Text('Potential next ride'),
-          subtitle: Text('Near your current destination · expires ' + offer['expires_at'].toString()),
-          trailing: PopupMenuButton<String>(
-            enabled: !_busy,
-            onSelected: (action) => _run(() async {
-              await _invoke(action, {'chainOfferId': offer['id'].toString()});
-            }),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'preaccept_chain', child: Text('Pre-accept')),
-              PopupMenuItem(value: 'reject_chain', child: Text('Reject')),
-            ],
-          ),
-        ),
-      );
+    child: ListTile(
+      leading: const Icon(Icons.alt_route),
+      title: const Text('Potential next ride'),
+      subtitle: Text(
+        'Near your current destination · expires ' +
+            offer['expires_at'].toString(),
+      ),
+      trailing: PopupMenuButton<String>(
+        enabled: !_busy,
+        onSelected: (action) => _run(() async {
+          await _invoke(action, {'chainOfferId': offer['id'].toString()});
+        }),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'preaccept_chain', child: Text('Pre-accept')),
+          PopupMenuItem(value: 'reject_chain', child: Text('Reject')),
+        ],
+      ),
+    ),
+  );
 
   Future<void> _openEmergencyDialer(String rideId) async {
     final confirmed = await showDialog<bool>(
@@ -1096,8 +1440,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     if (confirmed != true || !mounted) return;
     var recorded = false;
     try {
-      await _invoke('safety_event', {'rideId': rideId})
-          .timeout(const Duration(seconds: 3));
+      await _invoke('safety_event', {
+        'rideId': rideId,
+      }).timeout(const Duration(seconds: 3));
       recorded = true;
     } catch (_) {
       // Public emergency access must not depend on platform connectivity.
@@ -1112,9 +1457,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final message = !dialerOpened
         ? 'Could not open the phone dialer. Please dial 112 manually.'
         : recorded
-            ? 'SOS event recorded. Confirm the emergency call in your phone dialer.'
-            : 'Emergency dialer opened. SOS could not be recorded; confirm the call in your phone dialer.';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        ? 'SOS event recorded. Confirm the emergency call in your phone dialer.'
+        : 'Emergency dialer opened. SOS could not be recorded; confirm the call in your phone dialer.';
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _sharedAutoTripCard(String tripId, String fallbackRideId) {
@@ -1125,15 +1472,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           return Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: const Text('Shared Auto route is temporarily unavailable.'),
+              child: const Text(
+                'Shared Auto route is temporarily unavailable.',
+              ),
             ),
           );
         }
         if (!snapshot.hasData) {
-          return const Card(child: Padding(
-            padding: EdgeInsets.all(16),
-            child: LinearProgressIndicator(),
-          ));
+          return const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: LinearProgressIndicator(),
+            ),
+          );
         }
         final trip = Map<String, dynamic>.from(
           snapshot.data!['shared_auto_trip'] as Map? ?? const {},
@@ -1141,12 +1492,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         final bookings = (trip['bookings'] as List<dynamic>? ?? [])
             .map((item) => Map<String, dynamic>.from(item as Map))
             .toList();
-        final stops = (trip['stops'] as List<dynamic>? ?? [])
-            .map((item) => Map<String, dynamic>.from(item as Map))
-            .toList()
-          ..sort((a, b) => (a['sequence_index'] as num).compareTo(b['sequence_index'] as num));
-        final pendingStops = stops.where((stop) =>
-            !['completed', 'skipped'].contains(stop['status'])).toList();
+        final stops =
+            (trip['stops'] as List<dynamic>? ?? [])
+                .map((item) => Map<String, dynamic>.from(item as Map))
+                .toList()
+              ..sort(
+                (a, b) => (a['sequence_index'] as num).compareTo(
+                  b['sequence_index'] as num,
+                ),
+              );
+        final pendingStops = stops
+            .where((stop) => !['completed', 'skipped'].contains(stop['status']))
+            .toList();
         final currentStop = pendingStops.isEmpty ? null : pendingStops.first;
         final reservedSeats = (trip['reserved_seats'] as num?)?.toInt() ?? 0;
         final seatCapacity = (trip['seat_capacity'] as num?)?.toInt() ?? 3;
@@ -1162,8 +1519,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                     const Icon(Icons.groups_2_outlined),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text('Shared Auto · ${reservedSeats}/${seatCapacity} passengers',
-                          style: Theme.of(context).textTheme.titleMedium),
+                      child: Text(
+                        'Shared Auto · ${reservedSeats}/${seatCapacity} passengers',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Refresh shared route',
@@ -1174,10 +1533,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 ),
                 Text('Trip status: ${trip['status'] ?? 'unknown'}'),
                 const SizedBox(height: 8),
-                Text('Combined pickup and drop-off route',
-                    style: Theme.of(context).textTheme.titleSmall),
+                Text(
+                  'Combined pickup and drop-off route',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
                 const SizedBox(height: 4),
-                if (stops.isEmpty) const Text('No route stops are available yet.'),
+                if (stops.isEmpty)
+                  const Text('No route stops are available yet.'),
                 ...stops.map((stop) {
                   final stopId = (stop['id'] as num).toInt();
                   final rideId = stop['ride_id'].toString();
@@ -1185,8 +1547,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                     (item) => item['ride_id'].toString() == rideId,
                     orElse: () => <String, dynamic>{},
                   );
-                  final passengers = (booking['passenger_count'] as num?)?.toInt() ?? 1;
-                  final isCurrent = currentStop != null && currentStop['id'] == stop['id'];
+                  final passengers =
+                      (booking['passenger_count'] as num?)?.toInt() ?? 1;
+                  final isCurrent =
+                      currentStop != null && currentStop['id'] == stop['id'];
                   final isPickup = stop['stop_type'] == 'pickup';
                   final status = stop['status'].toString();
                   final rideStatus = booking['ride_status']?.toString() ?? '';
@@ -1194,10 +1558,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   final icon = status == 'completed'
                       ? Icons.check_circle_outline
                       : status == 'skipped'
-                          ? Icons.skip_next_outlined
-                          : isPickup
-                              ? Icons.person_pin_circle_outlined
-                              : Icons.flag_outlined;
+                      ? Icons.skip_next_outlined
+                      : isPickup
+                      ? Icons.person_pin_circle_outlined
+                      : Icons.flag_outlined;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Column(
@@ -1206,45 +1570,72 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
-                          leading: Icon(icon, color: status == 'completed' ? Colors.green : null),
-                          title: Text('${stop['sequence_index']}. $stopLabel · ${isPickup ? '$passengers passenger(s)' : 'Booking'}'),
-                          subtitle: Text('${stop['address']} · ${status.replaceAll('_', ' ')}'),
+                          leading: Icon(
+                            icon,
+                            color: status == 'completed' ? Colors.green : null,
+                          ),
+                          title: Text(
+                            '${stop['sequence_index']}. $stopLabel · ${isPickup ? '$passengers passenger(s)' : 'Booking'}',
+                          ),
+                          subtitle: Text(
+                            '${stop['address']} · ${status.replaceAll('_', ' ')}',
+                          ),
                           trailing: isCurrent
                               ? IconButton(
                                   tooltip: 'Navigate to this stop',
-                                  onPressed: () => context.push('/ride/$rideId/navigation'),
+                                  onPressed: () =>
+                                      context.push('/ride/$rideId/navigation'),
                                   icon: const Icon(Icons.navigation_rounded),
                                 )
                               : null,
                         ),
-                        if (isCurrent && status == 'pending' && isPickup && rideStatus == 'accepted')
+                        if (isCurrent &&
+                            status == 'pending' &&
+                            isPickup &&
+                            rideStatus == 'accepted')
                           FilledButton(
-                            onPressed: _busy ? null : () => _run(() async {
-                              await _invoke('arriving', {'rideId': rideId});
-                            }),
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() async {
+                                    await _invoke('arriving', {
+                                      'rideId': rideId,
+                                    });
+                                  }),
                             child: const Text('On the way to pickup'),
                           ),
-                        if (isCurrent && status == 'pending' && isPickup && rideStatus == 'driver_arriving')
+                        if (isCurrent &&
+                            status == 'pending' &&
+                            isPickup &&
+                            rideStatus == 'driver_arriving')
                           FilledButton(
-                            onPressed: _busy ? null : () => _run(() async {
-                              await _invoke('arrived', {'rideId': rideId});
-                              await _invoke('set_shared_stop_status', {
-                                'sharedAutoTripId': tripId,
-                                'stopId': stopId,
-                                'status': 'arrived',
-                              });
-                            }),
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() async {
+                                    await _invoke('arrived', {
+                                      'rideId': rideId,
+                                    });
+                                    await _invoke('set_shared_stop_status', {
+                                      'sharedAutoTripId': tripId,
+                                      'stopId': stopId,
+                                      'status': 'arrived',
+                                    });
+                                  }),
                             child: const Text('Arrived at pickup'),
                           ),
-                        if (isCurrent && status == 'pending' && isPickup && rideStatus == 'arrived')
+                        if (isCurrent &&
+                            status == 'pending' &&
+                            isPickup &&
+                            rideStatus == 'arrived')
                           FilledButton(
-                            onPressed: _busy ? null : () => _run(() async {
-                              await _invoke('set_shared_stop_status', {
-                                'sharedAutoTripId': tripId,
-                                'stopId': stopId,
-                                'status': 'arrived',
-                              });
-                            }),
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() async {
+                                    await _invoke('set_shared_stop_status', {
+                                      'sharedAutoTripId': tripId,
+                                      'stopId': stopId,
+                                      'status': 'arrived',
+                                    });
+                                  }),
                             child: const Text('Confirm pickup location'),
                           ),
                         if (isCurrent && status == 'arrived' && isPickup)
@@ -1255,50 +1646,68 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                 controller: _otp,
                                 keyboardType: TextInputType.number,
                                 maxLength: 4,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
                                 decoration: const InputDecoration(
                                   labelText: '4-digit customer pickup PIN',
                                   counterText: '',
                                 ),
                               ),
                               FilledButton(
-                                onPressed: _busy ? null : () => _run(() async {
-                                  await _invoke('start', {
-                                    'rideId': rideId,
-                                    'pickupOtp': _otp.text.trim(),
-                                  });
-                                  _otp.clear();
-                                  await _invoke('set_shared_stop_status', {
-                                    'sharedAutoTripId': tripId,
-                                    'stopId': stopId,
-                                    'status': 'completed',
-                                  });
-                                }),
-                                child: const Text('Verify OTP & pick up passenger'),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _run(() async {
+                                        await _invoke('start', {
+                                          'rideId': rideId,
+                                          'pickupOtp': _otp.text.trim(),
+                                        });
+                                        _otp.clear();
+                                        await _invoke(
+                                          'set_shared_stop_status',
+                                          {
+                                            'sharedAutoTripId': tripId,
+                                            'stopId': stopId,
+                                            'status': 'completed',
+                                          },
+                                        );
+                                      }),
+                                child: const Text(
+                                  'Verify OTP & pick up passenger',
+                                ),
                               ),
                             ],
                           ),
-                        if (isCurrent && status == 'pending' && !isPickup && rideStatus == 'in_progress')
+                        if (isCurrent &&
+                            status == 'pending' &&
+                            !isPickup &&
+                            rideStatus == 'in_progress')
                           FilledButton(
-                            onPressed: _busy ? null : () => _run(() async {
-                              await _invoke('set_shared_stop_status', {
-                                'sharedAutoTripId': tripId,
-                                'stopId': stopId,
-                                'status': 'arrived',
-                              });
-                            }),
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() async {
+                                    await _invoke('set_shared_stop_status', {
+                                      'sharedAutoTripId': tripId,
+                                      'stopId': stopId,
+                                      'status': 'arrived',
+                                    });
+                                  }),
                             child: const Text('Arrived at drop-off'),
                           ),
                         if (isCurrent && status == 'arrived' && !isPickup)
                           FilledButton(
-                            onPressed: _busy ? null : () => _run(() async {
-                              await _invoke('complete', {'rideId': rideId});
-                              await _invoke('set_shared_stop_status', {
-                                'sharedAutoTripId': tripId,
-                                'stopId': stopId,
-                                'status': 'completed',
-                              });
-                            }),
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() async {
+                                    await _invoke('complete', {
+                                      'rideId': rideId,
+                                    });
+                                    await _invoke('set_shared_stop_status', {
+                                      'sharedAutoTripId': tripId,
+                                      'stopId': stopId,
+                                      'status': 'completed',
+                                    });
+                                  }),
                             child: const Text('Complete passenger drop-off'),
                           ),
                       ],
@@ -1308,11 +1717,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 if (currentStop == null)
                   const ListTile(
                     leading: Icon(Icons.check_circle, color: Colors.green),
-                    title: Text('All shared passengers have completed their trips.'),
+                    title: Text(
+                      'All shared passengers have completed their trips.',
+                    ),
                   ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _openEmergencyDialer(fallbackRideId),
+                  onPressed: _busy
+                      ? null
+                      : () => _openEmergencyDialer(fallbackRideId),
                   icon: const Icon(Icons.call_rounded),
                   label: const Text('Emergency · Call 112'),
                   style: OutlinedButton.styleFrom(
@@ -1344,16 +1757,26 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.info_outline_rounded),
                 title: Text('This ride was cancelled.'),
-                subtitle: Text('The ride has been removed from your active work.'),
+                subtitle: Text(
+                  'The ride has been removed from your active work.',
+                ),
               ),
-            if (ride['pickup_address'] != null) Text('Pickup: ' + ride['pickup_address'].toString()),
-            if (ride['destination_address'] != null) Text('Destination: ' + ride['destination_address'].toString()),
+            if (ride['pickup_address'] != null)
+              Text('Pickup: ' + ride['pickup_address'].toString()),
+            if (ride['destination_address'] != null)
+              Text('Destination: ' + ride['destination_address'].toString()),
             const SizedBox(height: 8),
             if (status == 'accepted' || status == 'driver_arriving')
               FilledButton.icon(
-                onPressed: _busy ? null : () => context.push('/ride/$id/navigation'),
+                onPressed: _busy
+                    ? null
+                    : () => context.push('/ride/$id/navigation'),
                 icon: const Icon(Icons.navigation_rounded),
-                label: Text(status == 'in_progress' ? 'Navigate to destination' : 'Navigate to pickup'),
+                label: Text(
+                  status == 'in_progress'
+                      ? 'Navigate to destination'
+                      : 'Navigate to pickup',
+                ),
               ),
             if (status == 'accepted')
               FilledButton(
@@ -1371,7 +1794,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 keyboardType: TextInputType.number,
                 maxLength: 4,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(labelText: '4-digit customer pickup PIN', counterText: ''),
+                decoration: const InputDecoration(
+                  labelText: '4-digit customer pickup PIN',
+                  counterText: '',
+                ),
               ),
               FilledButton(
                 onPressed: _busy ? null : () => _transition('start', id),
@@ -1380,7 +1806,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             ],
             if (status == 'in_progress') ...[
               FilledButton.icon(
-                onPressed: _busy ? null : () => context.push('/ride/$id/navigation'),
+                onPressed: _busy
+                    ? null
+                    : () => context.push('/ride/$id/navigation'),
                 icon: const Icon(Icons.navigation_rounded),
                 label: const Text('Navigate to destination'),
               ),
@@ -1409,4 +1837,47 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       ),
     );
   }
+}
+
+class _OfferCountdown extends StatefulWidget {
+  const _OfferCountdown({
+    super.key,
+    required this.expiresAt,
+    required this.builder,
+  });
+  final DateTime? expiresAt;
+  final Widget Function(int secondsLeft) builder;
+
+  @override
+  State<_OfferCountdown> createState() => _OfferCountdownState();
+}
+
+class _OfferCountdownState extends State<_OfferCountdown> {
+  Timer? _timer;
+  int get _remaining =>
+      ((widget.expiresAt?.difference(DateTime.now()).inMilliseconds ?? 0) /
+              1000)
+          .ceil()
+          .clamp(0, 3600);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_remaining > 0) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        setState(() {});
+        if (_remaining == 0) timer.cancel();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _remaining == 0 ? const SizedBox.shrink() : widget.builder(_remaining);
 }

@@ -1,7 +1,7 @@
+import 'package:quick_ride_support/quick_ride_support.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
@@ -53,25 +53,28 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
         unawaited(_initializePushNotifications());
       }
     } catch (error) {
-      debugPrint('Alvzyo Driver startup failed (' + error.runtimeType.toString() + ').');
+      debugPrint(
+        'Alvzyo Driver startup failed (' + error.runtimeType.toString() + ').',
+      );
       _startupError = 'Connection unavailable. Preview mode is active.';
     } finally {
       if (mounted) setState(() => _ready = true);
     }
   }
 
-
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(appRole: 'driver')
-          .timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(
+        appRole: 'driver',
+      ).timeout(const Duration(seconds: 8));
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;
-      _openedSubscription =
-          QuickRideNotifications.openedMessages.listen(_handleOpenedMessage);
-      _foregroundSubscription =
-          QuickRideNotifications.foregroundMessages.listen(_handleForegroundMessage);
+      _openedSubscription = QuickRideNotifications.openedMessages.listen(
+        _handleOpenedMessage,
+      );
+      _foregroundSubscription = QuickRideNotifications.foregroundMessages
+          .listen(_handleForegroundMessage);
       final initial = await QuickRideNotifications.consumeInitialMessage()
           .timeout(const Duration(seconds: 3));
       if (initial != null) _handleOpenedMessage(initial);
@@ -82,6 +85,13 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
 
   void _openMessage(dynamic message) {
     final data = message.data;
+    final ticket = data['ticket_id'];
+    if (ticket is String && ticket.isNotEmpty) {
+      QuickRideDriverApp.router.push(
+        '/support/request/${Uri.encodeComponent(ticket)}',
+      );
+      return;
+    }
     final offerId = data['offer_id'];
     if (data['type'] == 'ride_offer' &&
         offerId is String &&
@@ -113,10 +123,11 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
 
   void _handleForegroundMessage(dynamic message) {
     unawaited(QuickRideNotifications.recordMessage(message));
-    final isRideOffer = message.data['type'] == 'ride_offer';
-    if (isRideOffer) {
-      unawaited(SystemSound.play(SystemSoundType.alert));
-    }
+    // The Realtime offer card owns the foreground alert and countdown.
+    if (message.data['type'] == 'ride_offer' &&
+        QuickRideDriverApp.router.routeInformationProvider.value.uri.path ==
+            '/')
+      return;
     final notification = message.notification;
     if (notification == null) return;
     QuickRideDriverApp.messengerKey.currentState?.showSnackBar(
@@ -126,7 +137,7 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
           '${notification.body ?? 'You have an update.'}',
         ),
         action: SnackBarAction(
-          label: isRideOffer ? 'VIEW OFFER' : 'OPEN',
+          label: 'OPEN',
           onPressed: () => _openMessage(message),
         ),
         duration: const Duration(seconds: 8),
@@ -173,43 +184,51 @@ class QuickRideDriverApp extends StatelessWidget {
   static final messengerKey = GlobalKey<ScaffoldMessengerState>();
   const QuickRideDriverApp({super.key});
 
-  static final router = GoRouter(routes: [
-    GoRoute(
-      path: '/',
-      builder: (_, state) => DriverHomeScreen(
-        suppressAutoRestore: state.uri.queryParameters['rideControls'] == '1',
+  static final router = GoRouter(
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, state) => DriverHomeScreen(
+          suppressAutoRestore: state.uri.queryParameters['rideControls'] == '1',
+        ),
       ),
-    ),
-    GoRoute(
-      path: '/section/:section',
-      builder: (_, state) => DriverSectionScreen(
-        section: state.pathParameters['section'] ?? 'about',
+      GoRoute(
+        path: '/support/request/:ticketId',
+        builder: (_, state) =>
+            AlvzyoSupportRequest(id: state.pathParameters['ticketId']!),
       ),
-    ),
-    GoRoute(
-      path: '/offer/:offerId',
-      builder: (_, state) => DriverOfferScreen(
-        offerId: state.pathParameters['offerId']!,
+      GoRoute(
+        path: '/section/:section',
+        builder: (_, state) {
+          final section = state.pathParameters['section'] ?? 'profile';
+          if (section == 'support')
+            return const AlvzyoSupportCentre(role: 'driver');
+          return DriverSectionScreen(section: section);
+        },
       ),
-    ),
-    GoRoute(
-      path: '/ride/:rideId/navigation',
-      builder: (_, state) => DriverRideNavigationScreen(
-        rideId: state.pathParameters['rideId']!,
+      GoRoute(
+        path: '/offer/:offerId',
+        builder: (_, state) =>
+            DriverOfferScreen(offerId: state.pathParameters['offerId']!),
       ),
-    ),
-  ]);
+      GoRoute(
+        path: '/ride/:rideId/navigation',
+        builder: (_, state) =>
+            DriverRideNavigationScreen(rideId: state.pathParameters['rideId']!),
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
-        valueListenable: DriverThemeController.mode,
-        builder: (context, mode, _) => MaterialApp.router(
-          scaffoldMessengerKey: messengerKey,
-          title: 'Alvzyo Driver',
-          theme: QuickRideTheme.light(),
-          darkTheme: QuickRideTheme.dark(),
-          themeMode: mode,
-          routerConfig: router,
-        ),
-      );
+    valueListenable: DriverThemeController.mode,
+    builder: (context, mode, _) => MaterialApp.router(
+      scaffoldMessengerKey: messengerKey,
+      title: 'Alvzyo Driver',
+      theme: QuickRideTheme.light(),
+      darkTheme: QuickRideTheme.dark(),
+      themeMode: mode,
+      routerConfig: router,
+    ),
+  );
 }

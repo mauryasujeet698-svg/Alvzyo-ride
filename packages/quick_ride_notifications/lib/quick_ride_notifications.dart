@@ -18,7 +18,10 @@ Future<void> quickRideFirebaseBackgroundHandler(RemoteMessage message) async {
     const appId = String.fromEnvironment('FIREBASE_APP_ID');
     const senderId = String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID');
     const projectId = String.fromEnvironment('FIREBASE_PROJECT_ID');
-    if (apiKey.isNotEmpty && appId.isNotEmpty && senderId.isNotEmpty && projectId.isNotEmpty) {
+    if (apiKey.isNotEmpty &&
+        appId.isNotEmpty &&
+        senderId.isNotEmpty &&
+        projectId.isNotEmpty) {
       await Firebase.initializeApp(
         options: const FirebaseOptions(
           apiKey: apiKey,
@@ -53,19 +56,26 @@ class QuickRideNotifications {
       StreamController<RemoteMessage>.broadcast();
 
   static Stream<RemoteMessage> get openedMessages => _openedMessages.stream;
-  static Stream<RemoteMessage> get foregroundMessages => _foregroundMessages.stream;
+  static Stream<RemoteMessage> get foregroundMessages =>
+      _foregroundMessages.stream;
 
   static Future<bool> initialize({required String appRole}) async {
     if (!const {'customer', 'driver', 'admin'}.contains(appRole)) {
-      throw ArgumentError.value(appRole, 'appRole', 'Unsupported Quick-Ride app role');
+      throw ArgumentError.value(
+        appRole,
+        'appRole',
+        'Unsupported Quick-Ride app role',
+      );
     }
     // Local inbox hydration is not required for app startup.
     unawaited(_loadInbox());
     if (_initialized) return true;
     if (!QuickRideBackend.isInitialized ||
         kIsWeb ||
-        !const {TargetPlatform.android, TargetPlatform.iOS}
-            .contains(defaultTargetPlatform)) {
+        !const {
+          TargetPlatform.android,
+          TargetPlatform.iOS,
+        }.contains(defaultTargetPlatform)) {
       return false;
     }
 
@@ -73,8 +83,13 @@ class QuickRideNotifications {
     const appId = String.fromEnvironment('FIREBASE_APP_ID');
     const senderId = String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID');
     const projectId = String.fromEnvironment('FIREBASE_PROJECT_ID');
-    if (apiKey.isEmpty || appId.isEmpty || senderId.isEmpty || projectId.isEmpty) {
-      debugPrint('Quick-Ride push notifications are not configured for this build.');
+    if (apiKey.isEmpty ||
+        appId.isEmpty ||
+        senderId.isEmpty ||
+        projectId.isEmpty) {
+      debugPrint(
+        'Quick-Ride push notifications are not configured for this build.',
+      );
       return false;
     }
 
@@ -108,17 +123,18 @@ class QuickRideNotifications {
       _foregroundSubscription ??= FirebaseMessaging.onMessage.listen(
         _foregroundMessages.add,
       );
-      _initialMessage = await _messaging!.getInitialMessage()
-          .timeout(const Duration(seconds: 4), onTimeout: () => null);
-
-      _authSubscription ??= QuickRideBackend.client.auth.onAuthStateChange.listen(
-        (state) {
-          final user = state.session?.user;
-          if (user != null && state.event == AuthChangeEvent.signedIn) {
-            unawaited(_requestAndRegister());
-          }
-        },
+      _initialMessage = await _messaging!.getInitialMessage().timeout(
+        const Duration(seconds: 4),
+        onTimeout: () => null,
       );
+
+      _authSubscription ??= QuickRideBackend.client.auth.onAuthStateChange
+          .listen((state) {
+            final user = state.session?.user;
+            if (user != null && state.event == AuthChangeEvent.signedIn) {
+              unawaited(_requestAndRegister());
+            }
+          });
       _lifecycleListener ??= AppLifecycleListener(
         onResume: () => unawaited(_registerToken()),
       );
@@ -158,7 +174,8 @@ class QuickRideNotifications {
   static Future<void> _loadInbox() async {
     if (_inboxLoaded) return;
     final prefs = await SharedPreferences.getInstance();
-    final values = prefs.getStringList('quick_ride_notification_inbox') ?? const [];
+    final values =
+        prefs.getStringList('quick_ride_notification_inbox') ?? const [];
     final messages = <Map<String, dynamic>>[];
     for (final value in values) {
       try {
@@ -182,12 +199,13 @@ class QuickRideNotifications {
 
   static Future<void> recordMessage(RemoteMessage message) async {
     await _loadInbox();
-    final id = message.messageId ??
+    final id =
+        message.messageId ??
         '${message.sentTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch}-${message.hashCode}';
     final data = Map<String, dynamic>.from(message.data);
     final entry = <String, dynamic>{
       'id': id,
-      'title': message.notification?.title ?? 'Quick Ride',
+      'title': message.notification?.title ?? 'Alvzyo Rides',
       'body': message.notification?.body ?? 'You have an update.',
       'data': data,
       'received_at': DateTime.now().toIso8601String(),
@@ -203,9 +221,11 @@ class QuickRideNotifications {
   static Future<void> markRead(String id) async {
     await _loadInbox();
     inbox.value = inbox.value
-        .map((item) => item['id'] == id
-            ? <String, dynamic>{...item, 'is_read': true}
-            : item)
+        .map(
+          (item) => item['id'] == id
+              ? <String, dynamic>{...item, 'is_read': true}
+              : item,
+        )
         .toList(growable: false);
     await _saveInbox();
   }
@@ -257,7 +277,9 @@ class QuickRideNotifications {
 
   static Future<void> _saveToken(String userId, String token) async {
     if (!QuickRideBackend.isInitialized || _appRole == null) return;
-    final platform = defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
+    final platform = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'ios'
+        : 'android';
     for (var attempt = 0; attempt < 2; attempt++) {
       if (QuickRideBackend.client.auth.currentUser?.id != userId ||
           _currentFcmToken != token) {
@@ -272,13 +294,17 @@ class QuickRideNotifications {
           'updated_at': DateTime.now().toUtc().toIso8601String(),
           'last_seen_at': DateTime.now().toUtc().toIso8601String(),
         }, onConflict: 'token');
-        debugPrint('Alvzyo push installation registered for app role: $_appRole');
+        debugPrint(
+          'Alvzyo push installation registered for app role: $_appRole',
+        );
         return;
       } catch (error) {
         if (attempt == 0) {
           await Future<void>.delayed(const Duration(seconds: 2));
         } else {
-          debugPrint('Alvzyo push installation could not be saved for $_appRole: $error');
+          debugPrint(
+            'Alvzyo push installation could not be saved for $_appRole: $error',
+          );
         }
       }
     }

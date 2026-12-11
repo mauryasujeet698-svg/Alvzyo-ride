@@ -18,7 +18,10 @@ import 'src/admin_access.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) {
-    final rawError = details.exceptionAsString().replaceAll(RegExp(r'\\s+'), ' ').trim();
+    final rawError = details
+        .exceptionAsString()
+        .replaceAll(RegExp(r'\\s+'), ' ')
+        .trim();
     final visibleError = rawError.length > 220
         ? rawError.substring(0, 220) + '…'
         : rawError;
@@ -111,12 +114,15 @@ class _QuickRideAdminBootstrapState extends State<QuickRideAdminBootstrap> {
         });
       }
     } catch (error) {
-      debugPrint('Alvzyo Admin startup failed (' + error.runtimeType.toString() + ').');
+      debugPrint(
+        'Alvzyo Admin startup failed (' + error.runtimeType.toString() + ').',
+      );
       if (mounted) {
         setState(() {
           // Keep the complete read-only Admin preview navigable even if the
           // backend is temporarily unavailable. Live actions remain protected.
-          _error = 'Connection unavailable. You can still explore Admin in read-only mode.';
+          _error =
+              'Connection unavailable. You can still explore Admin in read-only mode.';
           _ready = true;
           _busy = false;
         });
@@ -124,41 +130,42 @@ class _QuickRideAdminBootstrapState extends State<QuickRideAdminBootstrap> {
     }
   }
 
-
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(appRole: 'admin')
-          .timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(
+        appRole: 'admin',
+      ).timeout(const Duration(seconds: 8));
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;
       await _openedSubscription?.cancel();
-      _openedSubscription =
-          QuickRideNotifications.openedMessages.listen((message) {
+      _openedSubscription = QuickRideNotifications.openedMessages.listen((
+        message,
+      ) {
         unawaited(QuickRideNotifications.recordMessage(message));
         WidgetsBinding.instance.addPostFrameCallback((_) {
           QuickRideAdminApp.router.go('/operations');
         });
       });
       await _foregroundSubscription?.cancel();
-      _foregroundSubscription =
-          QuickRideNotifications.foregroundMessages.listen((message) {
-        unawaited(QuickRideNotifications.recordMessage(message));
-        final notification = message.notification;
-        if (notification == null) return;
-        QuickRideAdminApp.messengerKey.currentState?.showSnackBar(
-          SnackBar(
-            content: Text(
-              '${notification.title ?? 'Alvzyo'}\n'
-              '${notification.body ?? 'You have an operations update.'}',
-            ),
-            action: SnackBarAction(
-              label: 'OPEN',
-              onPressed: () => QuickRideAdminApp.router.go('/operations'),
-            ),
-          ),
-        );
-      });
+      _foregroundSubscription = QuickRideNotifications.foregroundMessages
+          .listen((message) {
+            unawaited(QuickRideNotifications.recordMessage(message));
+            final notification = message.notification;
+            if (notification == null) return;
+            QuickRideAdminApp.messengerKey.currentState?.showSnackBar(
+              SnackBar(
+                content: Text(
+                  '${notification.title ?? 'Alvzyo'}\n'
+                  '${notification.body ?? 'You have an operations update.'}',
+                ),
+                action: SnackBarAction(
+                  label: 'OPEN',
+                  onPressed: () => QuickRideAdminApp.router.go('/operations'),
+                ),
+              ),
+            );
+          });
       final initial = await QuickRideNotifications.consumeInitialMessage()
           .timeout(const Duration(seconds: 3));
       if (initial != null) {
@@ -244,33 +251,54 @@ class QuickRideAdminApp extends StatelessWidget {
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: const Text('This Admin page could not be opened. Return to the dashboard and try again.', textAlign: TextAlign.center),
+          child: const Text(
+            'This Admin page could not be opened. Return to the dashboard and try again.',
+            textAlign: TextAlign.center,
+          ),
         ),
       ),
     ),
     routes: [
-    GoRoute(path: '/', builder: (_, __) => const AdminDashboardScreen()),
-    GoRoute(path: '/dashboard', builder: (_, __) => const AdminDashboardScreen()),
-    GoRoute(path: '/operations', builder: (_, __) => const AdminOperationsScreen()),
-    GoRoute(path: '/service-areas', builder: (_, __) => const AdminHomeScreen()),
-    GoRoute(path: '/notifications', builder: (_, __) => const AdminNotificationCenterScreen()),
-    GoRoute(
-      path: '/info/:section',
-      builder: (_, state) {
-        final section = state.pathParameters['section'] ?? 'about';
-        if (section == 'support') return const AdminOperationsScreen(supportOnly: true);
-        return AdminInfoScreen(section: section);
-      },
-    ),
+      GoRoute(path: '/', builder: (_, __) => const AdminDashboardScreen()),
+      GoRoute(
+        path: '/dashboard',
+        builder: (_, __) => const AdminDashboardScreen(),
+      ),
+      GoRoute(
+        path: '/operations',
+        builder: (_, __) => const AdminOperationsScreen(),
+      ),
+      GoRoute(
+        path: '/service-areas',
+        builder: (_, __) => const AdminHomeScreen(),
+      ),
+      GoRoute(
+        path: '/service-areas/:section',
+        builder: (_, state) =>
+            AdminHomeScreen(section: state.pathParameters['section']),
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (_, __) => const AdminNotificationCenterScreen(),
+      ),
+      GoRoute(
+        path: '/info/:section',
+        builder: (_, state) {
+          final section = state.pathParameters['section'] ?? 'about';
+          if (section == 'support')
+            return const AdminOperationsScreen(supportOnly: true);
+          return AdminInfoScreen(section: section);
+        },
+      ),
     ],
   );
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
-        scaffoldMessengerKey: messengerKey,
-        title: 'Alvzyo Admin',
-        theme: QuickRideTheme.light(),
-        darkTheme: QuickRideTheme.dark(),
-        routerConfig: router,
-      );
+    scaffoldMessengerKey: messengerKey,
+    title: 'Alvzyo Admin',
+    theme: QuickRideTheme.light(),
+    darkTheme: QuickRideTheme.dark(),
+    routerConfig: router,
+  );
 }

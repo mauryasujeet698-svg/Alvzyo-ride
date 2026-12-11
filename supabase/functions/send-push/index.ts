@@ -319,6 +319,13 @@ Deno.serve(async (req: Request) => {
     return respond(400, { error: "RECIPIENTS_AND_MESSAGE_REQUIRED" });
   }
 
+  const isOffer = data.type === "ride_offer" || data.type === "ride_chain_offer";
+  const offerExpiryMs = Date.parse(data.expires_at ?? "");
+  const offerId = data.offer_id ?? data.chain_offer_id;
+  if (isOffer && (!Number.isFinite(offerExpiryMs) || offerExpiryMs <= Date.now())) {
+    return respond(200, { attempted: 0, sent: 0, stale_tokens_removed: 0 });
+  }
+
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   let query = db.from("device_push_tokens").select("id,token,user_id").in("user_id", userIds);
   if (appRole) query = query.eq("app_role", appRole);
@@ -353,6 +360,8 @@ Deno.serve(async (req: Request) => {
 
   const results = await Promise.all(devices.map(async (device: { id: string; token: string }) => {
     try {
+      const offerTtl = Math.floor((offerExpiryMs - Date.now()) / 1000);
+      if (isOffer && offerTtl <= 0) return { sent: false, stale: false, status: 200, expired: true };
       const response = await fetch(
         `https://fcm.googleapis.com/v1/projects/${GCP_PROJECT_ID}/messages:send`,
         {
@@ -370,9 +379,11 @@ Deno.serve(async (req: Request) => {
               data,
               android: {
                 priority: "HIGH",
-                notification: { sound: "default" },
+                ...(isOffer ? { ttl: `${offerTtl}s` } : {}),
+                notification: { sound: "default", ...(isOffer && offerId ? { tag: offerId } : {}) },
               },
               apns: {
+                ...(isOffer ? { headers: { "apns-expiration": String(Math.floor(offerExpiryMs / 1000)) } } : {}),
                 payload: {
                   aps: { sound: "default" },
                 },
@@ -418,7 +429,7 @@ Deno.serve(async (req: Request) => {
       stale_tokens_removed: staleTokensRemoved,
     });
   }
-  if (sentCount === 0 && devices.length > staleIds.length) {
+  if (sentCount === 0 && results.some((result) => !result.stale && !result.expired)) {
     return respond(502, {
       error: "FCM_DELIVERY_FAILED",
       message: "Firebase rejected every attempted notification. Check the send-push function logs for the provider response.",

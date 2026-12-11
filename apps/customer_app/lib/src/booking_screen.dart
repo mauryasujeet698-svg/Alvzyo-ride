@@ -8,7 +8,6 @@ import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:quick_ride_maps/quick_ride_maps.dart';
 import 'collapsible_map_sliver.dart';
 
-
 class RidePoint {
   const RidePoint({
     required this.longitude,
@@ -22,11 +21,11 @@ class RidePoint {
   final String? pincode;
 
   Map<String, dynamic> toJson() => {
-        'longitude': longitude,
-        'latitude': latitude,
-        'address': address,
-        'pincode': pincode,
-      };
+    'longitude': longitude,
+    'latitude': latitude,
+    'address': address,
+    'pincode': pincode,
+  };
 }
 
 class CustomerBookingScreen extends StatefulWidget {
@@ -81,7 +80,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     _selectPickup = _pickup == null;
     unawaited(_loadCategories());
     if (_pickup == null) unawaited(_tryCurrentLocation());
-    if (_pickup != null && _destination != null) unawaited(_refreshPreviewRoute());
+    if (_pickup != null && _destination != null)
+      unawaited(_refreshPreviewRoute());
   }
 
   @override
@@ -97,17 +97,20 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       final pickupPincode = _pin.text.trim().isNotEmpty
           ? _pin.text.trim()
           : (_pickup?.pincode ??
-              RegExp(r'(?<![0-9])[1-9][0-9][0-9][0-9][0-9][0-9](?![0-9])')
-                  .firstMatch(_pickup?.address ?? '')
-                  ?.group(0) ??
-              '');
-      if (!RegExp(r'^[1-9][0-9][0-9][0-9][0-9][0-9]$').hasMatch(pickupPincode)) {
+                RegExp(
+                  r'(?<![0-9])[1-9][0-9][0-9][0-9][0-9][0-9](?![0-9])',
+                ).firstMatch(_pickup?.address ?? '')?.group(0) ??
+                '');
+      if (!RegExp(
+        r'^[1-9][0-9][0-9][0-9][0-9][0-9]$',
+      ).hasMatch(pickupPincode)) {
         if (!mounted) return;
         setState(() {
           _categories = [];
           _serviceQuotes = [];
           _loadingCategories = false;
-          _error = 'We could not read the pickup pincode. Choose a pickup inside a configured service area.';
+          _error =
+              'We could not read the pickup pincode. Choose a pickup inside a configured service area.';
         });
         return;
       }
@@ -124,29 +127,44 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           _categories = [];
           _serviceQuotes = [];
           _loadingCategories = false;
-          _error = 'Quick Ride is not active in pickup pincode ' + pickupPincode + ' yet.';
+          _error =
+              'Quick Ride is not active in pickup pincode ' +
+              pickupPincode +
+              ' yet.';
         });
         return;
       }
       final mappings = await QuickRideBackend.client
           .from('service_area_pincode_vehicles')
-          .select('vehicle_categories!inner(id,code,name,description,sort_order)')
+          .select(
+            'vehicle_categories!inner(id,code,name,description,sort_order)',
+          )
           .eq('pincode_id', (pincode['id'] as num).toInt())
           .eq('is_enabled', true);
-      final categories = mappings
-          .where((row) => row['vehicle_categories'] is Map)
-          .map((row) => Map<String, dynamic>.from(row['vehicle_categories'] as Map))
-          .toList()
-        ..sort((a, b) => ((a['sort_order'] as num?)?.toInt() ?? 0)
-            .compareTo((b['sort_order'] as num?)?.toInt() ?? 0));
+      final categories =
+          mappings
+              .where((row) => row['vehicle_categories'] is Map)
+              .map(
+                (row) =>
+                    Map<String, dynamic>.from(row['vehicle_categories'] as Map),
+              )
+              .toList()
+            ..sort(
+              (a, b) => ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo(
+                (b['sort_order'] as num?)?.toInt() ?? 0,
+              ),
+            );
       if (!mounted) return;
       setState(() {
         _categories = categories;
         Map<String, dynamic>? preferredCategory;
         for (final category in categories) {
-          final idMatches = widget.initialVehicleCategoryId != null &&
-              (category['id'] as num).toInt() == widget.initialVehicleCategoryId;
-          final codeMatches = widget.initialVehicleCategoryCode != null &&
+          final idMatches =
+              widget.initialVehicleCategoryId != null &&
+              (category['id'] as num).toInt() ==
+                  widget.initialVehicleCategoryId;
+          final codeMatches =
+              widget.initialVehicleCategoryCode != null &&
               category['code'].toString().toLowerCase() ==
                   widget.initialVehicleCategoryCode!.toLowerCase();
           if (idMatches || codeMatches) {
@@ -155,19 +173,27 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           }
         }
         _categoryId = preferredCategory == null
-            ? (categories.isEmpty ? null : (categories.first['id'] as num).toInt())
+            ? (categories.isEmpty
+                  ? null
+                  : (categories.first['id'] as num).toInt())
             : (preferredCategory['id'] as num).toInt();
-        _serviceQuotes = categories.map((category) => <String, dynamic>{
-          'category_id': category['id'],
-          'category_name': category['name'],
-          'category_code': category['code'],
-          'ride_mode': 'private',
-          'quote': null,
-          'quote_status': 'not_checked',
-        }).toList(growable: false);
+        _serviceQuotes = categories
+            .map(
+              (category) => <String, dynamic>{
+                'category_id': category['id'],
+                'category_name': category['name'],
+                'category_code': category['code'],
+                'ride_mode': 'private',
+                'quote': null,
+                'quote_status': 'not_checked',
+              },
+            )
+            .toList(growable: false);
         _loadingCategories = false;
         _error = categories.isEmpty
-            ? 'No vehicle categories are enabled for pickup pincode ' + pickupPincode + '.'
+            ? 'No vehicle categories are enabled for pickup pincode ' +
+                  pickupPincode +
+                  '.'
             : null;
       });
       if (QuickRideAuth.currentUser != null &&
@@ -177,12 +203,14 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         unawaited(_getQuote());
       }
     } catch (error) {
-      if (mounted) setState(() {
-        _categories = [];
-        _serviceQuotes = [];
-        _loadingCategories = false;
-        _error = 'Vehicle options are temporarily unavailable. Please try again.';
-      });
+      if (mounted)
+        setState(() {
+          _categories = [];
+          _serviceQuotes = [];
+          _loadingCategories = false;
+          _error =
+              'Vehicle options are temporarily unavailable. Please try again.';
+        });
     }
   }
 
@@ -267,12 +295,17 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       }
       if (_pickup != null && _destination != null) {
         await _refreshPreviewRoute();
-        if (!_selectPickup && QuickRideAuth.currentUser != null && _categories.isNotEmpty) {
+        if (!_selectPickup &&
+            QuickRideAuth.currentUser != null &&
+            _categories.isNotEmpty) {
           unawaited(_getQuote());
         }
       }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not select this location. Please search again.');
+      if (mounted)
+        setState(
+          () => _error = 'Could not select this location. Please search again.',
+        );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -294,7 +327,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       if (mounted) setState(() => _previewRoutePoints = route.points);
     } catch (error) {
       // A route-preview failure should not block quote/fare retrieval.
-      debugPrint('Quick-Ride route preview unavailable (' + error.runtimeType.toString() + ').');
+      debugPrint(
+        'Quick-Ride route preview unavailable (' +
+            error.runtimeType.toString() +
+            ').',
+      );
       if (mounted) setState(() => _previewRoutePoints = const []);
     } finally {
       if (mounted) setState(() => _loadingPreviewRoute = false);
@@ -337,9 +374,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     try {
       final address = await _reverseGeocode(longitude, latitude);
       if (!mounted) return;
-      final pincode = RegExp(r'(?<![0-9])[1-9][0-9]{5}(?![0-9])')
-          .firstMatch(address)
-          ?.group(0);
+      final pincode = RegExp(
+        r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
+      ).firstMatch(address)?.group(0);
       final point = RidePoint(
         longitude: longitude,
         latitude: latitude,
@@ -357,15 +394,14 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _quote = null;
       });
       if (pickup) unawaited(_loadCategories());
-      if (_pickup != null && _destination != null) unawaited(_refreshPreviewRoute());
+      if (_pickup != null && _destination != null)
+        unawaited(_refreshPreviewRoute());
       if (moveCamera) {
-        _mapController?.moveTo(
-          LatLng(latitude, longitude),
-          zoom: 15,
-        );
+        _mapController?.moveTo(LatLng(latitude, longitude), zoom: 15);
       }
     } catch (error) {
-      if (mounted) setState(() => _error = 'Something went wrong. Please try again.');
+      if (mounted)
+        setState(() => _error = 'Something went wrong. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -379,12 +415,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     if (rawCoordinates is! List) return _previewRoutePoints;
     final points = rawCoordinates
         .whereType<List>()
-        .where((pair) =>
-            pair.length >= 2 && pair[0] is num && pair[1] is num)
-        .map((pair) => LatLng(
-              (pair[1] as num).toDouble(),
-              (pair[0] as num).toDouble(),
-            ))
+        .where((pair) => pair.length >= 2 && pair[0] is num && pair[1] is num)
+        .map(
+          (pair) =>
+              LatLng((pair[1] as num).toDouble(), (pair[0] as num).toDouble()),
+        )
         .toList(growable: false);
     return points.length >= 2 ? points : _previewRoutePoints;
   }
@@ -395,34 +430,40 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     String? rideMode,
     int? passengerCount,
   }) => {
-        'action': action,
-        'pincode': _pin.text.trim(),
-        'vehicleCategoryId': categoryId ?? _categoryId,
-        'rideMode': rideMode ?? _rideMode,
-        'passengerCount': (rideMode ?? _rideMode) == 'shared_auto'
-            ? (passengerCount ?? _passengerCount)
-            : 1,
-        'pickup': _pickup!.toJson(),
-        'destination': _destination!.toJson(),
-      };
+    'action': action,
+    'pincode': _pin.text.trim(),
+    'vehicleCategoryId': categoryId ?? _categoryId,
+    'rideMode': rideMode ?? _rideMode,
+    'passengerCount': (rideMode ?? _rideMode) == 'shared_auto'
+        ? (passengerCount ?? _passengerCount)
+        : 1,
+    'pickup': _pickup!.toJson(),
+    'destination': _destination!.toJson(),
+  };
 
   Future<void> _getQuote() async {
     if (QuickRideAuth.currentUser == null) {
-      setState(() => _error = 'Sign in with Google to check fares and nearby drivers.');
+      setState(
+        () => _error = 'Sign in with Google to check fares and nearby drivers.',
+      );
       try {
         await QuickRideAuth.signInWithGoogle(
           redirectTo: 'in.quickride.customer://login-callback',
         );
       } catch (error) {
         final details = error.toString().toLowerCase();
-        final message = details.contains('canceled') || details.contains('cancelled')
+        final message =
+            details.contains('canceled') || details.contains('cancelled')
             ? 'Google sign-in was cancelled. You can try again when ready.'
             : 'Google sign-in failed. Please try again.';
         if (mounted) setState(() => _error = message);
         return;
       }
       if (QuickRideAuth.currentUser == null) {
-        if (mounted) setState(() => _error = 'Google sign-in did not complete. Please try again.');
+        if (mounted)
+          setState(
+            () => _error = 'Google sign-in did not complete. Please try again.',
+          );
         return;
       }
     }
@@ -430,24 +471,34 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       setState(() => _error = 'Select both pickup and destination.');
       return;
     }
-    final inferredPincode = _pickup!.pincode ??
-        RegExp(r'(?<![0-9])[1-9][0-9][0-9][0-9][0-9][0-9](?![0-9])')
-            .firstMatch(_pickup!.address)
-            ?.group(0);
-    if (!RegExp(r'^[1-9][0-9][0-9][0-9][0-9][0-9]$').hasMatch(_pin.text.trim()) &&
+    final inferredPincode =
+        _pickup!.pincode ??
+        RegExp(
+          r'(?<![0-9])[1-9][0-9][0-9][0-9][0-9][0-9](?![0-9])',
+        ).firstMatch(_pickup!.address)?.group(0);
+    if (!RegExp(
+          r'^[1-9][0-9][0-9][0-9][0-9][0-9]$',
+        ).hasMatch(_pin.text.trim()) &&
         inferredPincode != null) {
       _pin.text = inferredPincode;
     }
-    if (!RegExp(r'^[1-9][0-9][0-9][0-9][0-9][0-9]$').hasMatch(_pin.text.trim())) {
-      setState(() => _error =
-          'We could not read the pickup pincode. Choose a pickup inside a configured service area.');
+    if (!RegExp(
+      r'^[1-9][0-9][0-9][0-9][0-9][0-9]$',
+    ).hasMatch(_pin.text.trim())) {
+      setState(
+        () => _error =
+            'We could not read the pickup pincode. Choose a pickup inside a configured service area.',
+      );
       return;
     }
     if (_categories.isEmpty) {
       await _loadCategories();
     }
     if (_categories.isEmpty) {
-      setState(() => _error = 'No vehicle categories are enabled for this pickup area.');
+      setState(
+        () =>
+            _error = 'No vehicle categories are enabled for this pickup area.',
+      );
       return;
     }
 
@@ -457,7 +508,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       for (final category in _categories) {
         final id = (category['id'] as num).toInt();
         final name = category['name'].toString();
-        final code = category['code'].toString().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+        final code = category['code'].toString().toLowerCase().replaceAll(
+          RegExp(r'[^a-z0-9]'),
+          '',
+        );
         try {
           final response = await QuickRideBackend.invoke(
             'ride-booking',
@@ -485,8 +539,12 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   passengerCount: _passengerCount,
                 ),
               );
-              final sharedData = Map<String, dynamic>.from(sharedResponse.data as Map);
-              final sharedQuote = Map<String, dynamic>.from(sharedData['quote'] as Map);
+              final sharedData = Map<String, dynamic>.from(
+                sharedResponse.data as Map,
+              );
+              final sharedQuote = Map<String, dynamic>.from(
+                sharedData['quote'] as Map,
+              );
               if (sharedQuote['shared_auto'] is Map) {
                 results.add({
                   'category_id': id,
@@ -519,17 +577,24 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       if (!mounted) return;
       setState(() {
         _serviceQuotes = results;
-        final selected = results.where((item) =>
-          (item['category_id'] as num).toInt() == _categoryId &&
-          item['ride_mode'] == _rideMode &&
-          item['quote'] is Map).firstOrNull;
-        _quote = selected == null ? null : Map<String, dynamic>.from(selected['quote'] as Map);
+        final selected = results
+            .where(
+              (item) =>
+                  (item['category_id'] as num).toInt() == _categoryId &&
+                  item['ride_mode'] == _rideMode &&
+                  item['quote'] is Map,
+            )
+            .firstOrNull;
+        _pendingBookingKey = null;
+        _quote = selected == null
+            ? null
+            : Map<String, dynamic>.from(selected['quote'] as Map);
         _booking = null;
         _sharedAuto = null;
         _error = results.every((item) => item['quote'] == null)
             ? (failures.isEmpty
-                ? 'Vehicle types are listed, but fares are not configured yet.'
-                : 'Vehicle types are listed, but fares could not be loaded. Please try again.')
+                  ? 'Vehicle types are listed, but fares are not configured yet.'
+                  : 'Vehicle types are listed, but fares could not be loaded. Please try again.')
             : null;
       });
     });
@@ -543,11 +608,16 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       _quote = option['quote'] is Map
           ? Map<String, dynamic>.from(option['quote'] as Map)
           : null;
-      _sharedAutoCapacity = ((_quote?['shared_auto'] as Map?)?['max_passengers'] as num?)?.toInt() ?? 3;
+      _sharedAutoCapacity =
+          ((_quote?['shared_auto'] as Map?)?['max_passengers'] as num?)
+              ?.toInt() ??
+          3;
       _booking = null;
       _sharedAuto = null;
     });
   }
+
+  String? _pendingBookingKey;
 
   Future<void> _bookRide() async {
     final user = QuickRideAuth.currentUser;
@@ -558,7 +628,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           redirectTo: 'in.quickride.customer://login-callback',
         );
       } catch (error) {
-        if (mounted) setState(() => _error = 'Google sign-in failed. Please try again.');
+        if (mounted)
+          setState(() => _error = 'Google sign-in failed. Please try again.');
       }
       return;
     }
@@ -566,15 +637,12 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       setState(() => _error = 'Search again to get a fare before booking.');
       return;
     }
-    final availability = _quote!['availability'] as Map<String, dynamic>?;
-    final availableCount = (availability?['available_count'] as num?)?.toInt() ?? 0;
-    if (availableCount <= 0) {
-      setState(() => _error = 'No vehicle found for this ride type right now. Search again or choose another vehicle.');
-      return;
-    }
+    if (_busy) return;
     await _run(() async {
-      final key = DateTime.now().microsecondsSinceEpoch.toString() +
-          '-' + Random.secure().nextInt(1 << 32).toString();
+      final key = _pendingBookingKey ??=
+          DateTime.now().microsecondsSinceEpoch.toString() +
+          '-' +
+          Random.secure().nextInt(1 << 32).toString();
       final response = await QuickRideBackend.invoke(
         'ride-booking',
         body: {..._request('book'), 'idempotencyKey': key},
@@ -602,7 +670,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     try {
       await action();
     } catch (error) {
-      if (mounted) setState(() => _error = 'Something went wrong. Please try again.');
+      if (mounted)
+        setState(() => _error = 'Something went wrong. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -652,420 +721,485 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         ? 'Shared Auto'
         : selectedCategory['name'].toString();
     final selectedAvailability =
-        ((_quote?['availability'] as Map?)?['available_count'] as num?)?.toInt() ?? 0;
+        ((_quote?['availability'] as Map?)?['available_count'] as num?)
+            ?.toInt() ??
+        0;
 
-    return Scaffold(
-      bottomNavigationBar: _quote == null || _editingLocation
-          ? null
-          : SafeArea(
-              top: false,
-              child: Material(
-                elevation: 12,
-                color: Theme.of(context).colorScheme.surface,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) context.go('/');
+      },
+      child: Scaffold(
+        bottomNavigationBar: _quote == null || _editingLocation
+            ? null
+            : SafeArea(
+                top: false,
+                child: Material(
+                  elevation: 12,
+                  color: Theme.of(context).colorScheme.surface,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                selectedVehicleName,
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            Text(
+                              '₹${(_quote!['estimated_fare'] as num).toStringAsFixed(0)}',
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            onPressed: _busy ? null : _bookRide,
                             child: Text(
-                              selectedVehicleName,
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                              selectedAvailability > 0
+                                  ? 'Book $selectedVehicleName'
+                                  : 'Start searching for $selectedVehicleName',
                             ),
                           ),
-                          Text(
-                            '₹${(_quote!['estimated_fare'] as num).toStringAsFixed(0)}',
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : selectedAvailability > 0
-                                  ? _bookRide
-                                  : _getQuote,
-                          child: Text(selectedAvailability > 0
-                              ? 'Book $selectedVehicleName'
-                              : 'Search for $selectedVehicleName again'),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-      body: CustomScrollView(
-        slivers: [
-          CollapsibleMapSliver(
-            expandedHeightFactor: 0.54,
-            collapsedHeightFactor: 0.20,
-            child: SizedBox.expand(
-              child: Stack(
-              children: [
-                QuickRideMapView(
-                  key: const ValueKey('quick-ride-booking-map'),
-                  initialCenter: _pickup == null
-                      ? const LatLng(25.45, 81.85)
-                      : LatLng(_pickup!.latitude, _pickup!.longitude),
-                  initialZoom: 13.5,
-                  cameraTarget: _pickup == null
-                      ? null
-                      : LatLng(_pickup!.latitude, _pickup!.longitude),
-                  recenterSignal: _mapRecenterSignal,
-                  currentPosition: _pickup == null
-                      ? null
-                      : LatLng(_pickup!.latitude, _pickup!.longitude),
-                  pickup: _pickup == null
-                      ? null
-                      : LatLng(_pickup!.latitude, _pickup!.longitude),
-                  destination: _destination == null
-                      ? null
-                      : LatLng(_destination!.latitude, _destination!.longitude),
-                  routePoints: _quoteRoutePoints,
-                  onMapCreated: (map) {
-                    _mapController = map;
-                    final routePoints = _quoteRoutePoints;
-                    final pickup = _pickup;
-                    if (routePoints.length >= 2) {
-                      map.fitRoute(
-                        routePoints,
-                        padding: const EdgeInsets.fromLTRB(28, 70, 28, 70),
-                      );
-                    } else if (pickup != null) {
-                      map.moveTo(
-                        LatLng(pickup.latitude, pickup.longitude),
-                        zoom: 15,
-                      );
-                    }
-                  },
-                  fitRouteBottomInset: 70,
-                ),
-                Positioned(
-                  left: 14,
-                  top: MediaQuery.paddingOf(context).top + 10,
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface,
-                    shape: const CircleBorder(),
-                    elevation: 3,
-                    child: IconButton(
-                      tooltip: 'Back',
-                      onPressed: () => context.go('/'),
-                      icon: const Icon(Icons.arrow_back_rounded),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 68,
-                  right: 14,
-                  top: MediaQuery.paddingOf(context).top + 10,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _bookingLocationChip(
-                        icon: Icons.trip_origin_rounded,
-                        label: _pickup?.address ?? 'Choose pickup',
-                        onTap: () => _editLocation(true),
-                      ),
-                      const SizedBox(height: 6),
-                      _bookingLocationChip(
-                        icon: Icons.flag_rounded,
-                        label: _destination?.address ?? 'Choose destination',
-                        onTap: () => _editLocation(false),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_loadingPreviewRoute)
-                  const Positioned(
-                    left: 14,
-                    right: 14,
-                    bottom: 12,
-                    child: LinearProgressIndicator(minHeight: 2),
-                  ),
-              ],
-            ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: ListView(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-              children: [
-                if (_editingLocation) ...[
-                  TextField(
-                    controller: _locationSearch,
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    onChanged: _onLocationSearchChanged,
-                    onSubmitted: _loadLocationSuggestions,
-                    decoration: InputDecoration(
-                      hintText: _selectPickup ? 'Search pickup location' : 'Search destination',
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: _searchingLocation
-                          ? const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            )
-                          : IconButton(
-                              onPressed: () => setState(() {
-                                _editingLocation = false;
-                                _locationSuggestions = const [];
-                                _locationSearch.clear();
-                              }),
-                              icon: const Icon(Icons.close_rounded),
+        body: CustomScrollView(
+          slivers: [
+            CollapsibleMapSliver(
+              expandedHeightFactor: 0.54,
+              collapsedHeightFactor: 0.20,
+              child: SizedBox.expand(
+                child: Stack(
+                  children: [
+                    QuickRideMapView(
+                      key: const ValueKey('quick-ride-booking-map'),
+                      initialCenter: _pickup == null
+                          ? const LatLng(25.45, 81.85)
+                          : LatLng(_pickup!.latitude, _pickup!.longitude),
+                      initialZoom: 13.5,
+                      cameraTarget: _pickup == null
+                          ? null
+                          : LatLng(_pickup!.latitude, _pickup!.longitude),
+                      recenterSignal: _mapRecenterSignal,
+                      currentPosition: _pickup == null
+                          ? null
+                          : LatLng(_pickup!.latitude, _pickup!.longitude),
+                      pickup: _pickup == null
+                          ? null
+                          : LatLng(_pickup!.latitude, _pickup!.longitude),
+                      destination: _destination == null
+                          ? null
+                          : LatLng(
+                              _destination!.latitude,
+                              _destination!.longitude,
                             ),
+                      routePoints: _quoteRoutePoints,
+                      onMapCreated: (map) {
+                        _mapController = map;
+                        final routePoints = _quoteRoutePoints;
+                        final pickup = _pickup;
+                        if (routePoints.length >= 2) {
+                          map.fitRoute(
+                            routePoints,
+                            padding: const EdgeInsets.fromLTRB(28, 70, 28, 70),
+                          );
+                        } else if (pickup != null) {
+                          map.moveTo(
+                            LatLng(pickup.latitude, pickup.longitude),
+                            zoom: 15,
+                          );
+                        }
+                      },
+                      fitRouteBottomInset: 70,
                     ),
-                  ),
-                  if (_locationSuggestions.isNotEmpty)
-                    ..._locationSuggestions.map((suggestion) => ListTile(
+                    Positioned(
+                      left: 14,
+                      top: MediaQuery.paddingOf(context).top + 10,
+                      child: Material(
+                        color: Theme.of(context).colorScheme.surface,
+                        shape: const CircleBorder(),
+                        elevation: 3,
+                        child: IconButton(
+                          tooltip: 'Back',
+                          onPressed: () => context.go('/'),
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 68,
+                      right: 14,
+                      top: MediaQuery.paddingOf(context).top + 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _bookingLocationChip(
+                            icon: Icons.trip_origin_rounded,
+                            label: _pickup?.address ?? 'Choose pickup',
+                            onTap: () => _editLocation(true),
+                          ),
+                          const SizedBox(height: 6),
+                          _bookingLocationChip(
+                            icon: Icons.flag_rounded,
+                            label:
+                                _destination?.address ?? 'Choose destination',
+                            onTap: () => _editLocation(false),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_loadingPreviewRoute)
+                      const Positioned(
+                        left: 14,
+                        right: 14,
+                        bottom: 12,
+                        child: LinearProgressIndicator(minHeight: 2),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: ListView(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                children: [
+                  if (_editingLocation) ...[
+                    TextField(
+                      controller: _locationSearch,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      onChanged: _onLocationSearchChanged,
+                      onSubmitted: _loadLocationSuggestions,
+                      decoration: InputDecoration(
+                        hintText: _selectPickup
+                            ? 'Search pickup location'
+                            : 'Search destination',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _searchingLocation
+                            ? const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : IconButton(
+                                onPressed: () => setState(() {
+                                  _editingLocation = false;
+                                  _locationSuggestions = const [];
+                                  _locationSearch.clear();
+                                }),
+                                icon: const Icon(Icons.close_rounded),
+                              ),
+                      ),
+                    ),
+                    if (_locationSuggestions.isNotEmpty)
+                      ..._locationSuggestions.map(
+                        (suggestion) => ListTile(
                           dense: true,
                           leading: const Icon(Icons.place_outlined),
-                          title: Text(suggestion.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(suggestion.address, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          onTap: _busy ? null : () => _chooseLocationSuggestion(suggestion),
-                        )),
-                ],
-                if (_loadingCategories) const LinearProgressIndicator(),
-                if (!_loadingCategories && _categories.isEmpty)
-                  const Text('No vehicle services are configured yet.'),
-                const SizedBox(height: 10),
-                if (_error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                ],
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: _busy ? null : _getQuote,
-                  child: _busy
-                      ? const CircularProgressIndicator()
-                      : Text(_serviceQuotes.isEmpty
-                          ? 'Load vehicle options'
-                          : _quote != null
-                              ? 'Search again'
-                              : 'Search for selected vehicle'),
-                ),
-                if (_serviceQuotes.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    'Choose your vehicle',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'All enabled vehicle types are shown. Driver availability is checked separately.',
-                  ),
-                  const SizedBox(height: 8),
-                  ..._serviceQuotes.map((option) {
-                    final quoteValue = option['quote'];
-                    final quote = quoteValue is Map
-                        ? Map<String, dynamic>.from(quoteValue)
-                        : null;
-                    final isSelected =
-                        _categoryId == (option['category_id'] as num).toInt() &&
-                        _rideMode == option['ride_mode'];
-                    final distance = (quote?['distance_m'] as num?)?.toDouble();
-                    final duration = (quote?['duration_s'] as num?)?.toInt();
-                    final availability = quote?['availability'] is Map
-                        ? Map<String, dynamic>.from(quote!['availability'] as Map)
-                        : null;
-                    final nearbyCount =
-                        (availability?['available_count'] as num?)?.toInt();
-                    final shared = option['ride_mode'] == 'shared_auto';
-                    final statusLabel = quote == null
-                        ? (QuickRideAuth.currentUser == null
-                            ? 'Sign in to check fare and drivers'
-                            : 'Fare not configured yet')
-                        : nearbyCount == 0
-                            ? 'No vehicle found · Select and search again'
-                            : nearbyCount == null
-                                ? 'Driver availability not confirmed'
-                                : nearbyCount.toString() + ' nearby driver(s)';
-                    final fareLabel = quote == null
-                        ? 'Fare pending'
-                        : '₹' +
-                            (quote['estimated_fare'] as num).toStringAsFixed(0);
-                    final detail = <String>[
-                      if (distance != null && duration != null)
-                        (distance / 1000).toStringAsFixed(1) +
-                            ' km · ' +
-                            (duration / 60).ceil().toString() +
-                            ' min',
-                      if (shared) 'Shared ride',
-                      statusLabel,
-                    ].join('\n');
-                    return Card(
-                      color: isSelected
-                          ? Theme.of(context).colorScheme.primaryContainer
-                          : null,
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          child: Icon(
-                            shared
-                                ? Icons.groups_2_outlined
-                                : option['category_code'] == 'bike'
-                                    ? Icons.two_wheeler
-                                    : option['category_code'] == 'auto' ||
-                                            option['category_code'] == 'autorickshaw'
-                                        ? Icons.electric_rickshaw
-                                        : option['category_code'] == 'suv'
-                                            ? Icons.airport_shuttle_outlined
-                                            : Icons.local_taxi_outlined,
+                          title: Text(
+                            suggestion.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        title: Text(option['category_name'].toString()),
-                        subtitle: Text(
-                          detail,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: quote != null && nearbyCount == 0
-                                ? Theme.of(context).colorScheme.error
-                                : Theme.of(context).colorScheme.onSurfaceVariant,
+                          subtitle: Text(
+                            suggestion.address,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                          onTap: _busy
+                              ? null
+                              : () => _chooseLocationSuggestion(suggestion),
                         ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              fareLabel,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            TextButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _selectServiceOption(option),
-                              child: Text(isSelected ? 'Selected' : 'Choose'),
-                            ),
-                          ],
-                        ),
-                        onTap: _busy ? null : () => _selectServiceOption(option),
                       ),
-                    );
-                  }),
-                  if (QuickRideAuth.currentUser == null)
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _getQuote,
-                      icon: const Icon(Icons.login_rounded),
-                      label: const Text('Sign in to check fares'),
-                    ),
-                ],
-                if (_quote != null) ...[
+                  ],
+                  if (_loadingCategories) const LinearProgressIndicator(),
+                  if (!_loadingCategories && _categories.isEmpty)
+                    const Text('No vehicle services are configured yet.'),
                   const SizedBox(height: 10),
-                  if (_rideMode == 'shared_auto') ...[
-                    DropdownButtonFormField<int>(
-                      initialValue: _passengerCount,
-                      decoration: const InputDecoration(
-                        labelText: 'Shared Auto passengers',
-                        helperText: 'Maximum 3 passengers, subject to pincode settings.',
-                      ),
-                      items: [1, 2, 3]
-                          .where((count) => count <= _sharedAutoCapacity)
-                          .map((count) => DropdownMenuItem(
-                                value: count,
-                                child: Text('$count passenger${count == 1 ? '' : 's'}'),
-                              ))
-                          .toList(),
-                      onChanged: _busy ? null : (value) {
-                        if (value == null) return;
-                        setState(() {
-                          _passengerCount = value;
-                          _quote = null;
-                        });
-                        unawaited(_getQuote());
-                      },
-                    ),
+                  if (_error != null) ...[
                     const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: _busy ? null : _getQuote,
-                      child: const Text('Refresh Shared Auto fare'),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
                     ),
                   ],
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _rideMode == 'shared_auto'
-                                ? 'Shared Auto · $_passengerCount passenger(s)'
-                                : 'Selected ride · ${_categories.firstWhere(
-                                    (item) => (item['id'] as num).toInt() == _categoryId,
-                                    orElse: () => {'name': 'Ride'},
-                                  )['name']}',
-                            style: Theme.of(context).textTheme.titleMedium,
+                  const SizedBox(height: 10),
+                  FilledButton(
+                    onPressed: _busy ? null : _getQuote,
+                    child: _busy
+                        ? const CircularProgressIndicator()
+                        : Text(
+                            _serviceQuotes.isEmpty
+                                ? 'Load vehicle options'
+                                : _quote != null
+                                ? 'Search again'
+                                : 'Search for selected vehicle',
                           ),
-                          if (_rideMode == 'shared_auto')
-                            const Text('Your fare is separate from other passengers’ bookings.'),
-                          Text(
-                            '₹${(_quote!['estimated_fare'] as num).toStringAsFixed(2)}',
-                            style: Theme.of(context).textTheme.headlineMedium,
-                          ),
-                          Text(
-                            '${((_quote!['distance_m'] as num) / 1000).toStringAsFixed(1)} km · ${(((_quote!['duration_s'] as num) / 60).ceil())} min',
-                          ),
-                          const SizedBox(height: 10),
-
-                        ],
-                      ),
-                    ),
                   ),
-                ],
-                if (_booking != null) ...[
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _sharedAuto == null ? 'Ride requested' : 'Shared Auto requested',
-                            style: Theme.of(context).textTheme.titleLarge,
+                  if (_serviceQuotes.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      'Choose your vehicle',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'All enabled vehicle types are shown. Driver availability is checked separately.',
+                    ),
+                    const SizedBox(height: 8),
+                    ..._serviceQuotes.map((option) {
+                      final quoteValue = option['quote'];
+                      final quote = quoteValue is Map
+                          ? Map<String, dynamic>.from(quoteValue)
+                          : null;
+                      final isSelected =
+                          _categoryId ==
+                              (option['category_id'] as num).toInt() &&
+                          _rideMode == option['ride_mode'];
+                      final distance = (quote?['distance_m'] as num?)
+                          ?.toDouble();
+                      final duration = (quote?['duration_s'] as num?)?.toInt();
+                      final availability = quote?['availability'] is Map
+                          ? Map<String, dynamic>.from(
+                              quote!['availability'] as Map,
+                            )
+                          : null;
+                      final nearbyCount =
+                          (availability?['available_count'] as num?)?.toInt();
+                      final shared = option['ride_mode'] == 'shared_auto';
+                      final statusLabel = quote == null
+                          ? (QuickRideAuth.currentUser == null
+                                ? 'Sign in to check fare and drivers'
+                                : 'Fare not configured yet')
+                          : nearbyCount == 0
+                          ? 'No vehicle found · Select and search again'
+                          : nearbyCount == null
+                          ? 'Driver availability not confirmed'
+                          : nearbyCount.toString() + ' nearby driver(s)';
+                      final fareLabel = quote == null
+                          ? 'Fare pending'
+                          : '₹' +
+                                (quote['estimated_fare'] as num)
+                                    .toStringAsFixed(0);
+                      final detail = <String>[
+                        if (distance != null && duration != null)
+                          (distance / 1000).toStringAsFixed(1) +
+                              ' km · ' +
+                              (duration / 60).ceil().toString() +
+                              ' min',
+                        if (shared) 'Shared ride',
+                        statusLabel,
+                      ].join('\n');
+                      return Card(
+                        color: isSelected
+                            ? Theme.of(context).colorScheme.primaryContainer
+                            : null,
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            child: Icon(
+                              shared
+                                  ? Icons.groups_2_outlined
+                                  : option['category_code'] == 'bike'
+                                  ? Icons.two_wheeler
+                                  : option['category_code'] == 'auto' ||
+                                        option['category_code'] ==
+                                            'autorickshaw'
+                                  ? Icons.electric_rickshaw
+                                  : option['category_code'] == 'suv'
+                                  ? Icons.airport_shuttle_outlined
+                                  : Icons.local_taxi_outlined,
+                            ),
                           ),
-                          Text('Ride ID: ' + _booking!['id'].toString()),
-                          if (_sharedAuto != null) ...[
-                            Text('Shared Auto seats reserved: ' +
-                                (_sharedAuto!['reserved_seats'] ?? _passengerCount).toString() +
-                                ' of ' + (_sharedAuto!['seat_capacity'] ?? 3).toString()),
-                            if (_sharedAuto!['joined_existing_trip'] == true)
-                              const Text('You joined an existing compatible Auto trip.'),
-                            if (_sharedAuto!['status'] != null)
-                              Text('Shared trip status: ' + _sharedAuto!['status'].toString().replaceAll('_', ' ')),
+                          title: Text(option['category_name'].toString()),
+                          subtitle: Text(
+                            detail,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: quote != null && nearbyCount == 0
+                                  ? Theme.of(context).colorScheme.error
+                                  : Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                fareLabel,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              TextButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _selectServiceOption(option),
+                                child: Text(isSelected ? 'Selected' : 'Choose'),
+                              ),
+                            ],
+                          ),
+                          onTap: _busy
+                              ? null
+                              : () => _selectServiceOption(option),
+                        ),
+                      );
+                    }),
+                    if (QuickRideAuth.currentUser == null)
+                      FilledButton.icon(
+                        onPressed: _busy ? null : _getQuote,
+                        icon: const Icon(Icons.login_rounded),
+                        label: const Text('Sign in to check fares'),
+                      ),
+                  ],
+                  if (_quote != null) ...[
+                    const SizedBox(height: 10),
+                    if (_rideMode == 'shared_auto') ...[
+                      DropdownButtonFormField<int>(
+                        initialValue: _passengerCount,
+                        decoration: const InputDecoration(
+                          labelText: 'Shared Auto passengers',
+                          helperText:
+                              'Maximum 3 passengers, subject to pincode settings.',
+                        ),
+                        items: [1, 2, 3]
+                            .where((count) => count <= _sharedAutoCapacity)
+                            .map(
+                              (count) => DropdownMenuItem(
+                                value: count,
+                                child: Text(
+                                  '$count passenger${count == 1 ? '' : 's'}',
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: _busy
+                            ? null
+                            : (value) {
+                                if (value == null) return;
+                                setState(() {
+                                  _passengerCount = value;
+                                  _quote = null;
+                                });
+                                unawaited(_getQuote());
+                              },
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: _busy ? null : _getQuote,
+                        child: const Text('Refresh Shared Auto fare'),
+                      ),
+                    ],
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _rideMode == 'shared_auto'
+                                  ? 'Shared Auto · $_passengerCount passenger(s)'
+                                  : 'Selected ride · ${_categories.firstWhere((item) => (item['id'] as num).toInt() == _categoryId, orElse: () => {'name': 'Ride'})['name']}',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            if (_rideMode == 'shared_auto')
+                              const Text(
+                                'Your fare is separate from other passengers’ bookings.',
+                              ),
+                            Text(
+                              '₹${(_quote!['estimated_fare'] as num).toStringAsFixed(2)}',
+                              style: Theme.of(context).textTheme.headlineMedium,
+                            ),
+                            Text(
+                              '${((_quote!['distance_m'] as num) / 1000).toStringAsFixed(1)} km · ${(((_quote!['duration_s'] as num) / 60).ceil())} min',
+                            ),
+                            const SizedBox(height: 10),
                           ],
-                          Text('Status: ' + _booking!['status'].toString()),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                  FilledButton.icon(
-                    onPressed: () => context.push(
-                      '/ride/' + Uri.encodeComponent(_booking!['id'].toString()),
+                  ],
+                  if (_booking != null) ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _sharedAuto == null
+                                  ? 'Ride requested'
+                                  : 'Shared Auto requested',
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            Text('Ride ID: ' + _booking!['id'].toString()),
+                            if (_sharedAuto != null) ...[
+                              Text(
+                                'Shared Auto seats reserved: ' +
+                                    (_sharedAuto!['reserved_seats'] ??
+                                            _passengerCount)
+                                        .toString() +
+                                    ' of ' +
+                                    (_sharedAuto!['seat_capacity'] ?? 3)
+                                        .toString(),
+                              ),
+                              if (_sharedAuto!['joined_existing_trip'] == true)
+                                const Text(
+                                  'You joined an existing compatible Auto trip.',
+                                ),
+                              if (_sharedAuto!['status'] != null)
+                                Text(
+                                  'Shared trip status: ' +
+                                      _sharedAuto!['status']
+                                          .toString()
+                                          .replaceAll('_', ' '),
+                                ),
+                            ],
+                            Text('Status: ' + _booking!['status'].toString()),
+                          ],
+                        ),
+                      ),
                     ),
-                    icon: const Icon(Icons.my_location),
-                    label: const Text('Track this ride'),
-                  ),
-                  _RideStatusStream(rideId: _booking!['id'].toString()),
+                    FilledButton.icon(
+                      onPressed: () => context.push(
+                        '/ride/' +
+                            Uri.encodeComponent(_booking!['id'].toString()),
+                      ),
+                      icon: const Icon(Icons.my_location),
+                      label: const Text('Track this ride'),
+                    ),
+                    _RideStatusStream(rideId: _booking!['id'].toString()),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
-
 }
 
 class _RideStatusStream extends StatelessWidget {
@@ -1075,7 +1209,8 @@ class _RideStatusStream extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final user = QuickRideAuth.currentUser;
-    if (user == null || !QuickRideBackend.isInitialized) return const SizedBox.shrink();
+    if (user == null || !QuickRideBackend.isInitialized)
+      return const SizedBox.shrink();
     final stream = QuickRideBackend.client
         .from('rides')
         .stream(primaryKey: ['id'])
@@ -1084,7 +1219,9 @@ class _RideStatusStream extends StatelessWidget {
       stream: stream,
       builder: (context, snapshot) {
         if (!snapshot.hasData) return const SizedBox.shrink();
-        final matching = snapshot.data!.where((row) => row['id'].toString() == rideId);
+        final matching = snapshot.data!.where(
+          (row) => row['id'].toString() == rideId,
+        );
         if (matching.isEmpty) return const SizedBox.shrink();
         final ride = matching.first;
         return Card(
