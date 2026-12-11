@@ -52,6 +52,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   bool _offerRealtimeFailed = false;
   bool _offerRefreshInFlight = false;
   String? _streamUser;
+  String? _startupUser;
   late Stream<List<Map<String, dynamic>>> _profileStream;
   late Stream<List<Map<String, dynamic>>> _offerStream;
   late Stream<List<Map<String, dynamic>>> _chainOfferStream;
@@ -92,11 +93,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           _offerPollReady = false;
           _offerRealtimeFailed = false;
           _streamUser = null;
+          _startupUser = null;
           _seenOfferIds.clear();
           _offerDetailsCache.clear();
         } else {
           _loadCategories();
           _loadDocuments();
+          unawaited(_ensureOfflineAtStartup());
           unawaited(_pollPendingOffers());
           unawaited(_restoreActiveDriverRide());
         }
@@ -162,7 +165,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Future<void> _ensureOfflineAtStartup() async {
     final user = QuickRideAuth.currentUser;
-    if (user == null || !QuickRideBackend.isInitialized) return;
+    if (user == null ||
+        !QuickRideBackend.isInitialized ||
+        _startupUser == user.id)
+      return;
+    _startupUser = user.id;
     try {
       final active = await QuickRideBackend.client
           .from('rides')
@@ -175,9 +182,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             'in_progress',
           ])
           .limit(1);
-      if (active.isNotEmpty) return;
+      if (active.isNotEmpty || QuickRideAuth.currentUser?.id != user.id) return;
       await _invoke('set_offline');
-      if (mounted) {
+      if (mounted && QuickRideAuth.currentUser?.id == user.id) {
         setState(() {
           _online = false;
           _activePincodeLabel = '';
@@ -185,6 +192,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         unawaited(_detectCurrentPosition());
       }
     } catch (error) {
+      if (_startupUser == user.id) _startupUser = null;
       debugPrint(
         'Could not reset driver availability at startup (${error.runtimeType}).',
       );
@@ -609,7 +617,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         _activePincodeLabel = '';
         await _locationSubscription?.cancel();
         _locationSubscription = null;
-        if (mounted) setState(() => _message = 'You are offline.');
+        if (mounted) {
+          setState(() => _message = 'You are offline.');
+          unawaited(_detectCurrentPosition());
+        }
       }
     });
   }

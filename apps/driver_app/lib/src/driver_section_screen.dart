@@ -83,7 +83,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           'Alvzyo processes driver information to provide and protect driver services.',
       details: [
         'Account and vehicle details are used for driver onboarding and identity verification.',
-        'Location is shared while online and during active trips. When you open the driver dashboard while offline, a single foreground GPS fix can be used to match nearby offers for up to 15 minutes.',
+        'Location is shared while online and during active trips. When you open the driver dashboard while offline or switch to offline, a single foreground GPS fix can be used to match nearby offers for up to 15 minutes.',
         'Driver documents are stored for verification and reviewed by authorized operations staff.',
         'Ride, fare and settlement records are used for trip history and operational accounting.',
         'Push notification tokens are used for ride offers and account alerts.',
