@@ -696,6 +696,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           ),
         ],
       ),
+      ),
       bottomNavigationBar: const DriverBottomNavigationBar(currentIndex: 0),
     );
   }
@@ -717,13 +718,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         .from('rides').stream(primaryKey: ['id']).eq('driver_id', user.id);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(''),
-        actions: [
-          IconButton(tooltip: 'Profile', onPressed: () => context.push('/section/profile'), icon: const Icon(Icons.account_circle_outlined)),
-        ],
-      ),
-      body: StreamBuilder<List<Map<String, dynamic>>>(
+      body: SafeArea(
+        bottom: false,
+        child: StreamBuilder<List<Map<String, dynamic>>>(
         stream: profile,
         builder: (context, snapshot) {
           final driver = snapshot.data?.isNotEmpty == true ? snapshot.data!.first : null;
@@ -736,8 +733,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           unawaited(_syncAvailabilityFromProfile(driver));
 
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [
+              _captainMap(height: 290),
+              const SizedBox(height: 12),
               StreamBuilder<List<Map<String, dynamic>>>(
                               stream: offers,
                               builder: (context, offerSnapshot) {
@@ -761,8 +760,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                               },
                             ),
               
-              _captainMap(height: 290),
-              const SizedBox(height: 12),
               const SizedBox(height: 12),
               _availabilityCard(),
               const SizedBox(height: 12),
