@@ -38,6 +38,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   @override
   void initState() {
     super.initState();
+    QuickRideCustomerPreferences.recentPlaces.addListener(_recentsChanged);
+    _recovery = NetworkRecovery(() {
+      if (!mounted) return;
+      if (_failedAddress && _currentPosition != null) {
+        unawaited(_resolvePickup(_currentPosition!, _pickupEpoch));
+      }
+      if (_failedQuery == _searchController.text)
+        unawaited(_loadSuggestions(_searchController.text));
+      if (_failedRoute) unawaited(_refreshRoute());
+    });
     if (QuickRideBackend.isInitialized) {
       _bindActiveRides();
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
@@ -53,6 +63,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _authSubscription?.cancel();
+    _recovery.dispose();
+    QuickRideCustomerPreferences.recentPlaces.removeListener(_recentsChanged);
     _searchController.dispose();
     unawaited(_speech.cancel());
     super.dispose();
@@ -84,43 +96,84 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               .limit(15);
   }
 
-  Future<void> _detectCurrentLocation() async {
-    try {
-      final position = await QuickRideMaps.currentPosition();
-      final point = LatLng(position.latitude, position.longitude);
-      String address;
-      try {
-        address = await QuickRideMaps.reverseGeocode(point);
-      } catch (_) {
-        address = 'Current location';
+  late final NetworkRecovery _recovery;
+  bool _failedAddress = false, _failedRoute = false;
+  String? _failedQuery;
+  int _pickupEpoch = 0, _routeEpoch = 0;
+  void _recentsChanged() => setState(() {});
+  void _manualPickup() {
+    ++_pickupEpoch;
+    _failedAddress = _loadingLocation = false;
+  }
+
+  Future<void> _detectCurrentLocation({bool fresh = false}) async {
+    final epoch = ++_pickupEpoch;
+    setState(() {
+      _loadingLocation = true;
+      _failedAddress = false;
+      if (_selectingPickup) {
+        _searchDebounce?.cancel();
+        _searchController.clear();
+        _suggestions = const [];
+        _selectingPickup = false;
+        _searching = false;
       }
-      if (!mounted) return;
-      final postalCode = RegExp(
-        r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
-      ).firstMatch(address)?.group(0);
+    });
+    try {
+      final position = await QuickRideMaps.currentPosition(forceRefresh: fresh);
+      if (!mounted || epoch != _pickupEpoch) return;
+      final point = LatLng(position.latitude, position.longitude);
       setState(() {
         _currentPosition = point;
-        _mapRecenterSignal += 1;
+        _mapRecenterSignal++;
         _pickup = QuickRidePlace(
           point: point,
           name: 'Current location',
-          address: address,
-          postalCode: postalCode,
+          address: 'Current location',
+          postalCode: null,
         );
-        _loadingLocation = false;
         _error = null;
       });
+      unawaited(_refreshRoute());
+      await _resolvePickup(point, epoch);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || epoch != _pickupEpoch) return;
       setState(() {
         _loadingLocation = false;
-        _error =
-            'Location is unavailable. Search for your pickup or enter it manually.';
+        _error = error is StateError
+            ? error.message
+            : 'Check GPS and location permission or search for pickup.';
       });
     }
   }
 
+  Future<void> _resolvePickup(LatLng point, int epoch) async {
+    _failedAddress = false;
+    try {
+      final address = await QuickRideMaps.reverseGeocode(point);
+      if (!mounted || epoch != _pickupEpoch) return;
+      setState(() {
+        _pickup = QuickRidePlace(
+          point: point,
+          name: 'Current location',
+          address: address,
+          postalCode: RegExp(
+            r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
+          ).firstMatch(address)?.group(0),
+        );
+      });
+    } catch (_) {
+      if (!mounted || epoch != _pickupEpoch) return;
+      _failedAddress = true;
+      _recovery.failed();
+    } finally {
+      if (mounted && epoch == _pickupEpoch)
+        setState(() => _loadingLocation = false);
+    }
+  }
+
   void _onSearchChanged(String value) {
+    _failedQuery = null;
     _searchDebounce?.cancel();
     if (value.trim().length < 2) {
       setState(() => _suggestions = const []);
@@ -133,6 +186,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   Future<void> _loadSuggestions(String query) async {
+    _failedQuery = null;
     setState(() {
       _searching = true;
       _error = null;
@@ -142,13 +196,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         query: query,
         proximity: _currentPosition,
       );
-      if (!mounted) return;
+      if (!mounted || query != _searchController.text) return;
       setState(() => _suggestions = results);
     } catch (error) {
-      if (mounted)
-        setState(
-          () => _error = 'Search is temporarily unavailable. Please try again.',
-        );
+      if (!mounted || query != _searchController.text) return;
+      _failedQuery = query;
+      _recovery.failed();
+      setState(
+        () => _error = 'Search is temporarily unavailable. Please try again.',
+      );
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -156,15 +212,18 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   Future<void> _chooseSuggestion(QuickRideSearchResult suggestion) async {
     final wasSelectingPickup = _selectingPickup;
+    final epoch = _pickupEpoch;
+    _failedQuery = null;
     setState(() {
       _searching = true;
       _error = null;
     });
     try {
       final place = await QuickRideMaps.retrieveSuggestion(suggestion);
-      if (!mounted) return;
+      if (!mounted || (wasSelectingPickup && epoch != _pickupEpoch)) return;
       setState(() {
         if (wasSelectingPickup) {
+          _manualPickup();
           _pickup = place;
           _mapRecenterSignal += 1;
           _selectingPickup = false;
@@ -200,6 +259,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   Future<void> _refreshRoute() async {
+    final epoch = ++_routeEpoch;
+    _failedRoute = false;
     final origin = _pickup?.point;
     final destination = _destination?.point;
     if (origin == null || destination == null) {
@@ -212,20 +273,23 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         origin: origin,
         destination: destination,
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _routeEpoch) return;
       setState(() {
         _route = route;
         _error = null;
       });
     } catch (error) {
-      if (mounted)
-        setState(() {
-          _route = null;
-          _error =
-              'Route preview is temporarily unavailable. You can still continue to fare search.';
-        });
+      if (!mounted || epoch != _routeEpoch) return;
+      _failedRoute = true;
+      _recovery.failed();
+      setState(() {
+        _route = null;
+        _error =
+            'Route preview is temporarily unavailable. You can still continue to fare search.';
+      });
     } finally {
-      if (mounted) setState(() => _loadingRoute = false);
+      if (mounted && epoch == _routeEpoch)
+        setState(() => _loadingRoute = false);
     }
   }
 
@@ -352,9 +416,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(
-                Icons.my_location_rounded,
-                color: Color(0xFF159B65),
+              leading: IconButton(
+                tooltip: 'Use current location',
+                onPressed: _loadingLocation
+                    ? null
+                    : () => _detectCurrentLocation(fresh: true),
+                icon: const Icon(
+                  Icons.my_location_rounded,
+                  color: Color(0xFF159B65),
+                ),
               ),
               title: const Text(
                 'Pickup',
@@ -511,11 +581,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               ?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
-                      TextButton(
-                        onPressed:
-                            QuickRideCustomerPreferences.clearRecentPlaces,
-                        child: const Text('Clear'),
-                      ),
                     ],
                   ),
                   ...recentPlaces.map((place) {
@@ -588,6 +653,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         },
                       ),
                       onTap: () {
+                        unawaited(
+                          QuickRideCustomerPreferences.addRecentPlace(place),
+                        );
                         final selected = QuickRidePlace(
                           point: LatLng(latitude, longitude),
                           name: title,
@@ -597,6 +665,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         final wasSelectingPickup = _selectingPickup;
                         setState(() {
                           if (wasSelectingPickup) {
+                            _manualPickup();
                             _pickup = selected;
                             _mapRecenterSignal += 1;
                             _selectingPickup = false;

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'driver_history.dart';
+import 'driver_distribution.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:quick_ride_notifications/quick_ride_notifications.dart';
@@ -110,22 +113,42 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         'Alvzyo may restrict access when verification, safety, legal or account-security requirements are not met.',
       ],
     ),
+    'notifications': (title: 'Notifications', intro: '', details: <String>[]),
+    'updates': (
+      title: 'App Updates',
+      intro: 'Alvzyo Driver for Android',
+      details: <String>[],
+    ),
     'about': (
       title: 'About Alvzyo Driver',
       intro:
-          'Alvzyo Driver helps approved driver partners receive, manage and complete customer trips.',
+          'Alvzyo Driver connects approved drivers with local customers and keeps trip details, earnings and support in one place.',
       details: [
-        'Receive ride offers, review trip details and manage assigned rides.',
-        'Navigate to pickup and destination, verify the customer pickup PIN, and update trip status.',
-        'View completed-trip history and earnings information when records are available.',
-        'Keep GPS, network access and notifications available while online.',
+        'Go online inside your approved service area with GPS and internet enabled. Choose Go offline when you stop taking requests. Closing the app can leave you online.',
+        'After about 55 minutes without interaction you may see a reminder. At about 60 minutes you go offline unless a ride is active. GPS updates alone do not extend availability.',
+        'Review the pickup, destination and fare before accepting. Several drivers may see the same request. Wait for confirmation before driving to the pickup.',
+        'Stop safely to use the app. Confirm the pickup PIN with the customer, follow traffic rules and update each trip stage only when it happens.',
+        'Protect customer details. Use Help & Support for fare, trip or account issues. In an emergency, contact local emergency services first.',
       ],
     ),
   };
 
+  StreamSubscription<dynamic>? _auth;
+  String? _account;
   @override
   void initState() {
     super.initState();
+    if (QuickRideBackend.isInitialized) {
+      _account = QuickRideAuth.currentUser?.id;
+      _auth = QuickRideAuth.authStateChanges.listen((_) {
+        final id = QuickRideAuth.currentUser?.id;
+        if (!mounted || _account == id) return;
+        setState(() {
+          _account = id;
+          _data = _load();
+        });
+      });
+    }
     _data = _load();
     DriverThemeController.mode.addListener(_syncThemeMode);
     _lifecycleListener = AppLifecycleListener(
@@ -151,6 +174,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
 
   @override
   void dispose() {
+    _auth?.cancel();
     _lifecycleListener.dispose();
     DriverThemeController.mode.removeListener(_syncThemeMode);
     super.dispose();
@@ -289,9 +313,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       case 'profile':
       case 'details':
         final profile = await QuickRideBackend.client
-            .from('profiles')
-            .select('full_name,phone_e164')
-            .eq('id', user.id)
+            .rpc('my_driver_profile')
             .maybeSingle();
         if (widget.section == 'profile') {
           return {'profile': profile};
@@ -414,36 +436,43 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   child: Text(name.isEmpty ? 'D' : name[0].toUpperCase()),
                 ),
                 title: Text(name),
-                subtitle: Text(verification),
+                subtitle: Text(user?.email ?? 'Driver partner'),
               ),
             ),
+            for (final (icon, title, route) in [
+              (Icons.badge_outlined, 'My Details', 'details'),
+              (Icons.description_outlined, 'Documents', 'documents'),
+              (Icons.notifications_outlined, 'Notifications', 'notifications'),
+              (Icons.support_agent_outlined, 'Help & Support', 'support'),
+              (Icons.settings_outlined, 'Settings', 'settings'),
+              (Icons.article_outlined, 'Terms & Conditions', 'terms'),
+              (Icons.privacy_tip_outlined, 'Privacy Policy', 'privacy'),
+              (Icons.info_outline, 'About Alvzyo Driver', 'about'),
+              (Icons.share_outlined, 'Share App', 'share'),
+              (Icons.system_update_outlined, 'App Updates', 'updates'),
+            ])
+              Card(
+                child: ListTile(
+                  leading: Icon(icon),
+                  title: Text(title),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    if (route == 'share') {
+                      shareDriver(context);
+                    } else {
+                      context.push('/section/$route');
+                    }
+                  },
+                ),
+              ),
             Card(
-              child: Column(
-                children: [
-                  for (final (icon, title, route) in [
-                    (Icons.badge_outlined, 'My Details', 'details'),
-                    (Icons.description_outlined, 'Documents', 'documents'),
-                    (Icons.settings_outlined, 'Settings', 'settings'),
-                    (Icons.support_agent_outlined, 'Help & Support', 'support'),
-                    (Icons.privacy_tip_outlined, 'Privacy Policy', 'privacy'),
-                    (Icons.article_outlined, 'Terms & Conditions', 'terms'),
-                    (Icons.info_outline, 'About Alvzyo', 'about'),
-                  ])
-                    ListTile(
-                      leading: Icon(icon),
-                      title: Text(title),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/section/$route'),
-                    ),
-                  ListTile(
-                    leading: const Icon(Icons.logout),
-                    title: const Text('Sign Out'),
-                    onTap: () async {
-                      await QuickRideAuth.signOut();
-                      if (context.mounted) context.go('/');
-                    },
-                  ),
-                ],
+              child: ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Sign Out'),
+                onTap: () async {
+                  await QuickRideAuth.signOut();
+                  if (context.mounted) context.go('/');
+                },
               ),
             ),
           ],
@@ -537,6 +566,14 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         ),
       ),
       const SizedBox(height: 18),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.notifications_outlined),
+          title: const Text('Notifications'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.push('/section/notifications'),
+        ),
+      ),
       Text('Permissions', style: Theme.of(context).textTheme.titleLarge),
       Card(
         child: Column(
@@ -544,7 +581,10 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             ListTile(
               leading: const Icon(Icons.notifications_active_outlined),
               title: const Text('Push notifications'),
-              subtitle: Text(_notificationStatus),
+              subtitle: ValueListenableBuilder(
+                valueListenable: QuickRideNotifications.registration,
+                builder: (_, value, _) => Text('$_notificationStatus · $value'),
+              ),
               trailing: _notificationsBusy
                   ? const SizedBox(
                       width: 20,
@@ -619,34 +659,26 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       ),
       const SizedBox(height: 18),
       Text('Information', style: Theme.of(context).textTheme.titleLarge),
+      for (final (icon, label, route) in [
+        (Icons.privacy_tip_outlined, 'Privacy policy', 'privacy'),
+        (Icons.article_outlined, 'Terms and conditions', 'terms'),
+        (Icons.info_outline, 'About Alvzyo Driver', 'about'),
+        (Icons.support_agent_outlined, 'Help and support', 'support'),
+        (Icons.system_update_outlined, 'App Updates', 'updates'),
+      ])
+        Card(
+          child: ListTile(
+            leading: Icon(icon),
+            title: Text(label),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/section/$route'),
+          ),
+        ),
       Card(
-        child: Column(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.privacy_tip_outlined),
-              title: const Text('Privacy policy'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/privacy'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.article_outlined),
-              title: const Text('Terms and conditions'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/terms'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.info_outline),
-              title: const Text('About Alvzyo Driver'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/about'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.support_agent_outlined),
-              title: const Text('Help and support'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/section/support'),
-            ),
-          ],
+        child: ListTile(
+          leading: const Icon(Icons.share_outlined),
+          title: const Text('Share App'),
+          onTap: () => shareDriver(context),
         ),
       ),
       const SizedBox(height: 18),
@@ -680,8 +712,22 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     };
     return Scaffold(
       bottomNavigationBar: DriverBottomNavigationBar(currentIndex: selectedTab),
-      appBar: AppBar(title: Text(page.title)),
-      body: widget.section == 'settings'
+      appBar: AppBar(
+        title: Text(page.title),
+        actions: [
+          if (signedIn && needsData)
+            IconButton(
+              tooltip: 'Refresh',
+              icon: const Icon(Icons.refresh),
+              onPressed: () => setState(() => _data = _load()),
+            ),
+        ],
+      ),
+      body: widget.section == 'notifications'
+          ? (signedIn
+                ? DriverHistory(key: ValueKey(_account))
+                : const Center(child: Text('Sign in to view notifications.')))
+          : widget.section == 'settings'
           ? _settingsContent()
           : ListView(
               padding: const EdgeInsets.all(18),
@@ -706,7 +752,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                         );
                       }
                       if (snapshot.hasError) {
-                        if (widget.section == 'profile') return _liveContent(null);
+                        if (widget.section == 'profile')
+                          return _liveContent(null);
                         return Card(
                           child: ListTile(
                             dense: true,
@@ -771,6 +818,22 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     ),
                   ),
                 ],
+                if (widget.section == 'about') ...[
+                  for (final (name, route) in [
+                    ('Help & Support', 'support'),
+                    ('Privacy Policy', 'privacy'),
+                    ('Terms & Conditions', 'terms'),
+                  ])
+                    Card(
+                      child: ListTile(
+                        title: Text(name),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => context.push('/section/$route'),
+                      ),
+                    ),
+                ],
+                if (widget.section == 'updates' || widget.section == 'about')
+                  DriverVersion(updates: widget.section == 'updates'),
                 if (!signedIn && needsData)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),

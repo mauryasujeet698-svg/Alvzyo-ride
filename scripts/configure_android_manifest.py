@@ -151,6 +151,16 @@ def main() -> int:
         }.items():
             ET.SubElement(resources, "string", name=key, translatable="false").text = value
         ET.ElementTree(resources).write(values_dir / "firebase.xml", encoding="utf-8")
+        # FirebaseInitProvider reads these by name before Dart starts. Preserve
+        # them when the release build runs Android resource shrinking.
+        raw = res_dir / "raw"
+        raw.mkdir(parents=True, exist_ok=True)
+        keep = ",".join("@string/" + node.attrib["name"] for node in resources)
+        (raw / "alvzyo_firebase_keep.xml").write_text(
+            '<resources xmlns:tools="http://schemas.android.com/tools" '
+            f'tools:keep="{keep}" />\n',
+            encoding="utf-8",
+        )
     activity_path = manifest_path.parent / "kotlin" / Path(*app_scheme.split(".")) / "MainActivity.kt"
     if activity_path.exists():
         template = activity_path.read_text()

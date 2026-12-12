@@ -184,11 +184,30 @@ class QuickRideDriverApp extends StatelessWidget {
 
   static final router = GoRouter(
     routes: [
-      GoRoute(
-        path: '/',
-        builder: (_, state) => DriverHomeScreen(
-          suppressAutoRestore: state.uri.queryParameters['rideControls'] == '1',
-        ),
+      StatefulShellRoute.indexedStack(
+        builder: (_, state, shell) => shell,
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/',
+                builder: (_, state) => DriverHomeScreen(
+                  suppressAutoRestore:
+                      state.uri.queryParameters['rideControls'] == '1',
+                ),
+              ),
+            ],
+          ),
+          for (final section in ['rides', 'earnings', 'profile'])
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/section/$section',
+                  builder: (_, state) => DriverSectionScreen(section: section),
+                ),
+              ],
+            ),
+        ],
       ),
       GoRoute(
         path: '/support/request/:ticketId',

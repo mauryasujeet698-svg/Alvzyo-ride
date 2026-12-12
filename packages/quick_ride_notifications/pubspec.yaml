@@ -5,6 +5,7 @@ environment:
 resolution: workspace
 dependencies:
   firebase_core: ^5.1.0
+  firebase_app_installations: ^0.5.2
   firebase_messaging: ^17.0.1
   quick_ride_backend:
     path: ../quick_ride_backend

@@ -1,3 +1,4 @@
+import { rejection } from "./diagnostics.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const corsHeaders = {
@@ -138,16 +139,10 @@ async function serviceAccountAccessToken(): Promise<string> {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || typeof data.access_token !== "string") {
-    console.error("FCM service-account OAuth exchange failed", {
-      status: response.status,
-      error: data.error ?? "unknown_error",
-      description: typeof data.error_description === "string"
-        ? data.error_description.slice(0, 240)
-        : undefined,
-    });
+    console.error("FCM service-account OAuth exchange failed",response.status);
     throw new Error("FCM_SERVICE_ACCOUNT_OAUTH_FAILED");
   }
-  console.info("FCM service-account token obtained", { client_email: account.client_email });
+  console.info("FCM service-account token obtained");
   return data.access_token;
 }
 
@@ -178,10 +173,7 @@ async function googleAccessToken(): Promise<string> {
     });
     const stsData = await stsResponse.json().catch(() => ({}));
     if (!stsResponse.ok || typeof stsData.access_token !== "string") {
-      const description = typeof stsData.error_description === "string"
-        ? stsData.error_description.slice(0, 300)
-        : String(stsData.error ?? "Google STS token exchange failed");
-      throw new Error("FCM_WORKLOAD_IDENTITY_EXCHANGE_FAILED: " + description);
+      throw new Error("FCM_WORKLOAD_IDENTITY_EXCHANGE_FAILED");
     }
     const impersonationUrl =
       "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" +
@@ -209,14 +201,11 @@ async function googleAccessToken(): Promise<string> {
     cachedAccessTokenExpiresAt = Number.isFinite(expiry)
       ? Math.floor(expiry / 1000)
       : now + 50 * 60;
-    console.info("FCM Workload Identity impersonation succeeded", {
-      service_account: SERVICE_ACCOUNT_EMAIL,
-    });
+    console.info("FCM Workload Identity impersonation succeeded");
     return cachedAccessToken!;
   } catch (wifError) {
-    console.error("FCM Workload Identity failed; trying configured service-account fallback", {
-      reason: wifError instanceof Error ? wifError.message.slice(0, 240) : "unknown",
-    });
+    if (!Deno.env.get("FCM_SERVICE_ACCOUNT_JSON")) throw wifError;
+    console.error("FCM Workload Identity failed. Trying service-account fallback.");
     const fallbackToken = await serviceAccountAccessToken();
     cachedAccessToken = fallbackToken;
     cachedAccessTokenExpiresAt = now + 50 * 60;
@@ -287,7 +276,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const url = Deno.env.get("SUPABASE_URL");
-  if (!url || (!Deno.env.get("GCP_WIF_PRIVATE_JWK") && !Deno.env.get("FCM_SERVICE_ACCOUNT_JSON"))) {
+  if (!url) {
     return respond(503, { error: "FCM_NOT_CONFIGURED" });
   }
 
@@ -331,12 +320,13 @@ Deno.serve(async (req: Request) => {
   if (appRole) query = query.eq("app_role", appRole);
   const { data: devices, error: lookupError } = await query;
   if (lookupError) {
-    console.error("FCM token lookup failed", lookupError.message);
+    console.error("FCM token lookup failed", lookupError.code);
     return respond(500, { error: "PUSH_RECIPIENT_LOOKUP_FAILED" });
   }
   if (!devices?.length) {
     return respond(200, {
       attempted: 0,
+      matched_devices: 0,
       sent: 0,
       stale_tokens_removed: 0,
       message: "No registered devices matched this recipient and application audience.",
@@ -347,14 +337,14 @@ Deno.serve(async (req: Request) => {
   try {
     accessToken = await googleAccessToken();
   } catch (error) {
-    const message = error instanceof Error ? error.message.slice(0, 360) : "FCM authorization failed";
-    console.error("FCM authorization failed", message);
+    const reason = error instanceof Error ? error.message : "";
+    const code = ["FCM_WORKLOAD_IDENTITY_EXCHANGE_FAILED", "FCM_SERVICE_ACCOUNT_IMPERSONATION_FAILED",
+      "FCM_SERVICE_ACCOUNT_OAUTH_FAILED"].includes(reason) ? reason : "FCM_AUTH_FAILED";
+    console.error("FCM authorization failed",code);
     return respond(502, {
-      error: "FCM_AUTH_FAILED",
-      code: message.startsWith("FCM_WORKLOAD_IDENTITY_EXCHANGE_FAILED")
-        ? "FCM_WORKLOAD_IDENTITY_EXCHANGE_FAILED"
-        : "FCM_AUTHORIZATION_FAILED",
-      message,
+      error: "FCM_AUTH_FAILED", code, matched_devices:devices.length,
+      failed:devices.length, attempted:0, sent:0,
+      message:"Sender authentication failed before sending to FCM.",
     });
   }
 
@@ -393,19 +383,12 @@ Deno.serve(async (req: Request) => {
         },
       );
       if (response.ok) return { sent: true, stale: false, status: 200 };
-      const resultText = await response.text();
-      const fcmError = await new Response(resultText).json().catch(() => null);
-      const details: unknown = fcmError?.error?.details;
-      const stale = response.status === 404 && Array.isArray(details) &&
-        details.some((detail) =>
-          detail?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
-          detail.errorCode === "UNREGISTERED"
-        );
-      if (!stale) console.error("FCM send failed", response.status, fcmError?.error?.status ?? "Unknown provider error");
-      return { sent: false, stale, status: response.status, detail: fcmError?.error?.status ?? "Unknown provider error" };
-    } catch (error) {
-      console.error("FCM send request failed", String(error));
-      return { sent: false, stale: false, status: 0, detail: String(error).slice(0, 240) };
+      const detail = rejection(response.status, await response.json().catch(()=>null));
+      console.error("FCM rejected request", response.status, detail);
+      return { sent:false, stale:detail==="UNREGISTERED", status:response.status, detail };
+    } catch {
+      console.error("FCM request could not be confirmed");
+      return { sent:false, stale:false, status:0, detail:"NETWORK_OR_TIMEOUT" };
     }
   }));
 
@@ -418,34 +401,20 @@ Deno.serve(async (req: Request) => {
     staleTokensRemoved = count ?? 0;
   }
   const sentCount = results.filter((result: { sent: boolean }) => result.sent).length;
-  const diagnostics = {
-    receipt,
-    matched_devices: devices.length,
-    failed: devices.length - sentCount,
+  const reasons: Record<string,number> = {};
+  for (const r of results) {
+    if (r.detail) reasons[r.detail]=(reasons[r.detail] ?? 0)+1;
+  }
+  const attempted=results.filter(r=>!r.expired).length;
+  const rejected=results.filter(r=>!r.sent && !r.expired && r.status!==0).length;
+  return respond(sentCount===0 && attempted>0 && staleIds.length!==attempted ? 502 : 200, {
+    receipt, matched_devices:devices.length, attempted, sent:sentCount,
+    failed:attempted-sentCount, rejected, reasons,
     last_registration: devices.map(d => d.last_seen_at).sort().at(-1),
-  };
-  const permissionFailure = results.find((result: { status?: number }) => result.status === 401 || result.status === 403);
-  if (permissionFailure) {
-    return respond(502, {
-      error: "FCM_PERMISSION_DENIED",
-      message: "Firebase rejected the sender identity. Grant Firebase Cloud Messaging API Admin (roles/firebasecloudmessaging.admin) to the service account used by this function on project alvzyo-ride, then retry.",
-      attempted: devices.length,
-      sent: sentCount, ...diagnostics,
-      stale_tokens_removed: staleTokensRemoved,
-    });
-  }
-  if (sentCount === 0 && results.some((result) => !result.stale && !result.expired)) {
-    return respond(502, {
-      error: "FCM_DELIVERY_FAILED",
-      message: "Firebase rejected every attempted notification. Check the send-push function logs for the provider response.",
-      attempted: devices.length,
-      sent: sentCount, ...diagnostics,
-      stale_tokens_removed: staleTokensRemoved,
-    });
-  }
-  return respond(200, {
-    attempted: devices.length,
-    sent: sentCount, ...diagnostics,
-    stale_tokens_removed: staleTokensRemoved,
+    stale_tokens_removed:staleTokensRemoved,
+    ...(reasons.SENDER_ID_MISMATCH ? {message:"Firebase rejected the app and sender project pairing."}
+      : reasons.FCM_AUTH_FAILED || reasons.FCM_PERMISSION_DENIED ? {message:"Firebase denied the sender. Check OAuth and project permissions."}
+      : reasons.UNREGISTERED || reasons.INVALID_TARGET ? {message:"Invalid or unregistered devices must register again."}
+      : attempted>sentCount ? {message:"Some sends failed or could not be confirmed. See delivery details."} : {}),
   });
 });

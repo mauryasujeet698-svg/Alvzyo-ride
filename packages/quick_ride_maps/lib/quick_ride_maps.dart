@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' as fm;
@@ -468,6 +469,8 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
   QuickRideMapController? _controller;
   bool _mapReady = false;
   bool _tileError = false;
+  int _tileGeneration = 0;
+  late final NetworkRecovery _recovery;
   LatLng get _initial =>
       widget.currentPosition ??
       widget.initialCenter ??
@@ -476,6 +479,13 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
   @override
   void initState() {
     super.initState();
+    _recovery = NetworkRecovery(() {
+      if (mounted && _tileError)
+        setState(() {
+          _tileError = false;
+          _tileGeneration++;
+        });
+    });
     _mapController = fm.MapController();
   }
 
@@ -582,6 +592,7 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
 
   @override
   void dispose() {
+    _recovery.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -605,11 +616,15 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
           ),
           children: [
             fm.TileLayer(
+              key: ValueKey(_tileGeneration),
               urlTemplate: QuickRideMaps.tileUrl,
               userAgentPackageName: widget.userAgentPackageName,
               maxZoom: 19,
               errorTileCallback: (tile, error, stackTrace) {
-                if (mounted && !_tileError) setState(() => _tileError = true);
+                if (mounted && !_tileError) {
+                  setState(() => _tileError = true);
+                  _recovery.failed();
+                }
                 debugPrint(
                   'Alvzyo OSM tile request failed (${error.runtimeType}).',
                 );
@@ -678,5 +693,43 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
           ),
       ],
     );
+  }
+}
+
+/// Coalesces connectivity and resume events. A short retry window also
+/// covers delayed DNS recovery when Android already reports Wi-Fi.
+class NetworkRecovery {
+  NetworkRecovery(this.retry, {Stream<List<ConnectivityResult>>? changes}) {
+    _listener = AppLifecycleListener(onResume: _schedule);
+    _subscription = (changes ?? Connectivity().onConnectivityChanged).listen((
+      links,
+    ) {
+      if (links.any((link) => link != ConnectivityResult.none)) {
+        _schedule();
+      } else {
+        _timer?.cancel();
+      }
+    }, onError: (Object _) {});
+  }
+  final VoidCallback retry;
+  late final StreamSubscription<List<ConnectivityResult>> _subscription;
+  late final AppLifecycleListener _listener;
+  Timer? _timer;
+  int _attempt = 0;
+  void _schedule() {
+    _timer?.cancel();
+    _attempt = 0;
+    _timer = Timer(const Duration(milliseconds: 750), retry);
+  }
+
+  void failed() {
+    if (_attempt >= 3 || _timer?.isActive == true) return;
+    _timer = Timer(Duration(seconds: 3 << _attempt++), retry);
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _subscription.cancel();
+    _listener.dispose();
   }
 }

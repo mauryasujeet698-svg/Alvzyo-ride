@@ -54,7 +54,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   bool _offerRealtimeFailed = false;
   bool _offerRefreshInFlight = false;
   String? _streamUser;
-  static String? _startupUser;
   late Stream<List<Map<String, dynamic>>> _profileStream;
   late Stream<List<Map<String, dynamic>>> _offerStream;
   late Stream<List<Map<String, dynamic>>> _chainOfferStream;
@@ -79,9 +78,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       }
     });
     if (QuickRideAuth.currentUser != null) unawaited(_pollPendingOffers());
-    if (QuickRideBackend.isInitialized && QuickRideAuth.currentUser != null) {
-      unawaited(_ensureOfflineAtStartup());
-    }
+
     if (QuickRideBackend.isInitialized) {
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
         if (!mounted) return;
@@ -95,13 +92,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           _offerPollReady = false;
           _offerRealtimeFailed = false;
           _streamUser = null;
-          _startupUser = null;
+          _availabilitySyncKey = null;
+          _idleWarning?.cancel();
+          _idleKey = null;
+          _restoredRideId = null;
           _seenOfferIds.clear();
           _offerDetailsCache.clear();
         } else {
           _loadCategories();
           _loadDocuments();
-          unawaited(_ensureOfflineAtStartup());
           unawaited(_pollPendingOffers());
           unawaited(_restoreActiveDriverRide());
         }
@@ -163,42 +162,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       debugPrint('Pending ride-offer refresh failed (${error.runtimeType}).');
     } finally {
       _offerRefreshInFlight = false;
-    }
-  }
-
-  Future<void> _ensureOfflineAtStartup() async {
-    final user = QuickRideAuth.currentUser;
-    if (user == null ||
-        !QuickRideBackend.isInitialized ||
-        _startupUser == user.id)
-      return;
-    _startupUser = user.id;
-    try {
-      final active = await QuickRideBackend.client
-          .from('rides')
-          .select('id')
-          .eq('driver_id', user.id)
-          .inFilter('status', [
-            'accepted',
-            'driver_arriving',
-            'arrived',
-            'in_progress',
-          ])
-          .limit(1);
-      if (active.isNotEmpty || QuickRideAuth.currentUser?.id != user.id) return;
-      await _invoke('set_offline');
-      if (mounted && QuickRideAuth.currentUser?.id == user.id) {
-        setState(() {
-          _online = false;
-          _activePincodeLabel = '';
-        });
-        unawaited(_detectCurrentPosition());
-      }
-    } catch (error) {
-      if (_startupUser == user.id) _startupUser = null;
-      debugPrint(
-        'Could not reset driver availability at startup (${error.runtimeType}).',
-      );
     }
   }
 
@@ -690,7 +653,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             .select('pincode')
             .eq('id', pincodeId)
             .maybeSingle();
-        if (!mounted) return;
+        if (!mounted || _streamUser != driver['user_id']) return;
         final pin = row?['pincode']?.toString();
         _activePincodeLabel = pin ?? '';
         if (!_online) setState(() => _online = true);
@@ -980,7 +943,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             if (driver == null) return _applicationForm();
             final status = driver['verification_status'].toString();
             if (status != 'approved') return _pendingApproval(status);
-            unawaited(_syncAvailabilityFromProfile(driver));
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _streamUser == driver['user_id'])
+                unawaited(_syncAvailabilityFromProfile(driver));
+            });
 
             return ListView(
               padding: const EdgeInsets.only(bottom: 16),

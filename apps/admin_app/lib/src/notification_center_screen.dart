@@ -1,3 +1,5 @@
+import 'package:quick_ride_notifications/quick_ride_notifications.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:flutter/material.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
@@ -80,9 +82,9 @@ class _AdminNotificationCenterScreenState
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Send to registered devices?'),
+          title: const Text('Send to matching accounts?'),
           content: const Text(
-            'This sends to up to 100 distinct users with registered devices in the selected application audience. It does not target every user beyond that limit.',
+            'Select up to 100 matching accounts, prioritizing registered devices. Drivers also receive a history entry even if push is off.',
           ),
           actions: [
             TextButton(
@@ -124,11 +126,21 @@ class _AdminNotificationCenterScreenState
       final data = Map<String, dynamic>.from(response.data as Map);
       if (!mounted) return;
       setState(() => _result = data);
+    } on FunctionException catch (e) {
+      if (mounted)
+        setState(
+          () => _error = switch (e.status) {
+            401 || 403 => 'Admin authorization failed. Check your sign-in.',
+            400 => 'Check the selected audience and message.',
+            _ =>
+              'Admin service failed (HTTP ${e.status}). Check the notification history before resending.',
+          },
+        );
     } catch (_) {
       if (mounted) {
         setState(
           () => _error =
-              'Alvzyo could not send this notification. Please try again.',
+              'No delivery confirmation. Check the connection and history before resending.',
         );
       }
     } finally {
@@ -172,6 +184,26 @@ class _AdminNotificationCenterScreenState
                     'Send a test, targeted message or a limited broadcast through the protected Supabase notification service.',
                   ),
                   const SizedBox(height: 18),
+                  ValueListenableBuilder(
+                    valueListenable: QuickRideNotifications.registration,
+                    builder: (_, value, _) =>
+                        Text('This Admin device · $value'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      try {
+                        await QuickRideNotifications.requestPermission();
+                      } catch (_) {
+                        if (mounted)
+                          setState(
+                            () => _error =
+                                'Check notification permission in Android settings.',
+                          );
+                      }
+                    },
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Register this device'),
+                  ),
                   DropdownButtonFormField<String>(
                     initialValue: _appRole,
                     decoration: const InputDecoration(
@@ -212,9 +244,7 @@ class _AdminNotificationCenterScreenState
                       ),
                       DropdownMenuItem(
                         value: 'app_users',
-                        child: Text(
-                          'Registered users in selected app (max 100)',
-                        ),
+                        child: Text('Matching accounts (max 100)'),
                       ),
                     ],
                     onChanged: _sending
@@ -338,8 +368,18 @@ class _AdminNotificationCenterScreenState
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Matching devices: ${_result!['matched_devices'] ?? 0}',
+                      'Matching devices: ${_result!['matched_devices'] ?? 'unknown'}',
                     ),
+                    if (_result!['code'] ?? _result!['error']
+                        case final String code)
+                      Text(code),
+                    if (_result!['driver_inbox'] case final int count)
+                      Text('Driver history entries: $count'),
+                    if (_result!['rejected'] case final int count)
+                      Text('Rejected by FCM: $count'),
+                    if (_result!['reasons'] case final Map reasons)
+                      for (final item in reasons.entries)
+                        Text('${item.key} · ${item.value}'),
                     Text('Failed: ${_result!['failed'] ?? 0}'),
                     if (_result!['last_registration'] != null)
                       Text(
@@ -357,10 +397,12 @@ class _AdminNotificationCenterScreenState
                       ),
                     Text('Attempted: ${_result!['attempted'] ?? 0}'),
                     Text('Accepted by FCM: ${_result!['sent'] ?? 0}'),
-                    Text('Users targeted: ${_result!['recipient_users'] ?? 0}'),
+                    Text(
+                      'Users targeted: ${_result!['recipient_users'] ?? 'unknown'}',
+                    ),
                     if (_result!['truncated'] == true)
                       const Text(
-                        'Audience was capped at 100 users. Narrow the audience or send another batch.',
+                        'Audience was capped at 100 users. Narrow the audience before sending again.',
                       ),
                     if (_result!['stale_tokens_removed'] != null)
                       Text(

@@ -119,7 +119,10 @@ Deno.serve(async (req: Request) => {
         p_identifiers: recipientMode === "self" ? [user.id] : recipientMode === "selected" ? normalized : null,
         p_role: appRole, p_availability: availability, p_pincodes: pincodes,
       });
-      if (lookup) return fail(500,"Unable to look up notification audience");
+      if (lookup) {
+        console.error("Notification audience lookup failed",lookup.code);
+        return response(200,{code:"AUDIENCE_LOOKUP_FAILED",message:"Account lookup failed before checking devices."});
+      }
       const truncated = matches.length > 100;
       const userIds = matches.slice(0,100).map((row: {user_id:string}) => row.user_id);
 
@@ -133,6 +136,20 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      let announcementId: string | undefined;
+      let saved = 0;
+      if (appRole === "driver" || appRole === "all") {
+        const {data:drivers,error} = await admin.from("user_roles").select("user_id").eq("role","driver").in("user_id",userIds);
+        if (error) return fail(500,"Could not determine driver accounts");
+        if (drivers.length) {
+          announcementId=crypto.randomUUID();
+          const {error:saveError}=await admin.from("driver_announcements").insert(
+            drivers.map(d=>({driver_id:d.user_id,announcement_id:announcementId,title,body:messageBody})));
+          if (saveError) return fail(500,"Could not save driver announcements");
+          saved=drivers.length;
+        }
+      }
+      const audience = {recipient_users:userIds.length,truncated,driver_inbox:saved};
       const pushResponse = await fetch(`${supabaseUrl}/functions/v1/send-push`, {
         method: "POST",
         headers: {
@@ -145,10 +162,11 @@ Deno.serve(async (req: Request) => {
           ...(appRole === "all" ? {} : { appRole }),
           title,
           body: messageBody,
-          data: { notification_source: "admin_console" },
+          data: { notification_source: "admin_console", announcement_id:announcementId },
         }),
-        signal: AbortSignal.timeout(20000),
-      });
+        signal: AbortSignal.timeout(45000),
+      }).catch(()=>null);
+      if (!pushResponse) return response(200,{...audience,code:"PUSH_TIMEOUT",message:"Delivery unknown. Check history before resending."});
       let delivery: Json = {};
       try {
         delivery = await pushResponse.json() as Json;
@@ -156,18 +174,9 @@ Deno.serve(async (req: Request) => {
         return fail(502, "Push service returned an unreadable response");
       }
       if (!pushResponse.ok) {
-        const detail = typeof delivery.message === "string"
-          ? delivery.message.slice(0, 360)
-          : typeof delivery.error === "string"
-            ? delivery.error
-            : "Push delivery service could not send the notification";
-        console.error("Admin notification send failed", {
-          status: pushResponse.status,
-          code: delivery.code ?? delivery.error ?? "PUSH_SEND_FAILED",
-          detail,
-        });
-        return response(200,{...delivery, message: "Notification sending failed. Check sender permissions and project configuration.",
-          recipient_users:userIds.length,truncated});
+        console.error("Admin push failed",pushResponse.status);
+        return response(200,{...audience,...delivery,
+          message:delivery.message ?? "Push delivery could not be confirmed."});
       }
       await audit(
         "notification.sent",
@@ -184,7 +193,7 @@ Deno.serve(async (req: Request) => {
           truncated,
         },
       );
-      return response(200, { ...delivery, recipient_users: userIds.length, truncated });
+      return response(200, { ...delivery, ...audience });
     }
 
     if (action === "list") {

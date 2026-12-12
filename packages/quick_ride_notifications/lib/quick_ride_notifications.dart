@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:firebase_app_installations/firebase_app_installations.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -38,7 +39,19 @@ class QuickRideNotifications {
   QuickRideNotifications._();
 
   static bool _initialized = false;
-  static bool _inboxLoaded = false;
+  static String? _loadedKey;
+  static String? get _inboxKey {
+    if (!QuickRideBackend.isInitialized) return null;
+    final id = QuickRideBackend.client.auth.currentUser?.id;
+    return id == null ? null : 'quick_ride_notification_inbox_${_appRole}_$id';
+  }
+
+  static final registration = ValueNotifier<String>('Waiting for sign-in');
+  static String? _savedUser;
+  static DateTime? _savedAt;
+  static final _saving = <String>{};
+  static Timer? _initRetry;
+  static int _initAttempts = 0;
   static final ValueNotifier<List<Map<String, dynamic>>> inbox =
       ValueNotifier<List<Map<String, dynamic>>>(const []);
   static String? _appRole;
@@ -96,6 +109,7 @@ class QuickRideNotifications {
         'Unsupported Alvzyo Ride app role',
       );
     }
+    _appRole = appRole;
     // Local inbox hydration is not required for app startup.
     unawaited(_loadInbox());
     if (_initialized) return true;
@@ -116,6 +130,7 @@ class QuickRideNotifications {
         appId.isEmpty ||
         senderId.isEmpty ||
         projectId.isEmpty) {
+      registration.value = 'Firebase configuration missing';
       debugPrint(
         'Alvzyo Ride push notifications are not configured for this build.',
       );
@@ -134,7 +149,15 @@ class QuickRideNotifications {
         );
       }
 
-      _appRole = appRole;
+      final options = Firebase.app().options;
+      if (options.appId != appId ||
+          options.projectId != projectId ||
+          options.messagingSenderId != senderId ||
+          projectId != 'alvzyo-ride' ||
+          senderId != '178250171089') {
+        registration.value = 'Firebase app or project mismatch';
+        return false;
+      }
       _messaging = FirebaseMessaging.instance;
       FirebaseMessaging.onBackgroundMessage(quickRideFirebaseBackgroundHandler);
 
@@ -145,7 +168,10 @@ class QuickRideNotifications {
         unawaited(_registerToken(token: fid));
       }, onError: (Object _) => _retryLater());
       _unregistered ??= _messaging!.onUnregistered.listen((fid) {
-        if (_currentFcmToken == fid) _currentFcmToken = null;
+        if (_currentFcmToken == fid) {
+          _currentFcmToken = null;
+          _savedUser = null;
+        }
         unawaited(_remove(fid));
       });
 
@@ -167,7 +193,17 @@ class QuickRideNotifications {
       _authSubscription ??= QuickRideBackend.client.auth.onAuthStateChange
           .listen((state) {
             final user = state.session?.user;
+            if (state.event == AuthChangeEvent.signedOut) {
+              _signingOut = true;
+              _savedUser = null;
+              _currentFcmToken = null;
+              _loadedKey = null;
+              inbox.value = const [];
+              registration.value = 'Waiting for sign-in';
+              _retry?.cancel();
+            }
             if (user != null && state.event == AuthChangeEvent.signedIn) {
+              unawaited(_loadInbox());
               _signingOut = false;
               _attempt = 0;
               unawaited(_requestAndRegister());
@@ -182,6 +218,14 @@ class QuickRideNotifications {
       if (user != null) unawaited(_requestAndRegister());
       return true;
     } catch (error) {
+      registration.value = 'Firebase initialization failed';
+      if (_initAttempts < 3) {
+        _initRetry?.cancel();
+        _initRetry = Timer(
+          Duration(seconds: 3 << _initAttempts++),
+          () => initialize(appRole: appRole),
+        );
+      }
       debugPrint('Push initialization failed (${error.runtimeType}).');
       return false;
     }
@@ -196,9 +240,7 @@ class QuickRideNotifications {
       sound: true,
       provisional: false,
     );
-    if (_allowsNotifications(settings)) {
-      unawaited(_registerToken());
-    }
+    unawaited(_registerToken());
     return settings.authorizationStatus.name;
   }
 
@@ -210,10 +252,11 @@ class QuickRideNotifications {
   }
 
   static Future<void> _loadInbox() async {
-    if (_inboxLoaded) return;
+    final key = _inboxKey;
+    if (key == null || _loadedKey == key) return;
+    inbox.value = const [];
     final prefs = await SharedPreferences.getInstance();
-    final values =
-        prefs.getStringList('quick_ride_notification_inbox') ?? const [];
+    final values = prefs.getStringList(key) ?? const [];
     final messages = <Map<String, dynamic>>[];
     for (final value in values) {
       try {
@@ -223,14 +266,17 @@ class QuickRideNotifications {
         // Ignore one damaged local entry without losing the rest of the inbox.
       }
     }
+    if (key != _inboxKey || _loadedKey == key) return;
     inbox.value = messages.take(50).toList(growable: false);
-    _inboxLoaded = true;
+    _loadedKey = _inboxKey;
   }
 
   static Future<void> _saveInbox() async {
     final prefs = await SharedPreferences.getInstance();
+    final key = _inboxKey;
+    if (key == null || _loadedKey != key) return;
     await prefs.setStringList(
-      'quick_ride_notification_inbox',
+      key,
       inbox.value.map(jsonEncode).toList(growable: false),
     );
   }
@@ -248,8 +294,11 @@ class QuickRideNotifications {
   }
 
   static Future<void> recordMessage(RemoteMessage message) async {
+    final key = _inboxKey;
+    if (key == null || _signingOut) return;
     unawaited(_acknowledge(message.data));
     await _loadInbox();
+    if (key != _inboxKey || _signingOut) return;
     final id =
         message.messageId ??
         '${message.sentTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch}-${message.hashCode}';
@@ -283,7 +332,7 @@ class QuickRideNotifications {
 
   static Future<void> clearInbox() async {
     inbox.value = const [];
-    _inboxLoaded = true;
+    _loadedKey = _inboxKey;
     await _saveInbox();
   }
 
@@ -301,6 +350,7 @@ class QuickRideNotifications {
     try {
       await requestPermission();
     } catch (error) {
+      registration.value = 'Unable to check notification permission';
       _retryLater();
     }
   }
@@ -309,28 +359,74 @@ class QuickRideNotifications {
     final messaging = _messaging;
     final user = QuickRideBackend.client.auth.currentUser;
     if (messaging == null || user == null || _signingOut) return;
-    if (token == null && _registering) return;
-    if (token == null) _registering = true;
+    final registering = token == null;
+    if (registering && _registering) return;
+    if (registering) _registering = true;
     try {
       final settings = await messaging.getNotificationSettings();
       if (_signingOut ||
           QuickRideBackend.client.auth.currentUser?.id != user.id)
         return;
       if (!_allowsNotifications(settings)) {
-        if (_currentFcmToken case final String previous)
+        registration.value = 'Notification permission is off';
+        final prefs = await SharedPreferences.getInstance();
+        final previous =
+            _currentFcmToken ?? prefs.getString('registered_target_$_appRole');
+        if (previous != null) {
           await _remove(previous);
+          await prefs.remove('registered_target_$_appRole');
+        }
+        _savedUser = null;
+        _currentFcmToken = null;
         return;
       }
       if (token == null) {
+        registration.value = 'Registering with FCM…';
         await messaging.register().timeout(const Duration(seconds: 15));
-      } else if (token.isNotEmpty && _currentFcmToken == token) {
+        // Android can deliver onRegistered before sign-in or Dart startup.
+        // Read the same installation after registration also on warm starts.
+        if (defaultTargetPlatform != TargetPlatform.android) return;
+        token = await FirebaseInstallations.instance.getId().timeout(
+          const Duration(seconds: 10),
+        );
+        if (token.isEmpty) throw StateError('Missing installation');
+        if (_signingOut ||
+            QuickRideBackend.client.auth.currentUser?.id != user.id)
+          return;
+        _currentFcmToken = token;
+      }
+      if (token.isEmpty || _currentFcmToken != token) return;
+      final key = '${user.id}:$token';
+      if (!_saving.add(key)) return;
+      try {
+        if (_savedUser == key &&
+            DateTime.now().difference(_savedAt!) < const Duration(minutes: 5)) {
+          registration.value = 'Registered with Alvzyo';
+          return;
+        }
+        registration.value = 'Saving device registration…';
         await _saveToken(user.id, token);
+      } finally {
+        _saving.remove(key);
       }
     } catch (error) {
+      final code = error is FirebaseException ? error.code : null;
+      registration.value = error is TimeoutException
+          ? 'FCM registration timed out'
+          : const {
+              'unknown',
+              'unavailable',
+              'invalid-argument',
+              'permission-denied',
+              'internal',
+              'unauthenticated',
+            }.contains(code)
+          ? 'FCM registration failed ($code)'
+          : 'FCM registration failed';
       debugPrint('Push registration failed (${error.runtimeType}).');
       _retryLater();
     } finally {
-      if (token == null) _registering = false;
+      if (registering) _registering = false;
     }
   }
 
@@ -360,11 +456,15 @@ class QuickRideNotifications {
         final key = 'registered_target_$_appRole';
         final previous = prefs.getString(key);
         if (previous != null && previous != token) await _remove(previous);
+        if (QuickRideBackend.client.auth.currentUser?.id != userId) return;
         if (_signingOut || _currentFcmToken != token) {
           await _remove(token);
           return;
         }
         await prefs.setString(key, token);
+        _savedAt = DateTime.now();
+        _savedUser = '$userId:$token';
+        registration.value = 'Registered with Alvzyo';
         debugPrint(
           'Alvzyo push installation registered for app role: $_appRole',
         );
@@ -373,6 +473,10 @@ class QuickRideNotifications {
         if (attempt == 0) {
           await Future<void>.delayed(const Duration(seconds: 2));
         } else {
+          registration.value =
+              error is PostgrestException && error.code == '42501'
+              ? 'Device registration denied for this account or role'
+              : 'Device registration could not be saved';
           _retryLater();
           debugPrint(
             'Registration failed for $_appRole (${error.runtimeType}).',
@@ -387,6 +491,7 @@ class QuickRideNotifications {
     final user = QuickRideBackend.client.auth.currentUser;
     if (user == null) return;
     _signingOut = true;
+    _savedUser = null;
     _retry?.cancel();
     final prefs = await SharedPreferences.getInstance();
     final key = 'registered_target_$_appRole';
@@ -404,6 +509,7 @@ class QuickRideNotifications {
 
   static Future<void> dispose() async {
     _retry?.cancel();
+    _initRetry?.cancel();
     await _unregistered?.cancel();
     _unregistered = null;
     _lifecycleListener?.dispose();

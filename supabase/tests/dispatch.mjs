@@ -87,7 +87,7 @@ create table ride_pickup_pin_secrets(ride_id uuid primary key,customer_id uuid,p
 create function public.finish_ride_from_track(uuid,uuid) returns jsonb language sql as $$
  update public.rides set status='completed' where id=$1 and driver_id=$2 returning '{}'::jsonb; $$;
 `)
-for(const path of process.argv.slice(3)) await db.exec(readFileSync(path,'utf8'))
+for(const path of process.argv.slice(3,5)) await db.exec(readFileSync(path,'utf8'))
 await db.exec(`
 do $$
 declare
@@ -124,5 +124,42 @@ begin
 end $$;
 `)
 
+// Optionally include the refinement migration as the fourth argument.
+if(process.argv[5]){
+await db.exec(`
+alter table auth.users add primary key(id);
+alter table profiles add column full_name text, add column avatar_url text;
+alter table ride_events add column created_at timestamptz default now();
+alter table ride_support_tickets add column submitted_by uuid,add column subject text,
+ add column status text, add column updated_at timestamptz, add column app_role text;
+create or replace function auth.uid() returns uuid language sql as 'select current_setting(''test.uid'')::uuid';
+insert into auth.users values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','test@example.org');
+insert into profiles(id,phone_e164,account_status) values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','+911111111111','active');
+insert into user_roles values('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','driver');
+`)
+await db.exec(readFileSync(process.argv[5],'utf8'))
+await db.exec(`
+insert into driver_announcements values(gen_random_uuid(),'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','News','Example',now());
+set role service_role;
+do $$begin
+ assert (select count(*) from resolve_push_recipients(array['test@example.org'],'driver','any','{}'))=1;
+ assert (select count(*) from resolve_push_recipients(array['+911111111111'],'customer','any','{}'))=0;
+ assert (select count(*) from resolve_push_recipients(null,'driver','any','{}'))>=1;
+end$$;
+reset role;
+set role authenticated;
+set test.uid='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+do $$begin
+ assert not has_function_privilege('authenticated','resolve_push_recipients(text[],text,text,text[])','execute');
+ assert (select count(*) from driver_notification_history() where kind='announcement')=1;
+ assert (select phone_e164 from my_driver_profile())='+911111111111';
+end$$;
+set test.uid='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+do $$begin
+ assert (select count(*) from driver_notification_history())=0;
+ assert (select count(*) from my_driver_profile())=0;
+end$$;
+`)
+}
 console.log('PASS');await db.close()
 }catch(e){console.log(e.message,e.where,e.position);process.exit(1)}
