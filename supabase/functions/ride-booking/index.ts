@@ -1,6 +1,25 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import { calculateSharedAutoRoute, type SharedAutoLeg, type SharedAutoRoute } from "../_shared/shared-auto-routing.ts";
 
+// Coalesce identical journeys across vehicle quotes and confirmation in one warm isolate.
+const routes = new Map<string, { until: number; request: Promise<any> }>();
+function cachedRoute(url: URL) {
+  const key = url.toString();
+  const cached = routes.get(key);
+  if (cached && cached.until > Date.now()) return cached.request;
+  if (routes.size >= 32) routes.delete(routes.keys().next().value!);
+  const request = fetch(url, {
+    headers: { "User-Agent": "Alvzyo-Ride/0.1", "Accept": "application/json" },
+    signal: AbortSignal.timeout(12000),
+  }).then(response => response.ok ? response.json() : null)
+    .catch(() => null).then(value => {
+      if (!value || value.code !== "Ok") routes.delete(key);
+      return value;
+    });
+  routes.set(key, { until: Date.now()+120000, request });
+  return request;
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -96,10 +115,7 @@ async function notifyUsers(
 }
 
 async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string, includeChainOffers = true) {
-  const { data: offers } = await db.from("ride_offers")
-    .select("id,driver_id,expires_at")
-    .eq("ride_id", rideId)
-    .eq("status", "pending").gt("expires_at", new Date().toISOString());
+  const { data: offers } = await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: false });
   const { data: ride } = await db.from("rides")
     .select("vehicle_category_id")
     .eq("id", rideId)
@@ -128,10 +144,7 @@ async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, ri
   }
 
   if (!includeChainOffers) return;
-  const { data: chainOffers } = await db.from("ride_chain_offers")
-    .select("id,driver_id,expires_at")
-    .eq("next_ride_id", rideId)
-    .eq("status", "offered");
+  const { data: chainOffers } = await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: true });
   if (chainOffers?.length) {
     await Promise.all(chainOffers.map((offer: { id: string; driver_id: string; expires_at: string }) =>
       notifyUsers(
@@ -286,7 +299,7 @@ Deno.serve(async (req: Request) => {
       rideBefore.shared_auto_trip_id ? "Shared Auto route updated" : "Ride cancelled by customer",
       rideBefore.shared_auto_trip_id
         ? "A passenger cancelled. The shared Auto route has been updated; review the remaining stops."
-        : "The customer cancelled this Quick-Ride request.",
+        : "The customer cancelled this Alvzyo Ride request.",
       {
         type: rideBefore.shared_auto_trip_id ? "shared_auto_route_updated" : "ride_cancelled",
         ride_id: rideId,
@@ -453,7 +466,7 @@ Deno.serve(async (req: Request) => {
     return reply(201, {
       safety_event: event,
       emergency_number: "112",
-      note: "The emergency number must still be dialled by the customer. Quick-Ride does not directly dispatch public emergency services.",
+      note: "The emergency number must still be dialled by the customer. Alvzyo Ride does not directly dispatch public emergency services.",
     });
   }
 
@@ -462,15 +475,15 @@ Deno.serve(async (req: Request) => {
   const categoryId = Number(body.vehicleCategoryId);
   const pickup = body.pickup;
   const destination = body.destination;
-  const rideMode = body.rideMode === "shared_auto" ? "shared_auto" : "private";
+  const rideMode = String(body.rideMode ?? "private");
   const passengerCount = Number(body.passengerCount ?? 1);
-  if (body.rideMode !== undefined && !["private", "shared_auto"].includes(String(body.rideMode))) {
+  if (body.rideMode !== undefined && !["private", "shared_auto", "parcel"].includes(String(body.rideMode))) {
     return error(400, "INVALID_RIDE_MODE", "Choose a private ride or Shared Auto");
   }
   if (!Number.isSafeInteger(passengerCount) || passengerCount < 1 || passengerCount > 3) {
     return error(400, "INVALID_PASSENGER_COUNT", "Passenger count must be between one and three");
   }
-  if (rideMode === "private" && passengerCount !== 1) {
+  if (rideMode !== "shared_auto" && passengerCount !== 1) {
     return error(400, "INVALID_PASSENGER_COUNT", "Passenger count selection is available for Shared Auto only");
   }
   if (!["quote", "book"].includes(String(action))) return error(400, "INVALID_ACTION", "Action must be quote or book");
@@ -508,15 +521,8 @@ Deno.serve(async (req: Request) => {
     routeUrl.searchParams.set("steps", "false");
     routeUrl.searchParams.set("alternatives", "false");
 
-    const routeResponse = await fetch(routeUrl, {
-      headers: {
-        "User-Agent": "Quick-Ride/0.1 (https://github.com/mauryasujeet698-svg/Quick-Ride)",
-        "Accept": "application/json",
-      },
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!routeResponse.ok) return error(502, "ROUTE_PROVIDER_ERROR", "The route service could not calculate this trip");
-    const routePayload = await routeResponse.json();
+    const routePayload = await cachedRoute(routeUrl);
+    if (!routePayload) return error(502, "ROUTE_PROVIDER_ERROR", "The route service could not calculate this trip");
     const route = routePayload?.code === "Ok" ? routePayload?.routes?.[0] : null;
     if (!route || typeof route.distance !== "number" || typeof route.duration !== "number") {
       return error(422, "NO_ROUTE", "No drivable route was found between these locations");
@@ -557,8 +563,22 @@ Deno.serve(async (req: Request) => {
       const perSeatPercent = Number(config.fare_share_percent_per_seat ?? 35);
       estimatedFare = Math.round(privateEstimatedFare * perSeatPercent / 100 * passengerCount * 100) / 100;
     }
+    let parcelFare: number | null = null;
+    if (rideMode === "parcel" || action === "quote" && rideMode === "private") {
+      const {data: price} = await db.rpc("parcel_price", {p_pin_id: context.pincode_id, p_category: categoryId});
+      if (Number(price)>0) parcelFare = Number(price);
+    }
+    const description = typeof body.parcelDescription === "string" ? body.parcelDescription.trim() : "";
+    if (rideMode === "parcel") {
+      if (!parcelFare || action === "book" && Number(body.confirmedFare) !== parcelFare)
+        return error(409,"PARCEL_CHANGED","Refresh the parcel price before booking");
+      if (action === "book" && (description.length < 2 || description.length > 160))
+        return error(400,"PARCEL_DETAILS","Describe the parcel in 2 to 160 characters");
+      estimatedFare = parcelFare;
+    }
     const breakdown = {
       provider: "osrm",
+      ...(rideMode === "parcel" ? {parcel_description: description, flat_fare: parcelFare} : {}),
       distance_m: distanceM,
       duration_s: durationS,
       base_fare: base,
@@ -598,6 +618,7 @@ Deno.serve(async (req: Request) => {
           duration_s: durationS,
           estimated_fare: estimatedFare,
           availability,
+          parcel_fare: parcelFare,
           currency: breakdown.currency,
           fare_breakdown: breakdown,
           route_geometry: route.geometry,
@@ -621,8 +642,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const otp = secureOtp();
-    const otpHash = await sha256Hex(otp);
-    const { data: bookingResult, error: bookingError } = await db.rpc("create_ride_booking", {
+
+    const { data: bookingResult, error: bookingError } = await db.rpc("book_with_pin", {
       p_customer_id: user.id,
       p_pincode: pincode,
       p_vehicle_category_id: categoryId,
@@ -637,7 +658,7 @@ Deno.serve(async (req: Request) => {
       p_estimated_fare: estimatedFare,
       p_fare_breakdown: breakdown,
       p_booking_idempotency_key: idempotencyKey,
-      p_pickup_otp_hash: otpHash,
+      p_pin: otp,
     });
     if (bookingError || !bookingResult?.ride) {
       const message = bookingError?.message ?? "Booking could not be created";
@@ -774,96 +795,21 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    let dispatch: Json = sharedAutoJoined
+    const dispatch = sharedAutoJoined
       ? { status: "joined_shared_auto", shared_auto_trip_id: sharedAuto?.shared_auto_trip_id }
-      : { status: "not_started" };
-    if (bookingResult.created === true && !sharedAutoJoined) {
-      const { data: dispatchContext, error: dispatchContextError } = await db.rpc("get_ride_dispatch_context", {
-        p_ride_id: ride.id,
-      });
-      if (!dispatchContextError && dispatchContext) {
-        const settings = dispatchContext.dispatch as Record<string, number>;
-        const initial = Number(settings.initial_radius_m ?? 2000);
-        const max = Number(settings.max_radius_m ?? 15000);
-        const step = Number(settings.radius_step_m ?? 2000);
-        let radius = initial;
-        let outcome: Json = { status: "no_drivers" };
-        while (radius <= max) {
-          const { data, error: dispatchError } = await db.rpc("create_ride_offer_batch", {
-            p_ride_id: ride.id,
-            p_radius_m: radius,
-          });
-          if (dispatchError) {
-            outcome = { status: "dispatch_error" };
-            break;
-          }
-          outcome = data as Json;
-          if (data?.status === "offers_created" || data?.status === "waiting_for_responses" ||
-              data?.status === "ride_assigned" || data?.status === "ride_closed") break;
-          radius += step;
-        }
-        const { data: chained, error: chainError } = await db.rpc("create_ride_chain_offer_batch", {
-          p_next_ride_id: ride.id,
-        });
-        if (!chainError && chained?.status === "offers_created") {
-          const { data: chainRows, error: chainRowsError } = await db.from("ride_chain_offers")
-            .select("id,driver_id")
-            .eq("next_ride_id", String(ride.id))
-            .eq("status", "offered")
-            .gt("expires_at", new Date().toISOString());
-          if (!chainRowsError) {
-            for (const chainOffer of chainRows ?? []) {
-              await notifyUsers(
-                url, serviceKey, [String(chainOffer.driver_id)], "driver",
-                "Next ride available near your destination",
-                "A customer has booked a ride near your current destination. You can review it without interrupting your active trip.",
-                {
-                  type: "ride_chain_offer",
-                  chain_offer_id: String(chainOffer.id),
-                  ride_id: String(ride.id),
-                },
-              );
-            }
-          }
-        }
-        dispatch = {
-          ...outcome,
-          chain_dispatch: chainError ? { status: "unavailable" } : chained,
-        };
-      }
-    }
-
-    let otpForCustomer: string | undefined;
-    if (bookingResult.created === true) {
-      const { error: pinSaveError } = await db.from("ride_pickup_pin_secrets").upsert({
-        ride_id: ride.id,
-        customer_id: user.id,
-        pickup_pin: otp,
-      }, { onConflict: "ride_id" });
-      if (pinSaveError) {
-        console.error("Could not persist customer pickup PIN", pinSaveError.message);
-        return error(500, "PICKUP_PIN_SAVE_FAILED", "The pickup PIN could not be saved. Please retry opening your ride.");
-      }
-      await notifyOfferedDrivers(db, url, serviceKey, String(ride.id));
-      otpForCustomer = otp;
-    } else if (["requested", "searching", "offered"].includes(String(ride.status))) {
-      const { error: rotateError } = await db.rpc("rotate_ride_pickup_otp", {
-        p_customer_id: user.id,
-        p_ride_id: ride.id,
-        p_otp_sha256: otpHash,
-      });
-      if (!rotateError) {
-        const { error: pinSaveError } = await db.from("ride_pickup_pin_secrets").upsert({
-          ride_id: ride.id,
-          customer_id: user.id,
-          pickup_pin: otp,
-        }, { onConflict: "ride_id" });
-        if (pinSaveError) {
-          console.error("Could not refresh customer pickup PIN", pinSaveError.message);
-        } else {
-          otpForCustomer = otp;
-        }
-      }
+      : { status: "queued" };
+    const otpForCustomer = bookingResult.pickup_pin ?? undefined;
+    if (bookingResult.created && !sharedAutoJoined) {
+      // The scheduled search recovers if this instance stops after responding.
+      const start = async () => {
+        const { error: dispatchError } = await db.rpc("advance_ride_search", { p_ride_id: ride.id });
+        if (dispatchError) console.warn("Initial dispatch failed", dispatchError.code);
+        if (rideMode !== "parcel") await db.rpc("create_ride_chain_offer_batch", { p_next_ride_id: ride.id });
+        await notifyOfferedDrivers(db, url, serviceKey, String(ride.id));
+      };
+      const runtime = (globalThis as any).EdgeRuntime;
+      if (runtime) runtime.waitUntil(start());
+      else await start();
     }
 
     return reply(bookingResult.created === true ? 201 : 200, {

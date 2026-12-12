@@ -1181,7 +1181,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                               Text(
                                 'Reported by: ' +
                                     (event['actor_name']?.toString() ??
-                                        'Quick-Ride user'),
+                                        'Alvzyo Ride user'),
                               ),
                               if (ride != null) ...[
                                 Text(
@@ -1275,7 +1275,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                 final status = ticket['status'].toString();
                 final customer =
                     ticket['customer_name']?.toString() ??
-                    'Quick-Ride customer';
+                    'Alvzyo Ride customer';
                 final category = ticket['category'].toString().replaceAll(
                   '_',
                   ' ',

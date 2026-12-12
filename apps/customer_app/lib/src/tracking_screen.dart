@@ -29,6 +29,7 @@ class _CustomerRideTrackingScreenState
   String? _subscribedDriverId;
   Timer? _refreshTimer;
   Map<String, dynamic>? _tracking;
+  Future<dynamic>? _deliveryCode;
   bool _loading = true;
   bool _refreshing = false;
   bool _cameraInitialized = false;
@@ -267,6 +268,12 @@ class _CustomerRideTrackingScreenState
       if (!mounted) return;
       setState(() {
         _tracking = data;
+        if (_ride?['status'] == 'in_progress') {
+          _deliveryCode ??= QuickRideBackend.client.rpc(
+            'customer_delivery_code',
+            params: {'p_ride_id': widget.rideId},
+          );
+        }
         _loading = false;
         _error = null;
       });
@@ -359,7 +366,8 @@ class _CustomerRideTrackingScreenState
         _lastRouteOrigin == null ||
         _distanceMeters(_lastRouteOrigin!, origin) >= 150;
     final intervalElapsed =
-        _routePoints.isEmpty && now.difference(_lastRouteFetchedAt) >= const Duration(seconds: 30);
+        _routePoints.isEmpty &&
+        now.difference(_lastRouteFetchedAt) >= const Duration(seconds: 30);
     if (!statusChanged && !originMoved && !intervalElapsed) return;
 
     _routeRequestInFlight = true;
@@ -752,6 +760,24 @@ class _CustomerRideTrackingScreenState
                             ),
                           ),
                         ),
+                        if (ride['status'] == 'in_progress')
+                          FutureBuilder<dynamic>(
+                            future: _deliveryCode,
+                            builder: (_, snapshot) {
+                              if (snapshot.data is! String)
+                                return const SizedBox.shrink();
+                              return Card(
+                                child: ListTile(
+                                  title: Text(
+                                    'Delivery code · ${snapshot.data}',
+                                  ),
+                                  subtitle: const Text(
+                                    'Give this code only to the recipient. They should share it with the driver after receiving the parcel.',
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         if (ride['pickup_pin'] is String &&
                             RegExp(
                               r'^\d{4}$',

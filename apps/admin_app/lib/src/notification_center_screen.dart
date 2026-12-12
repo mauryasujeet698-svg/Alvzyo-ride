@@ -18,6 +18,8 @@ class _AdminNotificationCenterScreenState
   final _body = TextEditingController(
     text: 'This is a test notification from the Alvzyo Admin app.',
   );
+  final _pincodes = TextEditingController();
+  String _availability = 'any';
   final _userIds = TextEditingController();
   String _appRole = 'all';
   String _recipientMode = 'self';
@@ -27,10 +29,25 @@ class _AdminNotificationCenterScreenState
 
   @override
   void dispose() {
+    _pincodes.dispose();
     _title.dispose();
     _body.dispose();
     _userIds.dispose();
     super.dispose();
+  }
+
+  Future<void> _receipts(String receipt) async {
+    try {
+      final response = await QuickRideBackend.invoke(
+        'admin-service-areas',
+        body: {'action': 'notification_receipts', 'receipt': receipt},
+      );
+      if (mounted && _result?['receipt'] == receipt)
+        setState(() => _result!['acks'] = response.data['count']);
+    } catch (_) {
+      if (mounted)
+        setState(() => _error = 'Could not refresh app acknowledgements.');
+    }
   }
 
   Future<void> _send() async {
@@ -53,7 +70,9 @@ class _AdminNotificationCenterScreenState
           .toSet()
           .toList(growable: false);
       if (userIds.isEmpty) {
-        setState(() => _error = 'Enter a registered email, phone number or user ID.');
+        setState(
+          () => _error = 'Enter a registered email, phone number or user ID.',
+        );
         return;
       }
     }
@@ -93,6 +112,11 @@ class _AdminNotificationCenterScreenState
           'appRole': _appRole,
           'recipientMode': _recipientMode,
           'userIds': userIds,
+          'availability': _availability,
+          'pincodes': _pincodes.text
+              .split(RegExp(r'[\s,;]+'))
+              .where((s) => s.isNotEmpty)
+              .toList(),
           'title': _title.text.trim(),
           'body': _body.text.trim(),
         },
@@ -198,6 +222,39 @@ class _AdminNotificationCenterScreenState
                         : (value) =>
                               setState(() => _recipientMode = value ?? 'self'),
                   ),
+                  if (_recipientMode == 'app_users' &&
+                      _appRole == 'driver') ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: _availability,
+                      decoration: const InputDecoration(
+                        labelText: 'Driver availability',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'any',
+                          child: Text('All drivers'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'online',
+                          child: Text('Online'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'offline',
+                          child: Text('Offline'),
+                        ),
+                      ],
+                      onChanged: _sending
+                          ? null
+                          : (v) => setState(() => _availability = v ?? 'any'),
+                    ),
+                    TextField(
+                      controller: _pincodes,
+                      decoration: const InputDecoration(
+                        labelText: 'Service pincodes (optional)',
+                        helperText: 'Separate six-digit pincodes with commas.',
+                      ),
+                    ),
+                  ],
                   if (_recipientMode == 'self') ...[
                     const SizedBox(height: 8),
                     const Text(
@@ -212,8 +269,7 @@ class _AdminNotificationCenterScreenState
                       maxLines: 4,
                       decoration: const InputDecoration(
                         labelText: 'Email, phone number or user ID',
-                        hintText:
-                            'Enter registered email or phone number',
+                        hintText: 'Enter registered email or phone number',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -281,8 +337,26 @@ class _AdminNotificationCenterScreenState
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
+                    Text(
+                      'Matching devices: ${_result!['matched_devices'] ?? 0}',
+                    ),
+                    Text('Failed: ${_result!['failed'] ?? 0}'),
+                    if (_result!['last_registration'] != null)
+                      Text(
+                        'Last registration: ${_result!['last_registration']}',
+                      ),
+                    const Text(
+                      'FCM acceptance does not confirm display on a device.',
+                    ),
+                    if (_result!['receipt'] case final String receipt)
+                      TextButton(
+                        onPressed: () => _receipts(receipt),
+                        child: Text(
+                          "Refresh latest app acknowledgements · ${_result!['acks'] ?? '—'}",
+                        ),
+                      ),
                     Text('Attempted: ${_result!['attempted'] ?? 0}'),
-                    Text('Sent: ${_result!['sent'] ?? 0}'),
+                    Text('Accepted by FCM: ${_result!['sent'] ?? 0}'),
                     Text('Users targeted: ${_result!['recipient_users'] ?? 0}'),
                     if (_result!['truncated'] == true)
                       const Text(

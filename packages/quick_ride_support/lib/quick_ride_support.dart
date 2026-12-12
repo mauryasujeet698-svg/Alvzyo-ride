@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
@@ -478,7 +479,72 @@ class _Requests extends StatefulWidget {
   State<_Requests> createState() => _RequestsState();
 }
 
-class _RequestsState extends State<_Requests> {
+mixin _LiveSupport<T extends StatefulWidget> on State<T> {
+  RealtimeChannel? _channel;
+  Timer? _refresh;
+  AppLifecycleListener? _resume;
+  String? get ticketId => null;
+  void reload();
+
+  void _schedule() {
+    _refresh?.cancel();
+    _refresh = Timer(const Duration(milliseconds: 120), () {
+      if (mounted) setState(reload);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = QuickRideAuth.currentUser?.id;
+    if (uid == null || !QuickRideBackend.isInitialized) return;
+    _resume = AppLifecycleListener(onResume: _schedule);
+    final channel = _db().channel('support-${const Uuid().v4()}');
+    _channel = channel;
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.all,
+      schema: 'public',
+      table: 'ride_support_tickets',
+      filter: PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: ticketId == null ? 'submitted_by' : 'id',
+        value: ticketId ?? uid,
+      ),
+      callback: (_) => _schedule(),
+    );
+    if (ticketId != null) {
+      channel.onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'ride_support_messages',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'ticket_id',
+          value: ticketId!,
+        ),
+        callback: (_) => _schedule(),
+      );
+    }
+    channel.subscribe((status, _) {
+      if (status == RealtimeSubscribeStatus.subscribed) _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    _resume?.dispose();
+    if (_channel case final channel?) unawaited(_db().removeChannel(channel));
+    super.dispose();
+  }
+}
+
+class _RequestsState extends State<_Requests> with _LiveSupport<_Requests> {
+  @override
+  void reload() {
+    _tickets = _load();
+  }
+
   late var _tickets = _load();
   Future<List<Map<String, dynamic>>> _load() async {
     final user = QuickRideAuth.currentUser;
@@ -540,7 +606,17 @@ class AlvzyoSupportRequest extends StatefulWidget {
   State<AlvzyoSupportRequest> createState() => _ConversationState();
 }
 
-class _ConversationState extends State<AlvzyoSupportRequest> {
+class _ConversationState extends State<AlvzyoSupportRequest>
+    with _LiveSupport<AlvzyoSupportRequest> {
+  final _scroll = ScrollController();
+  int _count = -1;
+  @override
+  String get ticketId => widget.id;
+  @override
+  void reload() {
+    _data = _load();
+  }
+
   final _reply = TextEditingController();
   late var _data = _load();
   String _messageId = const Uuid().v4();
@@ -609,6 +685,7 @@ class _ConversationState extends State<AlvzyoSupportRequest> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _reply.dispose();
     super.dispose();
   }
@@ -635,8 +712,18 @@ class _ConversationState extends State<AlvzyoSupportRequest> {
         if (!snapshot.hasData)
           return const Center(child: CircularProgressIndicator());
         final (ticket, messages) = snapshot.data!;
+        if (_count != messages.length) {
+          _count = messages.length;
+          if (!_scroll.hasClients || _scroll.position.extentAfter < 160) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _scroll.hasClients)
+                _scroll.jumpTo(_scroll.position.maxScrollExtent);
+            });
+          }
+        }
         final reopen = ['closed', 'resolved'].contains(ticket['status']);
         return ListView(
+          controller: _scroll,
           padding: const EdgeInsets.all(16),
           children: [
             Text(

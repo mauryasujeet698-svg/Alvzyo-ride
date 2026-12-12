@@ -78,6 +78,14 @@ Deno.serve(async (req: Request) => {
 
   try {
 
+    if (action === "notification_receipts") {
+      if (typeof body.receipt !== "string" || !/^[0-9a-f-]{36}$/i.test(body.receipt))
+        return fail(400,"Invalid announcement");
+      const {count,error} = await admin.from("device_push_tokens").select("id",{head:true,count:"exact"})
+        .eq("last_receipt",body.receipt);
+      return error ? fail(500,"Could not read receipts") : response(200,{count});
+    }
+
     if (action === "send_notification") {
       const appRole = typeof body.appRole === "string" ? body.appRole : "";
       const recipientMode = typeof body.recipientMode === "string" ? body.recipientMode : "";
@@ -93,52 +101,34 @@ Deno.serve(async (req: Request) => {
         return fail(400, "A notification title and message are required");
       }
 
-      let userIds: string[] = [];
-      let truncated = false;
-      if (recipientMode === "self") {
-        userIds = [user.id];
-      } else if (recipientMode === "selected") {
-        const requested = Array.isArray(body.userIds) ? body.userIds : [];
-        const identifiers = [...new Set(requested.filter((v): v is string => typeof v === "string").map(v => v.trim()).filter(Boolean))].slice(0, 20);
-        for (const identifier of identifiers) {
-          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier)) {
-            userIds.push(identifier);
-          } else if (identifier.includes("@")) {
-            for (let page = 1; page <= 20; page++) {
-              const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-              if (error) return fail(500, "Unable to look up registered email");
-              const match = data.users.find(u => u.email?.toLowerCase() === identifier.toLowerCase());
-              if (match) { userIds.push(match.id); break; }
-              if (data.users.length < 1000) break;
-            }
-          } else {
-            const digits = identifier.replace(/[^0-9]/g, "");
-            if (digits.length < 10 || digits.length > 15) return fail(400, "Enter a registered email or valid phone number");
-            const phone = digits.length === 10 ? "+91" + digits : "+" + digits;
-            const { data, error } = await admin.from("profiles").select("id").eq("phone_e164", phone).limit(20);
-            if (error) return fail(500, "Unable to look up registered phone");
-            userIds.push(...(data ?? []).map(row => String(row.id)));
-          }
-        }
-        userIds = [...new Set(userIds)];
-        if (userIds.length === 0) return fail(404, "No matching registered account found");
-      } else {
-        let deviceQuery = admin.from("device_push_tokens").select("user_id");
-        if (appRole !== "all") deviceQuery = deviceQuery.eq("app_role", appRole);
-        const { data: deviceRows, error: deviceError } = await deviceQuery
-          .order("created_at", { ascending: false })
-          .limit(1000);
-        if (deviceError) return fail(500, "Unable to find registered notification devices");
-        const uniqueIds = [...new Set((deviceRows ?? []).map((row) => String(row.user_id)))];
-        truncated = uniqueIds.length > 100;
-        userIds = uniqueIds.slice(0, 100);
-      }
+      const filterDrivers = appRole === "driver" && recipientMode === "app_users";
+      const availability = filterDrivers ? String(body.availability ?? "any") : "any";
+      const pincodes = filterDrivers && Array.isArray(body.pincodes) ? body.pincodes : [];
+      if (!["any","online","offline"].includes(availability) || pincodes.length > 50 ||
+          !pincodes.every(isPincode)) return fail(400,"Check driver availability and six-digit service pincodes");
+      const identifiers = recipientMode === "selected" && Array.isArray(body.userIds)
+        ? body.userIds.map(value => String(value).trim()).filter(Boolean) : [];
+      if (recipientMode === "selected" && (!identifiers.length || identifiers.length > 20))
+        return fail(400,"Select between 1 and 20 accounts");
+      const normalized = identifiers.map(value => {
+        if (value.includes("@") || value.length === 36) return value;
+        const digits = value.replace(/[^0-9]/g,"");
+        return (digits.length === 10 ? "+91" : "+") + digits;
+      });
+      const {data: matches, error: lookup} = await admin.rpc("resolve_push_recipients", {
+        p_identifiers: recipientMode === "self" ? [user.id] : recipientMode === "selected" ? normalized : null,
+        p_role: appRole, p_availability: availability, p_pincodes: pincodes,
+      });
+      if (lookup) return fail(500,"Unable to look up notification audience");
+      const truncated = matches.length > 100;
+      const userIds = matches.slice(0,100).map((row: {user_id:string}) => row.user_id);
 
       if (userIds.length === 0) {
         return response(200, {
           attempted: 0,
           sent: 0,
-          message: "No registered notification devices matched this audience",
+          recipient_users: 0, matched_devices: 0,
+          message: "No registered accounts matched this audience",
           truncated: false,
         });
       }
@@ -176,7 +166,8 @@ Deno.serve(async (req: Request) => {
           code: delivery.code ?? delivery.error ?? "PUSH_SEND_FAILED",
           detail,
         });
-        return fail(502, detail);
+        return response(200,{...delivery, message: "Notification sending failed. Check sender permissions and project configuration.",
+          recipient_users:userIds.length,truncated});
       }
       await audit(
         "notification.sent",
@@ -199,10 +190,27 @@ Deno.serve(async (req: Request) => {
     if (action === "list") {
       const { data, error } = await admin
         .from("service_areas")
-        .select("id,name,city,state,country_code,timezone,is_active,service_area_pincodes(id,pincode,label,is_active,service_area_commercial_configs(id,business_model,subscription_amount,subscription_period,commission_percent,currency,valid_from,valid_until,is_active),service_area_dispatch_configs(id,initial_radius_m,max_radius_m,radius_step_m,offer_batch_size,offer_ttl_seconds,location_max_age_seconds,chain_pickup_distance_m,chain_offer_ttl_seconds),shared_auto_configs(pincode_id,is_enabled,seat_capacity,max_detour_percent,max_extra_minutes,fare_share_percent_per_seat),service_area_pincode_vehicles(id,vehicle_category_id,is_enabled,vehicle_categories(id,code,name,sort_order)))")
+        .select("id,name,city,state,country_code,timezone,is_active,service_area_pincodes(id,pincode,label,is_active,archived_at,service_area_commercial_configs(id,business_model,subscription_amount,subscription_period,commission_percent,currency,valid_from,valid_until,is_active),service_area_dispatch_configs(id,initial_radius_m,max_radius_m,radius_step_m,offer_batch_size,offer_ttl_seconds,location_max_age_seconds,chain_pickup_distance_m,chain_offer_ttl_seconds),shared_auto_configs(pincode_id,is_enabled,seat_capacity,max_detour_percent,max_extra_minutes,fare_share_percent_per_seat),service_area_pincode_vehicles(id,vehicle_category_id,is_enabled,parcel_enabled,parcel_fare,vehicle_categories(id,code,name,sort_order)))")
+        .is("service_area_pincodes.archived_at", null)
         .order("city", { ascending: true });
       if (error) return fail(500, "Unable to load service areas");
-      return response(200, { service_areas: data ?? [] });
+      const {data: parcel} = await admin.from("parcel_settings").select("enabled").single();
+      return response(200, { service_areas: data ?? [], parcel_enabled: parcel?.enabled === true });
+    }
+
+    if (action === "configure_parcel") {
+      if (typeof body.enabled !== "boolean") return fail(400,"Choose a service state");
+      const global = body.scope === "global";
+      const fare = Number(body.fare);
+      if (!global && (!Number.isSafeInteger(body.mappingId) || (body.enabled && !(fare > 0 && fare <= 100000 && Number(fare.toFixed(2)) === fare))))
+        return fail(400,"Choose a mapped vehicle and a valid parcel fare");
+      const {data,error} = global
+        ? await admin.from("parcel_settings").update({enabled:body.enabled}).eq("singleton",true).select().single()
+        : await admin.from("service_area_pincode_vehicles").update({parcel_enabled:body.enabled,
+          ...(body.enabled ? {parcel_fare:fare} : {})}).eq("id",body.mappingId).select().single();
+      if (error) return fail(409,"Could not save parcel service settings");
+      await audit(action,global ? "parcel_settings" : "service_area_pincode_vehicles",global?"global":String(body.mappingId),null,data);
+      return response(200,{settings:data});
     }
 
     if (action === "set_pincode_vehicle_enabled") {
@@ -415,6 +423,20 @@ Deno.serve(async (req: Request) => {
       return response(200, { service_area: data });
     }
 
+    if (action === "edit_pincode" || action === "archive_pincode") {
+      const id = Number(body.pincodeId);
+      if (!Number.isSafeInteger(id)) return fail(400, "Invalid pincode");
+      const label = String(body.label ?? "").trim().slice(0,100);
+      const changes = action === "archive_pincode"
+        ? { is_active: false, archived_at: new Date().toISOString() }
+        : { label: label || null };
+      const { data, error } = await admin.from("service_area_pincodes").update(changes)
+        .eq("id", id).is("archived_at", null).select("id,is_active,label,archived_at").single();
+      if (error) return fail(409, "Pincode unavailable or already archived");
+      await audit(action, "service_area_pincodes", String(id), null, data);
+      return response(200,{pincode:data});
+    }
+
     if (action === "create_pincode") {
       const pincode = body.pincode;
       const serviceAreaId = Number(body.serviceAreaId);
@@ -423,6 +445,7 @@ Deno.serve(async (req: Request) => {
       const { data: area, error: areaError } = await admin.from("service_areas").select("id").eq("id", serviceAreaId).maybeSingle();
       if (areaError || !area) return fail(404, "Service area not found");
       const { data: before } = await admin.from("service_area_pincodes").select("*").eq("pincode", pincode).maybeSingle();
+      if (before?.archived_at) return fail(409, "This pincode is archived");
       const { data, error } = await admin.from("service_area_pincodes")
         .upsert({ pincode, service_area_id: serviceAreaId, label, is_active: before?.is_active ?? false }, { onConflict: "pincode" })
         .select("*").single();
@@ -955,7 +978,7 @@ Deno.serve(async (req: Request) => {
         .filter((item) => !resolvedIds.has(String(item.id)))
         .map((item) => ({
           ...item,
-          actor_name: names.get(String(item.actor_user_id)) ?? "Quick-Ride user",
+          actor_name: names.get(String(item.actor_user_id)) ?? "Alvzyo Ride user",
         }));
       return response(200, { safety_events: unresolved });
     }
