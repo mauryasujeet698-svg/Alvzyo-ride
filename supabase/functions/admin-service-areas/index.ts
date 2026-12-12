@@ -99,11 +99,29 @@ Deno.serve(async (req: Request) => {
         userIds = [user.id];
       } else if (recipientMode === "selected") {
         const requested = Array.isArray(body.userIds) ? body.userIds : [];
-        userIds = [...new Set(requested.filter((value): value is string =>
-          typeof value === "string" &&
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-        ))].slice(0, 100);
-        if (userIds.length === 0) return fail(400, "Enter at least one valid user UUID");
+        const identifiers = [...new Set(requested.filter((v): v is string => typeof v === "string").map(v => v.trim()).filter(Boolean))].slice(0, 20);
+        for (const identifier of identifiers) {
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier)) {
+            userIds.push(identifier);
+          } else if (identifier.includes("@")) {
+            for (let page = 1; page <= 20; page++) {
+              const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+              if (error) return fail(500, "Unable to look up registered email");
+              const match = data.users.find(u => u.email?.toLowerCase() === identifier.toLowerCase());
+              if (match) { userIds.push(match.id); break; }
+              if (data.users.length < 1000) break;
+            }
+          } else {
+            const digits = identifier.replace(/[^0-9]/g, "");
+            if (digits.length < 10 || digits.length > 15) return fail(400, "Enter a registered email or valid phone number");
+            const phone = digits.length === 10 ? "+91" + digits : "+" + digits;
+            const { data, error } = await admin.from("profiles").select("id").eq("phone_e164", phone).limit(20);
+            if (error) return fail(500, "Unable to look up registered phone");
+            userIds.push(...(data ?? []).map(row => String(row.id)));
+          }
+        }
+        userIds = [...new Set(userIds)];
+        if (userIds.length === 0) return fail(404, "No matching registered account found");
       } else {
         let deviceQuery = admin.from("device_push_tokens").select("user_id");
         if (appRole !== "all") deviceQuery = deviceQuery.eq("app_role", appRole);

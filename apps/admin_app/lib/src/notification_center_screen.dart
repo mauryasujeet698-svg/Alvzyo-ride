@@ -53,7 +53,7 @@ class _AdminNotificationCenterScreenState
           .toSet()
           .toList(growable: false);
       if (userIds.isEmpty) {
-        setState(() => _error = 'Enter one or more recipient user UUIDs.');
+        setState(() => _error = 'Enter a registered email, phone number or user ID.');
         return;
       }
     }
@@ -184,7 +184,7 @@ class _AdminNotificationCenterScreenState
                       ),
                       DropdownMenuItem(
                         value: 'selected',
-                        child: Text('Selected user UUIDs'),
+                        child: Text('Selected users'),
                       ),
                       DropdownMenuItem(
                         value: 'app_users',
@@ -211,9 +211,9 @@ class _AdminNotificationCenterScreenState
                       minLines: 2,
                       maxLines: 4,
                       decoration: const InputDecoration(
-                        labelText: 'Recipient user UUIDs',
+                        labelText: 'Email, phone number or user ID',
                         hintText:
-                            'Paste one or more UUIDs, separated by commas or new lines',
+                            'Enter registered email or phone number',
                         border: OutlineInputBorder(),
                       ),
                     ),
