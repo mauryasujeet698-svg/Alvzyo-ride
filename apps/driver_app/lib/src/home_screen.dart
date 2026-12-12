@@ -731,7 +731,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   child: ListTile(
                     leading: const Icon(Icons.notifications_active_outlined),
                     title: const Text('Incoming ride offer'),
-                    trailing: Text('${seconds}s'),
+                    trailing: const Text('Available'),
                     onTap: () => context.push(
                       '/offer/${Uri.encodeComponent(offer['id'].toString())}',
                     ),
@@ -1287,7 +1287,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       ),
                     ),
                     Text(
-                      expired ? 'Expired' : '${secondsLeft}s left',
+                      expired ? 'Expired' : 'Available',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         color: expired

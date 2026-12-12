@@ -293,6 +293,9 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             .select('full_name,phone_e164')
             .eq('id', user.id)
             .maybeSingle();
+        if (widget.section == 'profile') {
+          return {'profile': profile};
+        }
         final response = await QuickRideBackend.invoke(
           'driver-ride-actions',
           body: const {'action': 'get_my_driver_details'},
@@ -703,6 +706,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                         );
                       }
                       if (snapshot.hasError) {
+                        if (widget.section == 'profile') return _liveContent(null);
                         return Card(
                           child: ListTile(
                             dense: true,

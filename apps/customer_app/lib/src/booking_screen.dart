@@ -128,7 +128,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           _serviceQuotes = [];
           _loadingCategories = false;
           _error =
-              'Quick Ride is not active in pickup pincode ' +
+              'Alvzyo Ride is not active in pickup pincode ' +
               pickupPincode +
               ' yet.';
         });
@@ -328,7 +328,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     } catch (error) {
       // A route-preview failure should not block quote/fare retrieval.
       debugPrint(
-        'Quick-Ride route preview unavailable (' +
+        'Alvzyo Ride route preview unavailable (' +
             error.runtimeType.toString() +
             ').',
       );

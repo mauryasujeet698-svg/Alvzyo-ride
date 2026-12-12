@@ -205,8 +205,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       await SharePlus.instance.share(
         ShareParams(
           text: _t(
-            'Try Quick Ride for local rides and easy trip booking.',
-            'स्थानीय राइड और आसान ट्रिप बुकिंग के लिए Quick Ride आज़माएं।',
+            'Try Alvzyo Ride for local rides and easy trip booking.',
+            'स्थानीय राइड और आसान ट्रिप बुकिंग के लिए Alvzyo Ride आज़माएं।',
           ),
         ),
       );
@@ -228,8 +228,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(_t(
-            'Google Play updates will be available after Quick Ride is published.',
-            'Quick Ride प्रकाशित होने के बाद Google Play अपडेट उपलब्ध होंगे।',
+            'Google Play updates will be available after Alvzyo Ride is published.',
+            'Alvzyo Ride प्रकाशित होने के बाद Google Play अपडेट उपलब्ध होंगे।',
           )),
         ),
       );
@@ -240,7 +240,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('Quick Ride is not yet published on Google Play. Please check again after launch.', 'Quick Ride अभी Google Play पर प्रकाशित नहीं हुआ है। लॉन्च के बाद फिर देखें।'))),
+          SnackBar(content: Text(_t('Alvzyo Ride is not yet published on Google Play. Please check again after launch.', 'Alvzyo Ride अभी Google Play पर प्रकाशित नहीं हुआ है। लॉन्च के बाद फिर देखें।'))),
         );
       }
     } catch (error) {
@@ -256,7 +256,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(_t('Sign out of Quick Ride?', 'Quick Ride से साइन आउट करें?')),
+        title: Text(_t('Sign out of Alvzyo Ride?', 'Alvzyo Ride से साइन आउट करें?')),
         content: Text(_t(
           'You will be signed out on this device. Your account and ride records will remain available when you sign in again. Signing out does not cancel an active ride.',
           'इस डिवाइस पर आपका साइन-इन समाप्त हो जाएगा। दोबारा साइन-इन करने पर आपका खाता और राइड रिकॉर्ड उपलब्ध रहेंगे। साइन आउट करने से सक्रिय राइड रद्द नहीं होगी।',
@@ -316,7 +316,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                             final safeDetails = details.length > 140
                                 ? details.substring(0, 140)
                                 : details;
-                            debugPrint('Quick Ride Google sign-in failed (${error.runtimeType}): $safeDetails');
+                            debugPrint('Alvzyo Ride Google sign-in failed (${error.runtimeType}): $safeDetails');
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(content: Text('Google sign-in failed: $safeDetails')),
@@ -370,19 +370,19 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           _profileOption(
             icon: Icons.description_outlined,
             title: _t('Terms & Conditions', 'नियम और शर्तें'),
-            subtitle: _t('Terms for using Quick Ride', 'Quick Ride के उपयोग की शर्तें'),
+            subtitle: _t('Terms for using Alvzyo Ride', 'Alvzyo Ride के उपयोग की शर्तें'),
             onTap: () => context.push('/terms'),
           ),
           _profileOption(
             icon: Icons.info_outline_rounded,
-            title: _t('About Quick Ride', 'Quick Ride के बारे में'),
+            title: _t('About Alvzyo Ride', 'Alvzyo Ride के बारे में'),
             subtitle: _t('App information and version', 'ऐप की जानकारी और संस्करण'),
             onTap: () => context.push('/about'),
           ),
           _profileOption(
             icon: Icons.share_outlined,
             title: _t('Share app', 'ऐप साझा करें'),
-            subtitle: _t('Invite friends to try Quick Ride', 'दोस्तों को Quick Ride आज़माने के लिए आमंत्रित करें'),
+            subtitle: _t('Invite friends to try Alvzyo Ride', 'दोस्तों को Alvzyo Ride आज़माने के लिए आमंत्रित करें'),
             onTap: _shareApp,
           ),
           _profileOption(
@@ -544,7 +544,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                               icon: const Icon(Icons.share_outlined),
                               onPressed: () => SharePlus.instance.share(
                                 ShareParams(
-                                  text: 'Quick Ride fare summary\nRide: ' + id +
+                                  text: 'Alvzyo Ride fare summary\nRide: ' + id +
                                       '\nDate: ' + (date?.toLocal().toString() ?? 'Unavailable') +
                                       '\nStatus: ' + row['status'].toString() +
                                       '\nFare: ' + amount,
@@ -737,7 +737,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.palette_outlined),
                   title: Text(_t('Appearance', 'दिखावट')),
-                  subtitle: Text(_t('Choose how Quick Ride looks', 'Quick Ride की थीम चुनें')),
+                  subtitle: Text(_t('Choose how Alvzyo Ride looks', 'Alvzyo Ride की थीम चुनें')),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
@@ -818,7 +818,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.privacy_tip_outlined),
                   title: Text(_t('Privacy policy', 'गोपनीयता नीति')),
-                  subtitle: Text(_t('How Quick Ride handles your information', 'Quick Ride आपकी जानकारी का उपयोग कैसे करता है')),
+                  subtitle: Text(_t('How Alvzyo Ride handles your information', 'Alvzyo Ride आपकी जानकारी का उपयोग कैसे करता है')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/privacy-policy'),
                 ),
@@ -837,8 +837,8 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                 builder: (dialogContext) => AlertDialog(
                   title: Text(_t('Location access', 'लोकेशन अनुमति')),
                   content: Text(_t(
-                    'Quick Ride uses your location to help set a pickup point and provide ride-related map features. You can change location permission in Android Settings → Apps → Quick Ride → Permissions.',
-                    'Quick Ride पिकअप स्थान और राइड मैप सुविधाओं के लिए आपकी लोकेशन का उपयोग करता है। अनुमति बदलने के लिए Android Settings → Apps → Quick Ride → Permissions खोलें।',
+                    'Alvzyo Ride uses your location to help set a pickup point and provide ride-related map features. You can change location permission in Android Settings → Apps → Alvzyo Ride → Permissions.',
+                    'Alvzyo Ride पिकअप स्थान और राइड मैप सुविधाओं के लिए आपकी लोकेशन का उपयोग करता है। अनुमति बदलने के लिए Android Settings → Apps → Alvzyo Ride → Permissions खोलें।',
                   )),
                   actions: [
                     TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: Text(_t('OK', 'ठीक है'))),
@@ -856,7 +856,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                   _t('Delete account', 'खाता हटाएं'),
                   style: TextStyle(color: colors.error, fontWeight: FontWeight.w700),
                 ),
-                subtitle: Text(_t('Permanently disable your Quick Ride account', 'अपना Quick Ride खाता स्थायी रूप से बंद करें')),
+                subtitle: Text(_t('Permanently disable your Alvzyo Ride account', 'अपना Alvzyo Ride खाता स्थायी रूप से बंद करें')),
                 trailing: _deleting
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.chevron_right),
@@ -880,34 +880,34 @@ class CustomerInformationScreen extends StatelessWidget {
     final title = switch (page) {
       'privacy' => isHindi ? 'गोपनीयता नीति' : 'Privacy policy',
       'terms' => isHindi ? 'नियम और शर्तें' : 'Terms & Conditions',
-      _ => isHindi ? 'Quick Ride के बारे में' : 'About Quick Ride',
+      _ => isHindi ? 'Alvzyo Ride के बारे में' : 'About Alvzyo Ride',
     };
 
     final sections = page == 'privacy'
         ? <(String, String)>[
-            ('Information used by Quick Ride', 'Quick Ride may process your Google account identifier and email address, any profile name or contact number you choose to provide, pickup and destination details, ride status, fare information, support requests, safety events and the device token used to deliver notifications.'),
+            ('Information used by Alvzyo Ride', 'Alvzyo Ride may process your Google account identifier and email address, any profile name or contact number you choose to provide, pickup and destination details, ride status, fare information, support requests, safety events and the device token used to deliver notifications.'),
             ('Location and maps', 'When you use location features, your device location may be used to set or correct a pickup point. Pickup and destination details are used to arrange a ride and may be shared with the assigned driver. Map display, place search, reverse geocoding and route requests are provided through Mapbox services. You can manage location permission in your device settings.'),
-            ('Service providers', 'Quick Ride uses Google sign-in for authentication, Supabase for account and ride services, Mapbox for map and location services, and Firebase Cloud Messaging for push notifications. These services process the information needed to provide their respective functions.'),
+            ('Service providers', 'Alvzyo Ride uses Google sign-in for authentication, Supabase for account and ride services, Mapbox for map and location services, and Firebase Cloud Messaging for push notifications. These services process the information needed to provide their respective functions.'),
             ('Sharing and safety', 'Ride details are made available to the assigned driver when needed to fulfil a booking. Information may also be processed by service providers that operate authentication, maps, hosting and notifications. Information connected with a support request or safety report is used to review and respond to that issue.'),
             ('Saved places and preferences', 'Recent places, saved addresses, favourites, language and theme preferences are stored on your device by the app. You can remove saved places from the app. Clearing app data or uninstalling the app may remove locally stored preferences and places.'),
             ('Retention and account deletion', 'You can request account deletion from Settings. The account-deletion process disables future sign-in and removes profile information where possible. Ride, payment, safety or legally required records may be retained in an anonymized form where necessary for platform operations or legal obligations.'),
             ('Your choices', 'You can edit profile details, remove saved places, change location and notification permissions in device settings, sign out, or request account deletion from Settings.'),
-            ('Contact and policy updates', 'For questions or requests about your account, use Help & Support in the app. This policy should be updated when Quick Ride changes its data practices or service providers.'),
+            ('Contact and policy updates', 'For questions or requests about your account, use Help & Support in the app. This policy should be updated when Alvzyo Ride changes its data practices or service providers.'),
           ]
         : page == 'terms'
             ? <(String, String)>[
-                ('Using Quick Ride', 'Quick Ride provides tools to explore local ride options, request trips and receive ride updates. You must provide accurate booking information and use the app lawfully.'),
+                ('Using Alvzyo Ride', 'Alvzyo Ride provides tools to explore local ride options, request trips and receive ride updates. You must provide accurate booking information and use the app lawfully.'),
                 ('Bookings and availability', 'A search or fare estimate is not a confirmed booking. A ride is confirmed only when the app displays a successful booking status. Vehicle and driver availability may change by location and time.'),
                 ('Fares and payments', 'Fare estimates may change when trip details or actual trip conditions change. The applicable fare and supported payment options are shown during the booking or ride flow. You are responsible for paying the confirmed fare through an available payment method.'),
-                ('Cancellations and conduct', 'Cancellation options and any applicable charges are shown in the ride flow. Customers must treat drivers respectfully, provide a safe and accurate pickup point, and must not use Quick Ride for unlawful or unsafe purposes.'),
+                ('Cancellations and conduct', 'Cancellation options and any applicable charges are shown in the ride flow. Customers must treat drivers respectfully, provide a safe and accurate pickup point, and must not use Alvzyo Ride for unlawful or unsafe purposes.'),
                 ('Location, notifications and connectivity', 'Some features require location permission, internet access or notifications. You can manage permissions in device settings. Network, GPS or third-party service interruptions may affect map display, search, booking or ride updates.'),
                 ('Account and access', 'You are responsible for access to your Google account and for keeping your account details accurate. You may sign out at any time or request account deletion from Settings. Certain operational, safety or legally required records may be retained after deletion.'),
-                ('Changes and support', 'Features, availability and these terms may change as Quick Ride evolves. Use Help & Support in the app to report a problem or ask a question.'),
+                ('Changes and support', 'Features, availability and these terms may change as Alvzyo Ride evolves. Use Help & Support in the app to report a problem or ask a question.'),
               ]
             : <(String, String)>[
-                ('About the app', 'Quick Ride is a customer ride-booking application designed to help people explore local ride options, request trips and follow ride updates.'),
+                ('About the app', 'Alvzyo Ride is a customer ride-booking application designed to help people explore local ride options, request trips and follow ride updates.'),
                 ('Features', 'The app includes pickup and destination selection, map-based location tools, vehicle discovery, ride history, saved places, safety tools and customer support. Availability depends on the configured service area.'),
-                ('Version', 'Quick Ride Customer · Version 0.1.0 · Build 1'),
+                ('Version', 'Alvzyo Ride Customer · Version 0.1.0 · Build 1'),
               ];
 
     return Scaffold(
@@ -997,7 +997,7 @@ class CustomerNotificationsScreen extends StatelessWidget {
                       ),
                     ),
                     title: Text(
-                      item['title']?.toString() ?? 'Quick Ride',
+                      item['title']?.toString() ?? 'Alvzyo Ride',
                       style: TextStyle(fontWeight: unread ? FontWeight.w800 : FontWeight.w500),
                     ),
                     subtitle: Text(
@@ -1019,7 +1019,7 @@ class CustomerNotificationsScreen extends StatelessWidget {
                         showDialog<void>(
                           context: context,
                           builder: (dialogContext) => AlertDialog(
-                            title: Text(item['title']?.toString() ?? 'Quick Ride'),
+                            title: Text(item['title']?.toString() ?? 'Alvzyo Ride'),
                             content: Text(item['body']?.toString() ?? 'You have an update.'),
                             actions: [
                               TextButton(

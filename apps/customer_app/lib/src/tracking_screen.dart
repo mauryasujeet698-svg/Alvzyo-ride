@@ -450,14 +450,14 @@ class _CustomerRideTrackingScreenState
           ? '12 hours'
           : 'until ' + expiresAt.toLocal().toString().substring(0, 16);
       final message = [
-        'I am sharing my Quick-Ride trip with you.',
+        'I am sharing my Alvzyo Ride trip with you.',
         'Track the ride status, route and recent driver location here:',
         shareUrl,
         'This private link expires $expiryText. Anyone with the link can view these ride details.',
       ].join('\n\n');
       await SharePlus.instance.share(
         ShareParams(
-          title: 'Quick-Ride trip',
+          title: 'Alvzyo Ride trip',
           text: message,
           sharePositionOrigin: origin,
         ),
@@ -529,9 +529,9 @@ class _CustomerRideTrackingScreenState
         title: const Text('Emergency assistance'),
         content: const Text(
           'For an immediate emergency in India, call 112. '
-          'Quick-Ride will try to record an SOS event for this active ride, '
+          'Alvzyo Ride will try to record an SOS event for this active ride, '
           'then open your phone dialer. You must confirm the call in the dialer. '
-          'Quick-Ride is not an emergency dispatch service.',
+          'Alvzyo Ride is not an emergency dispatch service.',
         ),
         actions: [
           TextButton(
@@ -927,7 +927,7 @@ class _CustomerRideTrackingScreenState
                                       Expanded(
                                         child: Text(
                                           driver['name']?.toString() ??
-                                              'Quick-Ride driver',
+                                              'Alvzyo Ride driver',
                                           style: Theme.of(context)
                                               .textTheme
                                               .titleMedium
@@ -1236,7 +1236,7 @@ class _CustomerRideTrackingScreenState
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Quick-Ride can record the SOS event when online, but it does not contact emergency responders on your behalf.',
+                                  'Alvzyo Ride can record the SOS event when online, but it does not contact emergency responders on your behalf.',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],

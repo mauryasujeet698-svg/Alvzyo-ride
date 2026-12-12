@@ -249,6 +249,7 @@ class QuickRideNotifications {
   static Future<void> _requestAndRegister() async {
     try {
       await requestPermission();
+      await _registerToken();
     } catch (error) {
       debugPrint('Alvzyo Ride could not request push permission: $error');
     }
