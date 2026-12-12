@@ -141,9 +141,20 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           )
           .eq('pincode_id', (pincode['id'] as num).toInt())
           .eq('is_enabled', true);
+      final fares = await QuickRideBackend.client
+          .from('fare_configs')
+          .select('vehicle_category_id')
+          .eq('pincode_id', (pincode['id'] as num).toInt())
+          .eq('is_active', true);
+      final fareCategoryIds = fares
+          .map((row) => (row['vehicle_category_id'] as num).toInt())
+          .toSet();
       final categories =
           mappings
-              .where((row) => row['vehicle_categories'] is Map)
+              .where((row) => row['vehicle_categories'] is Map &&
+                  fareCategoryIds.contains(
+                    (row['vehicle_categories']['id'] as num).toInt(),
+                  ))
               .map(
                 (row) =>
                     Map<String, dynamic>.from(row['vehicle_categories'] as Map),
@@ -191,7 +202,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             .toList(growable: false);
         _loadingCategories = false;
         _error = categories.isEmpty
-            ? 'No vehicle categories are enabled for pickup pincode ' +
+            ? 'No vehicles with published fares are available for pickup pincode ' +
                   pickupPincode +
                   '.'
             : null;
@@ -576,15 +587,19 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       }
       if (!mounted) return;
       setState(() {
-        _serviceQuotes = results;
-        final selected = results
+        _serviceQuotes = results.where((item) => item['quote'] is Map).toList();
+        final selected = _serviceQuotes
             .where(
               (item) =>
                   (item['category_id'] as num).toInt() == _categoryId &&
                   item['ride_mode'] == _rideMode &&
                   item['quote'] is Map,
             )
-            .firstOrNull;
+            .firstOrNull ?? _serviceQuotes.firstOrNull;
+        if (selected != null) {
+          _categoryId = (selected['category_id'] as num).toInt();
+          _rideMode = selected['ride_mode'].toString();
+        }
         _pendingBookingKey = null;
         _quote = selected == null
             ? null
@@ -966,7 +981,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'All enabled vehicle types are shown. Driver availability is checked separately.',
+                      'Only vehicles with published fares are shown. Driver availability is checked separately.',
                     ),
                     const SizedBox(height: 8),
                     ..._serviceQuotes.map((option) {
