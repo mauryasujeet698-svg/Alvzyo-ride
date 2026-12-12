@@ -59,7 +59,7 @@ export async function calculateSharedAutoRoute(
   }
   tableUrl.searchParams.set("annotations", "distance,duration");
   const response = await fetcher(tableUrl, {
-    headers: { "User-Agent": "Quick-Ride/0.1", "Accept": "application/json" },
+    headers: { "User-Agent": "Alvzyo-Ride/0.1", "Accept": "application/json" },
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) return null;

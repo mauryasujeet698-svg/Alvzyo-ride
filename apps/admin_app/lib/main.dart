@@ -132,9 +132,7 @@ class _QuickRideAdminBootstrapState extends State<QuickRideAdminBootstrap> {
 
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(
-        appRole: 'admin',
-      ).timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(appRole: 'admin');
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;

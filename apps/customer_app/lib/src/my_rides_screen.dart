@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 
-
 class CustomerRidesScreen extends StatefulWidget {
   const CustomerRidesScreen({super.key});
 
@@ -36,7 +35,9 @@ class _CustomerRidesScreenState extends State<CustomerRidesScreen> {
   Widget build(BuildContext context) {
     final user = QuickRideAuth.currentUser;
     if (!QuickRideBackend.isInitialized) {
-      return const Scaffold(body: Center(child: Text('Quick-Ride backend is not configured.')));
+      return const Scaffold(
+        body: Center(child: Text('Alvzyo Ride backend is not configured.')),
+      );
     }
     if (user == null) {
       return Scaffold(
@@ -44,7 +45,7 @@ class _CustomerRidesScreenState extends State<CustomerRidesScreen> {
         body: _SignInPrompt(
           message: 'Sign in with Google to view your ride history.',
         ),
-        );
+      );
     }
 
     final stream = QuickRideBackend.client
@@ -58,21 +59,35 @@ class _CustomerRidesScreenState extends State<CustomerRidesScreen> {
         stream: stream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return Center(child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: const Text('Ride history is temporarily unavailable.'),
-            ));
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: const Text('Ride history is temporarily unavailable.'),
+              ),
+            );
           }
-          if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snapshot.hasData)
+            return const Center(child: CircularProgressIndicator());
           // Active search requests are restored from Home. Keep My Rides
           // focused on assigned, completed, and cancelled bookings.
-          final rows = snapshot.data!
-              .where((ride) => const {
-                'accepted', 'driver_arriving', 'arrived', 'in_progress',
-                'completed', 'cancelled',
-              }.contains(ride['status']?.toString()))
-              .toList()
-            ..sort((a, b) => b['created_at'].toString().compareTo(a['created_at'].toString()));
+          final rows =
+              snapshot.data!
+                  .where(
+                    (ride) => const {
+                      'accepted',
+                      'driver_arriving',
+                      'arrived',
+                      'in_progress',
+                      'completed',
+                      'cancelled',
+                    }.contains(ride['status']?.toString()),
+                  )
+                  .toList()
+                ..sort(
+                  (a, b) => b['created_at'].toString().compareTo(
+                    a['created_at'].toString(),
+                  ),
+                );
           if (rows.isEmpty) {
             return Center(
               child: Padding(
@@ -80,11 +95,20 @@ class _CustomerRidesScreenState extends State<CustomerRidesScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.route_outlined, size: 54, color: Theme.of(context).colorScheme.primary),
+                    Icon(
+                      Icons.route_outlined,
+                      size: 54,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
                     const SizedBox(height: 12),
-                    Text('Your rides will appear here', style: Theme.of(context).textTheme.titleLarge),
+                    Text(
+                      'Your rides will appear here',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
                     const SizedBox(height: 7),
-                    const Text('Once you book your first ride, you can follow its status here.'),
+                    const Text(
+                      'Once you book your first ride, you can follow its status here.',
+                    ),
                     const SizedBox(height: 18),
                     FilledButton.icon(
                       onPressed: () => context.go('/book'),
@@ -117,11 +141,28 @@ class _RideCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final id = ride['id'].toString();
     final status = ride['status'].toString();
-    final active = ['requested','searching','offered','accepted','driver_arriving','arrived','in_progress'].contains(status);
-    final canCancel = ['requested','searching','offered','accepted','driver_arriving','arrived'].contains(status);
+    final active = [
+      'requested',
+      'searching',
+      'offered',
+      'accepted',
+      'driver_arriving',
+      'arrived',
+      'in_progress',
+    ].contains(status);
+    final canCancel = [
+      'requested',
+      'searching',
+      'offered',
+      'accepted',
+      'driver_arriving',
+      'arrived',
+    ].contains(status);
     final fare = ride['final_fare'] ?? ride['estimated_fare'];
     final created = DateTime.tryParse(ride['created_at'].toString());
-    final dateLabel = created == null ? '' : created.toLocal().toString().substring(0, 16);
+    final dateLabel = created == null
+        ? ''
+        : created.toLocal().toString().substring(0, 16);
 
     return Card(
       child: Padding(
@@ -131,29 +172,48 @@ class _RideCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(active ? Icons.local_taxi_rounded : Icons.route_rounded,
-                    color: Theme.of(context).colorScheme.primary),
+                Icon(
+                  active ? Icons.local_taxi_rounded : Icons.route_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text('Ride ' + id.substring(0, id.length < 8 ? id.length : 8),
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                  child: Text(
+                    'Ride ' + id.substring(0, id.length < 8 ? id.length : 8),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
                 Chip(label: Text(status.replaceAll('_', ' '))),
               ],
             ),
-            if (dateLabel.isNotEmpty) Text(dateLabel, style: Theme.of(context).textTheme.bodySmall),
+            if (dateLabel.isNotEmpty)
+              Text(dateLabel, style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 12),
-            _RouteLine(icon: Icons.trip_origin_rounded, label: ride['pickup_address'].toString(), color: Colors.green),
+            _RouteLine(
+              icon: Icons.trip_origin_rounded,
+              label: ride['pickup_address'].toString(),
+              color: Colors.green,
+            ),
             const SizedBox(height: 7),
-            _RouteLine(icon: Icons.location_on_rounded, label: ride['destination_address'].toString(), color: Colors.red),
+            _RouteLine(
+              icon: Icons.location_on_rounded,
+              label: ride['destination_address'].toString(),
+              color: Colors.red,
+            ),
             const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Fare', style: Theme.of(context).textTheme.bodyMedium),
                 Text(
-                  fare == null ? 'Pending' : '₹' + (fare as num).toStringAsFixed(0),
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                  fare == null
+                      ? 'Pending'
+                      : '₹' + (fare as num).toStringAsFixed(0),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ],
             ),
@@ -164,7 +224,8 @@ class _RideCard extends StatelessWidget {
               children: [
                 if (active)
                   FilledButton.icon(
-                    onPressed: () => context.push('/ride/' + Uri.encodeComponent(id)),
+                    onPressed: () =>
+                        context.push('/ride/' + Uri.encodeComponent(id)),
                     icon: const Icon(Icons.my_location, size: 18),
                     label: const Text('Track ride'),
                   ),
@@ -175,7 +236,9 @@ class _RideCard extends StatelessWidget {
                     label: const Text('Book again'),
                   ),
                 OutlinedButton.icon(
-                  onPressed: () => context.push('/support?rideId=' + Uri.encodeComponent(id)),
+                  onPressed: () => context.push(
+                    '/support?rideId=' + Uri.encodeComponent(id),
+                  ),
                   icon: const Icon(Icons.support_agent_outlined, size: 18),
                   label: const Text('Get help'),
                 ),
@@ -201,15 +264,24 @@ class _RideCard extends StatelessWidget {
       final payload = Map<String, dynamic>.from(response.data as Map);
       final rebook = Map<String, dynamic>.from(payload['rebook'] as Map);
       if (!context.mounted) return;
-      await context.push('/book', extra: {
-        'pickup': Map<String, dynamic>.from(rebook['pickup'] as Map),
-        'destination': Map<String, dynamic>.from(rebook['destination'] as Map),
-        'vehicleCategoryId': (rebook['vehicle_category_id'] as num).toInt(),
-      });
+      await context.push(
+        '/book',
+        extra: {
+          'pickup': Map<String, dynamic>.from(rebook['pickup'] as Map),
+          'destination': Map<String, dynamic>.from(
+            rebook['destination'] as Map,
+          ),
+          'vehicleCategoryId': (rebook['vehicle_category_id'] as num).toInt(),
+        },
+      );
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not prepare this ride again. Please try again.')),
+          SnackBar(
+            content: Text(
+              'Could not prepare this ride again. Please try again.',
+            ),
+          ),
         );
       }
     }
@@ -233,14 +305,19 @@ class _RideCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Why are you cancelling?', style: Theme.of(sheetContext).textTheme.titleLarge),
+              Text(
+                'Why are you cancelling?',
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
               const SizedBox(height: 8),
-              ...reasons.entries.map((entry) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.radio_button_unchecked),
-                    title: Text(entry.value),
-                    onTap: () => Navigator.of(sheetContext).pop(entry.key),
-                  )),
+              ...reasons.entries.map(
+                (entry) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.radio_button_unchecked),
+                  title: Text(entry.value),
+                  onTap: () => Navigator.of(sheetContext).pop(entry.key),
+                ),
+              ),
             ],
           ),
         ),
@@ -260,7 +337,9 @@ class _RideCard extends StatelessWidget {
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not cancel this ride. Please try again.')),
+          SnackBar(
+            content: Text('Could not cancel this ride. Please try again.'),
+          ),
         );
       }
     }
@@ -268,7 +347,11 @@ class _RideCard extends StatelessWidget {
 }
 
 class _RouteLine extends StatelessWidget {
-  const _RouteLine({required this.icon, required this.label, required this.color});
+  const _RouteLine({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
 
   final IconData icon;
   final String label;
@@ -280,7 +363,9 @@ class _RouteLine extends StatelessWidget {
     children: [
       Icon(icon, size: 17, color: color),
       const SizedBox(width: 9),
-      Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis)),
+      Expanded(
+        child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ),
     ],
   );
 }

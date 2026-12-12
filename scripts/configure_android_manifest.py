@@ -26,6 +26,7 @@ def main() -> int:
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
     ]
     if role in ("customer", "driver"):
         required.extend([
@@ -125,6 +126,51 @@ def main() -> int:
         '</layer-list>\n',
         encoding="utf-8",
     )
+
+    # FirebaseInitProvider runs before Dart on a cold notification launch.
+    # Generate the same Android strings that google-services would emit.
+    import os
+    import re
+    ids = {app: os.getenv("FIREBASE_APP_ID_" + app.upper(), "").strip()
+           for app in app_labels}
+    if any(ids.values()):
+        sender = os.environ["FIREBASE_MESSAGING_SENDER_ID"].strip()
+        project = os.environ["FIREBASE_PROJECT_ID"].strip()
+        if sender != "178250171089" or project != "alvzyo-ride":
+            raise SystemExit("Firebase project or sender does not match Alvzyo Ride")
+        if len(set(ids.values())) != 3 or not all(
+                re.fullmatch(r"1:178250171089:android:[0-9a-f]+", value)
+                for value in ids.values()):
+            raise SystemExit("Expected distinct Alvzyo Android Firebase registrations")
+        resources = ET.Element("resources")
+        for key, value in {
+            "google_app_id": ids[role],
+            "google_api_key": os.environ["FIREBASE_API_KEY"].strip(),
+            "gcm_defaultSenderId": sender,
+            "project_id": project,
+        }.items():
+            ET.SubElement(resources, "string", name=key, translatable="false").text = value
+        ET.ElementTree(resources).write(values_dir / "firebase.xml", encoding="utf-8")
+    activity_path = manifest_path.parent / "kotlin" / Path(*app_scheme.split(".")) / "MainActivity.kt"
+    if activity_path.exists():
+        template = activity_path.read_text()
+        marker = "class MainActivity : FlutterActivity()"
+        if template.strip().endswith(marker):
+            activity_path.write_text(template.rstrip() + """ {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            for ((id, title) in mapOf("ride_offers" to "Ride requests", "updates" to "Trip and support updates")) {
+                val importance = if (id == "ride_offers") 4 else 3
+                val channel = android.app.NotificationChannel(id, title, importance)
+                channel.enableVibration(true)
+                manager.createNotificationChannel(channel)
+            }
+        }
+    }
+}
+""")
 
     firebase_fid_meta = next(
         (

@@ -327,7 +327,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  let query = db.from("device_push_tokens").select("id,token,user_id").in("user_id", userIds);
+  let query = db.from("device_push_tokens").select("id,token,user_id,last_seen_at,target_kind").in("user_id", userIds);
   if (appRole) query = query.eq("app_role", appRole);
   const { data: devices, error: lookupError } = await query;
   if (lookupError) {
@@ -358,7 +358,8 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const results = await Promise.all(devices.map(async (device: { id: string; token: string }) => {
+  const receipt = data.notification_source === "admin_console" ? crypto.randomUUID() : null;
+  const results = await Promise.all(devices.map(async (device: { id: string; token: string; target_kind: string }) => {
     try {
       const offerTtl = Math.floor((offerExpiryMs - Date.now()) / 1000);
       if (isOffer && offerTtl <= 0) return { sent: false, stale: false, status: 200, expired: true };
@@ -372,15 +373,13 @@ Deno.serve(async (req: Request) => {
           },
           body: JSON.stringify({
             message: {
-              // FCM HTTP v1 accepts an FCM registration token here.
-              // Firebase Installation IDs are not valid message targets.
-              token: device.token,
+              ...(device.target_kind === "fid" ? { fid: device.token } : { token: device.token }),
               notification: { title, body: messageBody },
-              data,
+              data: receipt ? {...data, receipt, device_id: device.id} : data,
               android: {
                 priority: "HIGH",
                 ...(isOffer ? { ttl: `${offerTtl}s` } : {}),
-                notification: { sound: "default", ...(isOffer && offerId ? { tag: offerId } : {}) },
+                notification: { channel_id: isOffer ? "ride_offers" : "updates", sound: "default", default_vibrate_timings: true, ...(isOffer && offerId ? { tag: offerId } : {}) },
               },
               apns: {
                 ...(isOffer ? { headers: { "apns-expiration": String(Math.floor(offerExpiryMs / 1000)) } } : {}),
@@ -402,8 +401,8 @@ Deno.serve(async (req: Request) => {
           detail?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
           detail.errorCode === "UNREGISTERED"
         );
-      if (!stale) console.error("FCM send failed", response.status, resultText.slice(0, 400));
-      return { sent: false, stale, status: response.status, detail: resultText.slice(0, 400) };
+      if (!stale) console.error("FCM send failed", response.status, fcmError?.error?.status ?? "Unknown provider error");
+      return { sent: false, stale, status: response.status, detail: fcmError?.error?.status ?? "Unknown provider error" };
     } catch (error) {
       console.error("FCM send request failed", String(error));
       return { sent: false, stale: false, status: 0, detail: String(error).slice(0, 240) };
@@ -419,13 +418,19 @@ Deno.serve(async (req: Request) => {
     staleTokensRemoved = count ?? 0;
   }
   const sentCount = results.filter((result: { sent: boolean }) => result.sent).length;
+  const diagnostics = {
+    receipt,
+    matched_devices: devices.length,
+    failed: devices.length - sentCount,
+    last_registration: devices.map(d => d.last_seen_at).sort().at(-1),
+  };
   const permissionFailure = results.find((result: { status?: number }) => result.status === 401 || result.status === 403);
   if (permissionFailure) {
     return respond(502, {
       error: "FCM_PERMISSION_DENIED",
       message: "Firebase rejected the sender identity. Grant Firebase Cloud Messaging API Admin (roles/firebasecloudmessaging.admin) to the service account used by this function on project alvzyo-ride, then retry.",
       attempted: devices.length,
-      sent: sentCount,
+      sent: sentCount, ...diagnostics,
       stale_tokens_removed: staleTokensRemoved,
     });
   }
@@ -434,13 +439,13 @@ Deno.serve(async (req: Request) => {
       error: "FCM_DELIVERY_FAILED",
       message: "Firebase rejected every attempted notification. Check the send-push function logs for the provider response.",
       attempted: devices.length,
-      sent: sentCount,
+      sent: sentCount, ...diagnostics,
       stale_tokens_removed: staleTokensRemoved,
     });
   }
   return respond(200, {
     attempted: devices.length,
-    sent: sentCount,
+    sent: sentCount, ...diagnostics,
     stale_tokens_removed: staleTokensRemoved,
   });
 });

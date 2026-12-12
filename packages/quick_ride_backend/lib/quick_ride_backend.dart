@@ -10,7 +10,7 @@ class QuickRideBackend {
   static SupabaseClient get client {
     final value = _client;
     if (value == null) {
-      throw StateError('Quick-Ride backend is not configured.');
+      throw StateError('Alvzyo Ride backend is not configured.');
     }
     return value;
   }

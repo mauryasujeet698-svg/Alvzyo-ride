@@ -324,16 +324,21 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: fields.entries.map((entry) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: TextField(
-                      controller: entry.value,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(labelText: labels[entry.key]),
-                    ),
-                  );
-                }).toList(),
+                children: fields.entries
+                    .where((entry) => !entry.key.endsWith('ttl_seconds'))
+                    .map((entry) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: TextField(
+                          controller: entry.value,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: labels[entry.key],
+                          ),
+                        ),
+                      );
+                    })
+                    .toList(),
               ),
             ),
           ),
@@ -396,7 +401,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     'add': 'Add New Pincode',
     'areas': 'Manage Service Areas',
     'fares': 'Publish or Update Fare',
-    'vehicles': 'Vehicle Availability',
+    'vehicles': 'Services',
     'dispatch': 'Commercial Model and Dispatch Settings',
     'history': 'Fare Configuration History',
   };
@@ -954,6 +959,86 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     });
   }
 
+  Future<void> _parcel(bool enabled, [Map<String, dynamic>? mapping]) async {
+    var fare = mapping?['parcel_fare']?.toString() ?? '';
+    if (enabled && mapping != null) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Parcel delivery fare'),
+          content: TextFormField(
+            initialValue: fare,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (value) => fare = value,
+            decoration: const InputDecoration(
+              labelText: 'Flat fare per delivery (₹)',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Publish'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    await run(() async {
+      await call('configure_parcel', {
+        'scope': mapping == null ? 'global' : 'vehicle',
+        'mappingId': mapping?['id'],
+        'enabled': enabled,
+        'fare': num.tryParse(fare),
+      });
+      await loadWithoutBusy();
+    });
+  }
+
+  Future<void> _editPin(Map<String, dynamic> pin, bool archive) async {
+    var label = pin['label']?.toString() ?? '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          archive ? 'Archive ${pin['pincode']}?' : 'Edit ${pin['pincode']}',
+        ),
+        content: archive
+            ? const Text(
+                'New bookings will stop. Rides, payments and financial history will be preserved.',
+              )
+            : TextFormField(
+                initialValue: label,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Area label'),
+                onChanged: (value) => label = value,
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(archive ? 'Archive' : 'Save'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await run(() async {
+      await call(archive ? 'archive_pincode' : 'edit_pincode', {
+        'pincodeId': pin['id'],
+        'label': label.trim(),
+      });
+      await loadWithoutBusy();
+    });
+  }
+
   Future<void> setPincodeActive(int id, bool active) async {
     await run(() async {
       await call('set_pincode_active', {'pincodeId': id, 'isActive': active});
@@ -1181,13 +1266,21 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   ),
                 ),
             if (widget.section == 'vehicles') ...[
+              SwitchListTile(
+                title: const Text('Parcel delivery'),
+                subtitle: const Text(
+                  'Global availability for configured pincodes',
+                ),
+                value: directory?['parcel_enabled'] == true,
+                onChanged: busy ? null : (value) => _parcel(value),
+              ),
               Text(
-                'Vehicle categories',
+                'Ride services',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 6),
               const Text(
-                'Create the vehicle types offered on Alvzyo. Enable a category only when it is ready for bookings.',
+                'A global switch overrides every pincode. Enabled rides also need a local switch and a published fare. Parcel delivery also requires a flat fare for each eligible vehicle below.',
               ),
               TextField(
                 controller: categoryCode,
@@ -1627,7 +1720,12 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                             if (widget.section == 'areas')
                               SwitchListTile(
                                 value: pincode['is_active'] == true,
-                                title: Text(pincode['pincode'].toString()),
+                                title: Text(
+                                  [
+                                    pincode['pincode'],
+                                    pincode['label'],
+                                  ].whereType<String>().join(' · '),
+                                ),
                                 subtitle: Text(modelName + ' · ' + radiusLabel),
                                 onChanged: busy
                                     ? null
@@ -1635,6 +1733,23 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                                         (pincode['id'] as num).toInt(),
                                         value,
                                       ),
+                              ),
+                            if (widget.section == 'areas')
+                              Wrap(
+                                children: [
+                                  TextButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => _editPin(pincode, false),
+                                    child: const Text('Edit label'),
+                                  ),
+                                  TextButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => _editPin(pincode, true),
+                                    child: const Text('Archive pincode'),
+                                  ),
+                                ],
                               ),
                             if (widget.section == 'vehicles')
                               Padding(
@@ -1682,27 +1797,61 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                                           }
                                           final enabled =
                                               mapping?['is_enabled'] == true;
-                                          return SwitchListTile(
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            title: Text(
-                                              category['name'].toString(),
-                                            ),
-                                            subtitle: Text(
-                                              enabled
-                                                  ? 'Shown to customers'
-                                                  : 'Hidden from customers',
-                                            ),
-                                            value: enabled,
-                                            onChanged: busy
-                                                ? null
-                                                : (value) =>
-                                                      setPincodeVehicleEnabled(
-                                                        (pincode['id'] as num)
-                                                            .toInt(),
-                                                        categoryId,
-                                                        value,
-                                                      ),
+                                          return Column(
+                                            children: [
+                                              SwitchListTile(
+                                                dense: true,
+                                                contentPadding: EdgeInsets.zero,
+                                                title: Text(
+                                                  category['name'].toString(),
+                                                ),
+                                                subtitle: Text(
+                                                  enabled
+                                                      ? 'Shown to customers'
+                                                      : 'Hidden from customers',
+                                                ),
+                                                value: enabled,
+                                                onChanged: busy
+                                                    ? null
+                                                    : (value) =>
+                                                          setPincodeVehicleEnabled(
+                                                            (pincode['id']
+                                                                    as num)
+                                                                .toInt(),
+                                                            categoryId,
+                                                            value,
+                                                          ),
+                                              ),
+                                              if (enabled && mapping != null)
+                                                SwitchListTile(
+                                                  dense: true,
+                                                  title: Text(
+                                                    "Parcel · ${category['name']}",
+                                                  ),
+                                                  subtitle:
+                                                      mapping['parcel_enabled'] ==
+                                                          true
+                                                      ? TextButton(
+                                                          onPressed: busy
+                                                              ? null
+                                                              : () => _parcel(
+                                                                  true,
+                                                                  mapping,
+                                                                ),
+                                                          child: Text(
+                                                            "Edit flat fare · ₹${mapping['parcel_fare']}",
+                                                          ),
+                                                        )
+                                                      : null,
+                                                  value:
+                                                      mapping['parcel_enabled'] ==
+                                                      true,
+                                                  onChanged: busy
+                                                      ? null
+                                                      : (v) =>
+                                                            _parcel(v, mapping),
+                                                ),
+                                            ],
                                           );
                                         }),
                                   ],

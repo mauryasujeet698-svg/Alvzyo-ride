@@ -16,10 +16,13 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
   Map<String, dynamic>? _offer;
   Map<String, dynamic>? _ride;
   String? _error;
+  bool _offline = false;
   bool _loading = true;
   bool _responding = false;
   DateTime _now = DateTime.now();
   Timer? _clock;
+  StreamSubscription<List<Map<String, dynamic>>>? _changes;
+  bool _withdrawn = false;
 
   @override
   void initState() {
@@ -27,11 +30,32 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+    if (QuickRideBackend.isInitialized) {
+      _changes = QuickRideBackend.client
+          .from('ride_offers')
+          .stream(primaryKey: ['id'])
+          .eq('id', widget.offerId)
+          .listen(
+            (rows) {
+              if (!mounted || rows.isEmpty || rows.first['status'] == 'pending')
+                return;
+              setState(() {
+                _withdrawn = true;
+                _loading = false;
+                _error = 'This request has been closed or assigned.';
+              });
+            },
+            onError: (Object error) {
+              debugPrint('Offer updates unavailable (${error.runtimeType}).');
+            },
+          );
+    }
     unawaited(_loadOffer());
   }
 
   @override
   void dispose() {
+    _changes?.cancel();
     _clock?.cancel();
     super.dispose();
   }
@@ -45,15 +69,17 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
       final data = Map<String, dynamic>.from(response.data as Map);
       if (!mounted) return;
       setState(() {
+        _offline = data['offline'] == true;
         _offer = Map<String, dynamic>.from(data['offer'] as Map);
         _ride = Map<String, dynamic>.from(data['ride'] as Map);
-        _error = null;
+        if (!_withdrawn) _error = null;
         _loading = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = 'Ride offer could not be loaded. Please try again.';
+        _error =
+            'It may have been accepted by another driver, cancelled or expired.';
         _loading = false;
       });
     }
@@ -65,7 +91,10 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
   int get _secondsLeft {
     final expiry = _expiresAt;
     if (expiry == null) return 0;
-    return expiry.difference(_now).inSeconds.clamp(0, 3600);
+    return (expiry.difference(_now).inMilliseconds / 1000).ceil().clamp(
+      0,
+      3600,
+    );
   }
 
   String _distanceLabel(Object? value) {
@@ -81,7 +110,8 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
   Future<void> _respond(bool accept) async {
     final offer = _offer;
     final ride = _ride;
-    if (_responding || offer == null || ride == null || _secondsLeft <= 0) return;
+    if (_responding || offer == null || ride == null || _secondsLeft <= 0)
+      return;
     setState(() => _responding = true);
     try {
       await QuickRideBackend.invoke(
@@ -102,7 +132,11 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not ' + (accept ? 'accept' : 'reject') + ' this offer. Please try again.')),
+        const SnackBar(
+          content: Text(
+            'This ride may no longer be available. Checking again…',
+          ),
+        ),
       );
       await _loadOffer();
     } finally {
@@ -127,149 +161,173 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null || _offer == null || _ride == null
-              ? Center(
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.hourglass_disabled_rounded, size: 52),
+                    const SizedBox(height: 12),
+                    Text(
+                      'This ride offer is no longer available',
+                      style: Theme.of(context).textTheme.titleLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _error ??
+                          'The offer may have expired or been assigned to another driver.',
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () => context.go('/'),
+                      child: const Text('Back to dashboard'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+              children: [
+                if (_ride?['parcel_description'] != null)
+                  Text("Parcel · ${_ride!['parcel_description']}"),
+                Card(
+                  color: colors.primaryContainer,
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(18),
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.hourglass_disabled_rounded, size: 52),
-                        const SizedBox(height: 12),
                         Text(
-                          'This ride offer is no longer available',
-                          style: Theme.of(context).textTheme.titleLarge,
-                          textAlign: TextAlign.center,
+                          expired
+                              ? 'Offer expired'
+                              : (_offline
+                                    ? 'You are offline'
+                                    : 'New ride request'),
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                color: colors.onPrimaryContainer,
+                                fontWeight: FontWeight.w800,
+                              ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(_error ?? 'The offer may have expired or been assigned to another driver.'),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: () => context.go('/'),
-                          child: const Text('Back to dashboard'),
+                        const SizedBox(height: 6),
+                        Text(
+                          expired
+                              ? 'This request can no longer be accepted.'
+                              : (_offline
+                                    ? 'Accept to go live for this ride.'
+                                    : 'Review this trip before accepting.'),
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(
+                                color: colors.onPrimaryContainer,
+                                fontWeight: FontWeight.w900,
+                              ),
                         ),
                       ],
                     ),
                   ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-                  children: [
-                    Card(
-                      color: colors.primaryContainer,
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              expired ? 'Offer expired' : 'Respond before the timer ends',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    color: colors.onPrimaryContainer,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              expired
-                                  ? 'This request can no longer be accepted.'
-                                  : '$_secondsLeft seconds remaining',
-                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                    color: colors.onPrimaryContainer,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                            ),
-                            const SizedBox(height: 8),
-                            LinearProgressIndicator(
-                              value: _secondsLeft / 90,
-                              backgroundColor: colors.onPrimaryContainer.withValues(alpha: 0.15),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(category, style: Theme.of(context).textTheme.titleLarge),
-                            const SizedBox(height: 8),
-                            Text(
-                              fare is num ? '₹${fare.toStringAsFixed(0)}' : 'Fare details pending',
-                              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                            ),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                const Icon(Icons.route_outlined, size: 18),
-                                const SizedBox(width: 8),
-                                Text(_distanceLabel(_ride!['estimated_distance_m'])),
-                                const SizedBox(width: 18),
-                                const Icon(Icons.schedule_outlined, size: 18),
-                                const SizedBox(width: 8),
-                                Text(_durationLabel(_ride!['estimated_duration_s'])),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            _LocationLine(
-                              icon: Icons.trip_origin_rounded,
-                              color: const Color(0xFF159B65),
-                              label: 'Pickup',
-                              address: _ride!['pickup_address']?.toString() ?? 'Pickup details unavailable',
-                            ),
-                            const Divider(height: 28),
-                            _LocationLine(
-                              icon: Icons.flag_rounded,
-                              color: colors.primary,
-                              label: 'Destination',
-                              address: _ride!['destination_address']?.toString() ?? 'Destination details unavailable',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: expired || _responding ? null : () => _respond(true),
-                      icon: _responding
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.check_circle_outline_rounded),
-                      label: const Text('Accept ride'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(58),
-                        backgroundColor: const Color(0xFF17885C),
-                        foregroundColor: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: expired || _responding ? null : () => _respond(false),
-                      icon: const Icon(Icons.close_rounded),
-                      label: const Text('Reject ride'),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(54),
-                        foregroundColor: colors.error,
-                      ),
-                    ),
-                  ],
                 ),
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          category,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          fare is num
+                              ? '₹${fare.toStringAsFixed(0)}'
+                              : 'Fare details pending',
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w900),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(Icons.route_outlined, size: 18),
+                            const SizedBox(width: 8),
+                            Text(
+                              _distanceLabel(_ride!['estimated_distance_m']),
+                            ),
+                            const SizedBox(width: 18),
+                            const Icon(Icons.schedule_outlined, size: 18),
+                            const SizedBox(width: 8),
+                            Text(
+                              _durationLabel(_ride!['estimated_duration_s']),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        _LocationLine(
+                          icon: Icons.trip_origin_rounded,
+                          color: const Color(0xFF159B65),
+                          label: 'Pickup',
+                          address:
+                              _ride!['pickup_address']?.toString() ??
+                              'Pickup details unavailable',
+                        ),
+                        const Divider(height: 28),
+                        _LocationLine(
+                          icon: Icons.flag_rounded,
+                          color: colors.primary,
+                          label: 'Destination',
+                          address:
+                              _ride!['destination_address']?.toString() ??
+                              'Destination details unavailable',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: expired || _responding
+                      ? null
+                      : () => _respond(true),
+                  icon: _responding
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check_circle_outline_rounded),
+                  label: Text(_offline ? 'Go live & accept' : 'Accept ride'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(58),
+                    backgroundColor: const Color(0xFF17885C),
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: expired || _responding
+                      ? null
+                      : () => _respond(false),
+                  icon: const Icon(Icons.close_rounded),
+                  label: const Text('Reject ride'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(54),
+                    foregroundColor: colors.error,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -289,20 +347,20 @@ class _LocationLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 4),
-                Text(address, style: Theme.of(context).textTheme.bodyLarge),
-              ],
-            ),
-          ),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(icon, color: color),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 4),
+            Text(address, style: Theme.of(context).textTheme.bodyLarge),
+          ],
+        ),
+      ),
+    ],
+  );
 }

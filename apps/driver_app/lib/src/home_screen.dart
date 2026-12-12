@@ -49,6 +49,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   bool _offerPollReady = false;
   Timer? _offerPollTimer;
+  Timer? _idleWarning;
+  String? _idleKey;
   bool _offerRealtimeFailed = false;
   bool _offerRefreshInFlight = false;
   String? _streamUser;
@@ -121,6 +123,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _otp.dispose();
     _locationSubscription?.cancel();
     _authSubscription?.cancel();
+    _idleWarning?.cancel();
     _offerPollTimer?.cancel();
     _lifecycle.dispose();
     super.dispose();
@@ -140,7 +143,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           .eq('driver_id', user.id)
           .eq('status', 'pending')
           .gt('expires_at', DateTime.now().toUtc().toIso8601String())
-          .order('created_at', ascending: false)
+          .order('offered_at', ascending: false)
           .limit(20);
       if (!mounted || QuickRideAuth.currentUser?.id != user.id) return;
       final fresh = rows.map((row) => Map<String, dynamic>.from(row)).toList();
@@ -582,11 +585,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         final position = await QuickRideMaps.currentPosition(
           forceRefresh: true,
         );
-        final result = await _invoke('set_online', {
+        final fix = <String, dynamic>{
           'longitude': position.longitude,
           'latitude': position.latitude,
           'accuracyM': position.accuracy,
-        });
+        };
+        var result = await _invoke('set_online', fix);
+        if (result['availability']?['serviceable'] == false) {
+          final address = await QuickRideMaps.reverseGeocode(
+            LatLng(position.latitude, position.longitude),
+          );
+          final postcode = RegExp(
+            r'\b[1-9][0-9]{5}\b',
+          ).firstMatch(address)?.group(0);
+          if (postcode != null)
+            result = await _invoke('set_online', {...fix, 'pincode': postcode});
+        }
         final availability = Map<String, dynamic>.from(
           result['availability'] as Map? ?? const {},
         );
@@ -628,6 +642,42 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<void> _syncAvailabilityFromProfile(Map<String, dynamic> driver) async {
     final status = driver['availability_status']?.toString() ?? 'offline';
     final pincodeId = driver['active_pincode_id'];
+    final manual = DateTime.tryParse(driver['last_manual_activity'].toString());
+    final idleKey = '$status|$manual';
+    if (_idleKey != idleKey) {
+      _idleKey = idleKey;
+      _idleWarning?.cancel();
+      if (status == 'online' && manual != null) {
+        final warning = manual
+            .add(const Duration(minutes: 55))
+            .difference(DateTime.now());
+        _idleWarning = Timer(warning, () {
+          if (!mounted || !_online || _idleKey != idleKey) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('You’ll go offline soon due to inactivity.'),
+              action: SnackBarAction(
+                label: 'Stay online',
+                onPressed: () async {
+                  try {
+                    await QuickRideBackend.client.rpc(
+                      'record_driver_interaction',
+                    );
+                  } catch (_) {
+                    if (mounted)
+                      setState(
+                        () => _message =
+                            'Could not extend availability. Check your connection.',
+                      );
+                  }
+                },
+              ),
+              duration: const Duration(minutes: 1),
+            ),
+          );
+        });
+      }
+    }
     final shouldShareLocation = status == 'online' || status == 'busy';
     final key = '$status|$pincodeId';
     if (_syncingAvailability || _availabilitySyncKey == key) return;
@@ -798,9 +848,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<void> _transition(String action, String rideId) async {
     await _run(() async {
       final values = <String, dynamic>{'rideId': rideId};
+      if (action == 'complete') values['deliveryCode'] = _otp.text.trim();
       if (action == 'start') values['pickupOtp'] = _otp.text.trim();
       await _invoke(action, values);
-      if (action == 'start') _otp.clear();
+      if (action == 'start' || action == 'complete') _otp.clear();
       if (action == 'complete' && mounted) {
         setState(
           () => _message = 'Trip completed. Fare was calculated by the server.',
@@ -1272,6 +1323,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (ride['parcel_description'] != null)
+                  Text("Parcel · ${ride['parcel_description']}"),
+                if (!_online) const Text('You are offline'),
                 Row(
                   children: [
                     const Icon(
@@ -1345,7 +1399,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                   );
                               }),
                         icon: const Icon(Icons.check_circle_outline_rounded),
-                        label: const Text('Accept'),
+                        label: Text(_online ? 'Accept' : 'Go live & accept'),
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF17885C),
                           foregroundColor: Colors.white,
@@ -1751,6 +1805,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           children: [
             Text('Ride ' + id, style: Theme.of(context).textTheme.titleMedium),
             Text('Status: ' + status.replaceAll('_', ' ')),
+            if (ride['parcel_description'] != null)
+              Text("Parcel · ${ride['parcel_description']}"),
             if (status == 'cancelled')
               const ListTile(
                 dense: true,
@@ -1812,6 +1868,16 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 icon: const Icon(Icons.navigation_rounded),
                 label: const Text('Navigate to destination'),
               ),
+              if (ride['parcel_description'] != null)
+                TextField(
+                  controller: _otp,
+                  maxLength: 6,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Recipient delivery code',
+                  ),
+                ),
               FilledButton(
                 onPressed: _busy ? null : () => _transition('complete', id),
                 child: const Text('Complete trip'),

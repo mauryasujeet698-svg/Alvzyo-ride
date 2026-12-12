@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fix/dispatch-registration-ed0114d
     paths:
       - ".github/workflows/android-release-apks.yml"
       - "apps/**"

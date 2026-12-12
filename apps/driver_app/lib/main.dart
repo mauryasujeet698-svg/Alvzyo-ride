@@ -64,9 +64,7 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
 
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(
-        appRole: 'driver',
-      ).timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(appRole: 'driver');
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;
@@ -223,6 +221,8 @@ class QuickRideDriverApp extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
     valueListenable: DriverThemeController.mode,
     builder: (context, mode, _) => MaterialApp.router(
+      builder: (_, child) =>
+          Listener(onPointerDown: (_) => _driverInteraction(), child: child),
       scaffoldMessengerKey: messengerKey,
       title: 'Alvzyo Driver',
       theme: QuickRideTheme.light(),
@@ -231,4 +231,20 @@ class QuickRideDriverApp extends StatelessWidget {
       routerConfig: router,
     ),
   );
+}
+
+DateTime? _lastInteraction;
+Future<void> _driverInteraction() async {
+  if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null)
+    return;
+  final now = DateTime.now();
+  if (_lastInteraction != null &&
+      now.difference(_lastInteraction!) < const Duration(seconds: 15))
+    return;
+  _lastInteraction = now;
+  try {
+    await QuickRideBackend.client.rpc('record_driver_interaction');
+  } catch (error) {
+    debugPrint('Driver activity update failed (${error.runtimeType}).');
+  }
 }

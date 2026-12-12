@@ -46,6 +46,35 @@ class QuickRideNotifications {
   static StreamSubscription<AuthState>? _authSubscription;
   static StreamSubscription<String>? _tokenSubscription;
   static String? _currentFcmToken;
+  static Timer? _retry;
+  static int _attempt = 0;
+  static bool _registering = false;
+  static bool _signingOut = false;
+  static StreamSubscription<String>? _unregistered;
+
+  static void _retryLater() {
+    if (_signingOut || _attempt >= 6 || _retry?.isActive == true) return;
+    _retry = Timer(
+      Duration(seconds: 2 << _attempt++),
+      () => unawaited(_registerToken()),
+    );
+  }
+
+  static Future<void> _remove(String target) async {
+    final user = QuickRideBackend.client.auth.currentUser;
+    if (user == null) return;
+    try {
+      await QuickRideBackend.client
+          .from('device_push_tokens')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('app_role', _appRole!)
+          .eq('token', target);
+    } catch (error) {
+      debugPrint('Device removal failed (${error.runtimeType}).');
+    }
+  }
+
   static AppLifecycleListener? _lifecycleListener;
   static StreamSubscription<RemoteMessage>? _openedSubscription;
   static StreamSubscription<RemoteMessage>? _foregroundSubscription;
@@ -109,12 +138,15 @@ class QuickRideNotifications {
       _messaging = FirebaseMessaging.instance;
       FirebaseMessaging.onBackgroundMessage(quickRideFirebaseBackgroundHandler);
 
-      // FCM HTTP v1 requires an FCM registration token, not a Firebase
-      // Installation ID. Keep the server-side token in sync when it rotates.
-      _tokenSubscription ??= _messaging!.onTokenRefresh.listen((token) {
-        _currentFcmToken = token;
-        final user = QuickRideBackend.client.auth.currentUser;
-        if (user != null) unawaited(_registerToken(token: token));
+      _tokenSubscription ??= _messaging!.onRegistered.listen((fid) {
+        if (_signingOut || QuickRideBackend.client.auth.currentUser == null)
+          return;
+        _currentFcmToken = fid;
+        unawaited(_registerToken(token: fid));
+      }, onError: (Object _) => _retryLater());
+      _unregistered ??= _messaging!.onUnregistered.listen((fid) {
+        if (_currentFcmToken == fid) _currentFcmToken = null;
+        unawaited(_remove(fid));
       });
 
       _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen(
@@ -123,15 +155,21 @@ class QuickRideNotifications {
       _foregroundSubscription ??= FirebaseMessaging.onMessage.listen(
         _foregroundMessages.add,
       );
-      _initialMessage = await _messaging!.getInitialMessage().timeout(
-        const Duration(seconds: 4),
-        onTimeout: () => null,
-      );
+      try {
+        _initialMessage = await _messaging!.getInitialMessage().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => null,
+        );
+      } catch (error) {
+        debugPrint('Launch notification unavailable (${error.runtimeType}).');
+      }
 
       _authSubscription ??= QuickRideBackend.client.auth.onAuthStateChange
           .listen((state) {
             final user = state.session?.user;
             if (user != null && state.event == AuthChangeEvent.signedIn) {
+              _signingOut = false;
+              _attempt = 0;
               unawaited(_requestAndRegister());
             }
           });
@@ -143,8 +181,8 @@ class QuickRideNotifications {
       // Permission prompts and token registration must never block startup.
       if (user != null) unawaited(_requestAndRegister());
       return true;
-    } catch (error, stack) {
-      debugPrint('Alvzyo Ride push initialization failed: $error\n$stack');
+    } catch (error) {
+      debugPrint('Push initialization failed (${error.runtimeType}).');
       return false;
     }
   }
@@ -197,7 +235,20 @@ class QuickRideNotifications {
     );
   }
 
+  static Future<void> _acknowledge(Map<String, dynamic> data) async {
+    if (data['receipt'] == null || data['device_id'] == null) return;
+    try {
+      await QuickRideBackend.client.rpc(
+        'acknowledge_announcement',
+        params: {'p_receipt': data['receipt'], 'p_device': data['device_id']},
+      );
+    } catch (error) {
+      debugPrint('Receipt unavailable (${error.runtimeType}).');
+    }
+  }
+
   static Future<void> recordMessage(RemoteMessage message) async {
+    unawaited(_acknowledge(message.data));
     await _loadInbox();
     final id =
         message.messageId ??
@@ -249,30 +300,37 @@ class QuickRideNotifications {
   static Future<void> _requestAndRegister() async {
     try {
       await requestPermission();
-      await _registerToken();
     } catch (error) {
-      debugPrint('Alvzyo Ride could not request push permission: $error');
+      _retryLater();
     }
   }
 
   static Future<void> _registerToken({String? token}) async {
     final messaging = _messaging;
     final user = QuickRideBackend.client.auth.currentUser;
-    if (messaging == null || user == null) return;
+    if (messaging == null || user == null || _signingOut) return;
+    if (token == null && _registering) return;
+    if (token == null) _registering = true;
     try {
       final settings = await messaging.getNotificationSettings();
-      if (!_allowsNotifications(settings)) return;
-
-      final registrationToken = token ?? await messaging.getToken();
-      if (registrationToken == null || registrationToken.isEmpty) return;
-      if (QuickRideBackend.client.auth.currentUser?.id != user.id ||
-          (token != null && _currentFcmToken != token)) {
+      if (_signingOut ||
+          QuickRideBackend.client.auth.currentUser?.id != user.id)
+        return;
+      if (!_allowsNotifications(settings)) {
+        if (_currentFcmToken case final String previous)
+          await _remove(previous);
         return;
       }
-      _currentFcmToken = registrationToken;
-      await _saveToken(user.id, registrationToken);
+      if (token == null) {
+        await messaging.register().timeout(const Duration(seconds: 15));
+      } else if (token.isNotEmpty && _currentFcmToken == token) {
+        await _saveToken(user.id, token);
+      }
     } catch (error) {
-      debugPrint('Alvzyo Ride could not register this device for push: $error');
+      debugPrint('Push registration failed (${error.runtimeType}).');
+      _retryLater();
+    } finally {
+      if (token == null) _registering = false;
     }
   }
 
@@ -290,11 +348,23 @@ class QuickRideNotifications {
         await QuickRideBackend.client.from('device_push_tokens').upsert({
           'user_id': userId,
           'token': token,
+          'target_kind': 'fid',
           'app_role': _appRole,
           'platform': platform,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
           'last_seen_at': DateTime.now().toUtc().toIso8601String(),
         }, onConflict: 'token');
+        _retry?.cancel();
+        _attempt = 0;
+        final prefs = await SharedPreferences.getInstance();
+        final key = 'registered_target_$_appRole';
+        final previous = prefs.getString(key);
+        if (previous != null && previous != token) await _remove(previous);
+        if (_signingOut || _currentFcmToken != token) {
+          await _remove(token);
+          return;
+        }
+        await prefs.setString(key, token);
         debugPrint(
           'Alvzyo push installation registered for app role: $_appRole',
         );
@@ -303,8 +373,9 @@ class QuickRideNotifications {
         if (attempt == 0) {
           await Future<void>.delayed(const Duration(seconds: 2));
         } else {
+          _retryLater();
           debugPrint(
-            'Alvzyo push installation could not be saved for $_appRole: $error',
+            'Registration failed for $_appRole (${error.runtimeType}).',
           );
         }
       }
@@ -315,23 +386,26 @@ class QuickRideNotifications {
     if (!_initialized || !QuickRideBackend.isInitialized) return;
     final user = QuickRideBackend.client.auth.currentUser;
     if (user == null) return;
+    _signingOut = true;
+    _retry?.cancel();
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'registered_target_$_appRole';
+    final target = _currentFcmToken ?? prefs.getString(key);
+    _currentFcmToken = null;
+    if (target != null) await _remove(target);
+    await prefs.remove(key);
+    await clearInbox();
     try {
-      // ignore: deprecated_member_use
-      final token = _currentFcmToken;
-      if (token == null) return;
-      await QuickRideBackend.client
-          .from('device_push_tokens')
-          .delete()
-          .eq('user_id', user.id)
-          .eq('token', token);
-      await _messaging?.deleteToken();
-      _currentFcmToken = null;
+      await _messaging?.unregister();
     } catch (error) {
-      debugPrint('Alvzyo Ride could not unregister this device: $error');
+      debugPrint('FCM unregister failed (${error.runtimeType}).');
     }
   }
 
   static Future<void> dispose() async {
+    _retry?.cancel();
+    await _unregistered?.cancel();
+    _unregistered = null;
     _lifecycleListener?.dispose();
     _lifecycleListener = null;
     await _authSubscription?.cancel();

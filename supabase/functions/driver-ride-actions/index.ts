@@ -50,10 +50,7 @@ async function notifyUsers(
 }
 
 async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string) {
-  const { data: offers } = await db.from("ride_offers")
-    .select("id,driver_id,expires_at")
-    .eq("ride_id", rideId)
-    .eq("status", "pending");
+  const { data: offers } = await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: false });
   const { data: ride } = await db.from("rides")
     .select("pickup_address,destination_address,estimated_fare,estimated_distance_m,estimated_duration_s,vehicle_category_id,currency")
     .eq("id", rideId)
@@ -84,10 +81,7 @@ async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, ri
     ));
   }
 
-  const { data: chainOffers } = await db.from("ride_chain_offers")
-    .select("id,driver_id,expires_at")
-    .eq("next_ride_id", rideId)
-    .eq("status", "offered");
+  const { data: chainOffers } = await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: true });
   if (chainOffers?.length) {
     await Promise.all(chainOffers.map((offer: { id: string; driver_id: string; expires_at: string }) =>
       notifyUsers(
@@ -96,7 +90,7 @@ async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, ri
         [String(offer.driver_id)],
         "driver",
         "A possible next ride is available",
-        "A new request may be available near your current destination. Review it in Quick-Ride.",
+        "A new request may be available near your current destination. Review it in Alvzyo Ride.",
         {
           type: "ride_chain_offer",
           chain_offer_id: String(offer.id),
@@ -185,14 +179,14 @@ Deno.serve(async (req: Request) => {
       url, serviceKey,
       (adminRoles ?? []).map((row: { user_id: string }) => row.user_id),
       "admin",
-      "Quick-Ride safety alert",
+      "Alvzyo Ride safety alert",
       "A ride SOS event has been recorded. Review the safety queue.",
       { type: "safety_alert", ride_id: rideId, safety_event_id: String(event.id) },
     );
     return respond(201, {
       safety_event: event,
       emergency_number: "112",
-      note: "The emergency number must still be dialled by the driver. Quick-Ride does not directly dispatch public emergency services.",
+      note: "The emergency number must still be dialled by the driver. Alvzyo Ride does not directly dispatch public emergency services.",
     });
   }
 
@@ -399,7 +393,7 @@ Deno.serve(async (req: Request) => {
         return fail(409, "OFFER_EXPIRED", "This ride offer has expired or is no longer available");
       }
       const { data: ride, error: rideError } = await db.from("rides")
-        .select("id,pickup_address,destination_address,estimated_fare,estimated_distance_m,estimated_duration_s,vehicle_category_id,currency")
+        .select("id,parcel_description,pickup_address,destination_address,estimated_fare,estimated_distance_m,estimated_duration_s,vehicle_category_id,currency")
         .eq("id", offer.ride_id)
         .maybeSingle();
       if (rideError || !ride) return fail(404, "RIDE_NOT_FOUND", "Ride details are no longer available");
@@ -409,6 +403,7 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
       return respond(200, {
         offer,
+        offline: driver?.availability_status === "offline",
         ride: {
           ...ride,
           vehicle_category_name: category?.name ?? "Ride",
@@ -428,12 +423,12 @@ Deno.serve(async (req: Request) => {
       if (typeof accuracy !== "number" || !Number.isFinite(accuracy)) {
         return fail(400, "LOCATION_ACCURACY_REQUIRED", "GPS accuracy could not be verified. Try again in an open area");
       }
-      const { data, error } = await db.rpc("set_driver_availability_by_location", {
+      const { data, error } = await db.rpc("start_driver_session", {
         p_driver_id: user.id,
         p_longitude: longitude,
         p_latitude: latitude,
         p_accuracy_m: accuracy,
-        p_online: true,
+        p_postcode: isPincode(body.pincode) ? body.pincode : null,
       });
       if (error) return fail(409, "AVAILABILITY_UPDATE_FAILED", error.message);
       return respond(200, { availability: data });
@@ -506,8 +501,8 @@ Deno.serve(async (req: Request) => {
           url, serviceKey, customerIds, "customer",
           ride?.shared_auto_trip_id ? "Your Shared Auto driver is assigned" : "Your driver is assigned",
           ride?.shared_auto_trip_id
-            ? "Your shared Auto has been assigned. Follow your own pickup and drop-off details in Quick-Ride."
-            : "A driver accepted your Quick-Ride request.",
+            ? "Your shared Auto has been assigned. Follow your own pickup and drop-off details in Alvzyo Ride."
+            : "A driver accepted your Alvzyo Ride request.",
           {
             type: ride?.shared_auto_trip_id ? "shared_auto_driver_assigned" : "driver_assigned",
             ride_id: String(offer.ride_id),
@@ -615,10 +610,10 @@ Deno.serve(async (req: Request) => {
       }
       if (rideBefore?.customer_id) {
         const eventMessages: Record<string, { title: string; body: string }> = {
-          arriving: { title: "Your driver is on the way", body: "Your Quick-Ride driver is heading to the pickup point." },
+          arriving: { title: "Your driver is on the way", body: "Your Alvzyo Ride driver is heading to the pickup point." },
           arrived: { title: "Your driver has arrived", body: "Your driver is waiting at the pickup point." },
-          start: { title: "Your ride has started", body: "Your Quick-Ride trip is now in progress." },
-          cancel: { title: "Driver cancelled the ride", body: "Your driver cancelled this trip. Open Quick-Ride for the latest status." },
+          start: { title: "Your ride has started", body: "Your Alvzyo Ride trip is now in progress." },
+          cancel: { title: "Driver cancelled the ride", body: "Your driver cancelled this trip. Open Alvzyo Ride for the latest status." },
         };
         const notice = eventMessages[String(action)];
         if (notice) await notifyUsers(
@@ -634,18 +629,20 @@ Deno.serve(async (req: Request) => {
       const rideId = String(body.rideId ?? "");
       if (!rideId) return fail(400, "RIDE_REQUIRED", "rideId is required");
       const { data: rideBefore } = await db.from("rides")
-        .select("customer_id,shared_auto_trip_id")
+        .select("customer_id,shared_auto_trip_id,parcel_description")
         .eq("id", rideId).eq("driver_id", user.id).maybeSingle();
       if (!rideBefore) return fail(404, "RIDE_NOT_FOUND", "This ride is not assigned to you");
-      const { data, error } = await db.rpc("finish_ride_from_track", {
+      const { data, error } = await db.rpc(rideBefore.parcel_description ? "finish_delivery" : "finish_ride_from_track", {
+        ...(rideBefore.parcel_description ? {p_code: String(body.deliveryCode ?? "")} : {}),
         p_ride_id: rideId,
         p_driver_id: user.id,
       });
+      if (data?.error) return fail(409,"DELIVERY_PIN",data.error === "locked" ? "Retry in ten minutes" : "Check the six-digit delivery code");
       if (error) return fail(409, "RIDE_COMPLETION_FAILED", error.message);
       if (rideBefore.customer_id) await notifyUsers(
         url, serviceKey, [String(rideBefore.customer_id)], "customer",
         "Your ride is complete",
-        "Your Quick-Ride trip has been marked complete.",
+        "Your Alvzyo Ride trip has been marked complete.",
         { type: "ride_completed", ride_id: rideId },
       );
       const { count: activeRideCount, error: activeError } = await db.from("rides")

@@ -1,3 +1,4 @@
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'dart:async';
 import 'dart:math';
 
@@ -92,7 +93,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     super.dispose();
   }
 
-  Future<void> _loadCategories() async {
+  int _categoryEpoch = 0;
+  Future<void> _loadCategories({bool autoQuote = true}) async {
+    final epoch = ++_categoryEpoch;
     try {
       final pickupPincode = _pin.text.trim().isNotEmpty
           ? _pin.text.trim()
@@ -121,6 +124,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           .eq('pincode', pickupPincode)
           .eq('is_active', true)
           .maybeSingle();
+      if (!mounted || epoch != _categoryEpoch) return;
       if (pincode == null) {
         if (!mounted) return;
         setState(() {
@@ -134,27 +138,39 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         });
         return;
       }
-      final mappings = await QuickRideBackend.client
+      final mappingsQuery = QuickRideBackend.client
           .from('service_area_pincode_vehicles')
           .select(
             'vehicle_categories!inner(id,code,name,description,sort_order)',
           )
           .eq('pincode_id', (pincode['id'] as num).toInt())
+          .eq('vehicle_categories.is_active', true)
           .eq('is_enabled', true);
-      final fares = await QuickRideBackend.client
+      final now = DateTime.now().toUtc().toIso8601String();
+      final faresQuery = QuickRideBackend.client
           .from('fare_configs')
           .select('vehicle_category_id')
           .eq('pincode_id', (pincode['id'] as num).toInt())
           .eq('is_active', true);
+      final [mappings, fares] = await Future.wait([
+        mappingsQuery,
+        faresQuery
+            .lte('valid_from', now)
+            .or('valid_until.is.null,valid_until.gt.$now'),
+      ]);
+      if (!mounted || epoch != _categoryEpoch) return;
       final fareCategoryIds = fares
           .map((row) => (row['vehicle_category_id'] as num).toInt())
           .toSet();
       final categories =
           mappings
-              .where((row) => row['vehicle_categories'] is Map &&
-                  fareCategoryIds.contains(
-                    (row['vehicle_categories']['id'] as num).toInt(),
-                  ))
+              .where(
+                (row) =>
+                    row['vehicle_categories'] is Map &&
+                    fareCategoryIds.contains(
+                      (row['vehicle_categories']['id'] as num).toInt(),
+                    ),
+              )
               .map(
                 (row) =>
                     Map<String, dynamic>.from(row['vehicle_categories'] as Map),
@@ -188,18 +204,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   ? null
                   : (categories.first['id'] as num).toInt())
             : (preferredCategory['id'] as num).toInt();
-        _serviceQuotes = categories
-            .map(
-              (category) => <String, dynamic>{
-                'category_id': category['id'],
-                'category_name': category['name'],
-                'category_code': category['code'],
-                'ride_mode': 'private',
-                'quote': null,
-                'quote_status': 'not_checked',
-              },
-            )
-            .toList(growable: false);
+        _serviceQuotes = [];
         _loadingCategories = false;
         _error = categories.isEmpty
             ? 'No vehicles with published fares are available for pickup pincode ' +
@@ -207,14 +212,15 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   '.'
             : null;
       });
-      if (QuickRideAuth.currentUser != null &&
+      if (autoQuote &&
+          QuickRideAuth.currentUser != null &&
           _pickup != null &&
           _destination != null &&
           categories.isNotEmpty) {
         unawaited(_getQuote());
       }
     } catch (error) {
-      if (mounted)
+      if (mounted && epoch == _categoryEpoch)
         setState(() {
           _categories = [];
           _serviceQuotes = [];
@@ -235,19 +241,24 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
   }
 
+  int _searchEpoch = 0;
   void _onLocationSearchChanged(String value) {
+    final epoch = ++_searchEpoch;
     _locationSearchDebounce?.cancel();
     if (value.trim().length < 2) {
-      setState(() => _locationSuggestions = const []);
+      setState(() {
+        _searchingLocation = false;
+        _locationSuggestions = const [];
+      });
       return;
     }
     _locationSearchDebounce = Timer(
       const Duration(milliseconds: 350),
-      () => _loadLocationSuggestions(value),
+      () => _loadLocationSuggestions(value, epoch),
     );
   }
 
-  Future<void> _loadLocationSuggestions(String value) async {
+  Future<void> _loadLocationSuggestions(String value, int epoch) async {
     if (!mounted) return;
     setState(() => _searchingLocation = true);
     try {
@@ -258,27 +269,34 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         query: value,
         proximity: proximity,
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _searchEpoch || _locationSearch.text != value)
+        return;
       setState(() => _locationSuggestions = results);
     } catch (_) {
-      if (mounted) {
+      if (mounted && epoch == _searchEpoch) {
         setState(() => _error = 'Location search is temporarily unavailable.');
       }
     } finally {
-      if (mounted) setState(() => _searchingLocation = false);
+      if (mounted && epoch == _searchEpoch)
+        setState(() => _searchingLocation = false);
     }
   }
 
+  int _pointEpoch = 0;
   Future<void> _chooseLocationSuggestion(
     QuickRideSearchResult suggestion,
   ) async {
+    final epoch = ++_pointEpoch;
+    _locationSearchDebounce?.cancel();
+    ++_searchEpoch;
+    _searchingLocation = false;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       final place = await QuickRideMaps.retrieveSuggestion(suggestion);
-      if (!mounted) return;
+      if (!mounted || epoch != _pointEpoch) return;
       final point = RidePoint(
         longitude: place.point.longitude,
         latitude: place.point.latitude,
@@ -305,11 +323,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         await _loadCategories();
       }
       if (_pickup != null && _destination != null) {
-        await _refreshPreviewRoute();
+        unawaited(_refreshPreviewRoute());
         if (!_selectPickup &&
             QuickRideAuth.currentUser != null &&
             _categories.isNotEmpty) {
-          unawaited(_getQuote());
+          await _getQuote();
         }
       }
     } catch (_) {
@@ -322,20 +340,25 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
   }
 
+  int _previewEpoch = 0;
   Future<void> _refreshPreviewRoute() async {
+    final epoch = ++_previewEpoch;
     final pickup = _pickup;
     final destination = _destination;
     if (pickup == null || destination == null) {
-      if (mounted) setState(() => _previewRoutePoints = const []);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _previewRoutePoints = const []);
       return;
     }
-    if (mounted) setState(() => _loadingPreviewRoute = true);
+    if (mounted && epoch == _previewEpoch)
+      setState(() => _loadingPreviewRoute = true);
     try {
       final route = await QuickRideMaps.drivingRoute(
         origin: LatLng(pickup.latitude, pickup.longitude),
         destination: LatLng(destination.latitude, destination.longitude),
       );
-      if (mounted) setState(() => _previewRoutePoints = route.points);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _previewRoutePoints = route.points);
     } catch (error) {
       // A route-preview failure should not block quote/fare retrieval.
       debugPrint(
@@ -343,16 +366,19 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             error.runtimeType.toString() +
             ').',
       );
-      if (mounted) setState(() => _previewRoutePoints = const []);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _previewRoutePoints = const []);
     } finally {
-      if (mounted) setState(() => _loadingPreviewRoute = false);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _loadingPreviewRoute = false);
     }
   }
 
   Future<void> _tryCurrentLocation() async {
     try {
+      final epoch = _pointEpoch;
       final position = await QuickRideMaps.currentPosition();
-      if (!mounted) return;
+      if (!mounted || epoch != _pointEpoch || _editingLocation) return;
       await _setPoint(
         longitude: position.longitude,
         latitude: position.latitude,
@@ -383,8 +409,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       _error = null;
     });
     try {
+      final epoch = ++_pointEpoch;
       final address = await _reverseGeocode(longitude, latitude);
-      if (!mounted) return;
+      if (!mounted || epoch != _pointEpoch) return;
       final pincode = RegExp(
         r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
       ).firstMatch(address)?.group(0);
@@ -398,11 +425,13 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         if (pickup) {
           _pickup = point;
           _mapRecenterSignal += 1;
-          if (pincode != null) _pin.text = pincode;
+          _pin.text = pincode ?? '';
         } else {
           _destination = point;
         }
         _quote = null;
+        _serviceQuotes = [];
+        _booking = null;
       });
       if (pickup) unawaited(_loadCategories());
       if (_pickup != null && _destination != null)
@@ -412,7 +441,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       }
     } catch (error) {
       if (mounted)
-        setState(() => _error = 'Something went wrong. Please try again.');
+        setState(
+          () => _error =
+              'Could not look up this address. Move the pin or search by name.',
+        );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -442,6 +474,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     int? passengerCount,
   }) => {
     'action': action,
+    if ((rideMode ?? _rideMode) == 'parcel') ...{
+      'parcelDescription': _parcelDescription.trim(),
+      'confirmedFare': _quote?['estimated_fare'],
+    },
     'pincode': _pin.text.trim(),
     'vehicleCategoryId': categoryId ?? _categoryId,
     'rideMode': rideMode ?? _rideMode,
@@ -503,7 +539,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
     if (_categories.isEmpty) {
-      await _loadCategories();
+      await _loadCategories(autoQuote: false);
+      if (!mounted) return;
     }
     if (_categories.isEmpty) {
       setState(
@@ -516,7 +553,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     await _run(() async {
       final results = <Map<String, dynamic>>[];
       final failures = <String>[];
-      for (final category in _categories) {
+      final epoch = _pointEpoch;
+      final categories = [..._categories];
+      Future<void> fetchCategory(Map<String, dynamic> category) async {
         final id = (category['id'] as num).toInt();
         final name = category['name'].toString();
         final code = category['code'].toString().toLowerCase().replaceAll(
@@ -539,6 +578,21 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             'quote': quote,
             'quote_status': 'quoted',
           });
+          if (quote['parcel_fare'] case final num fare) {
+            results.add({
+              'category_id': id,
+              'category_name': 'Parcel · $name',
+              'category_code': code,
+              'ride_mode': 'parcel',
+              'passenger_count': 1,
+              'quote': {
+                ...quote,
+                'ride_mode': 'parcel',
+                'estimated_fare': fare,
+              },
+              'quote_status': 'quoted',
+            });
+          }
           if (code == 'auto' || code == 'autorickshaw') {
             try {
               final sharedResponse = await QuickRideBackend.invoke(
@@ -585,17 +639,37 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           });
         }
       }
-      if (!mounted) return;
+
+      for (var i = 0; i < categories.length; i += 3) {
+        if (!mounted || epoch != _pointEpoch) return;
+        await Future.wait(categories.skip(i).take(3).map(fetchCategory));
+      }
+      if (!mounted || epoch != _pointEpoch) return;
+      final order = {
+        for (var i = 0; i < categories.length; i++) categories[i]['id']: i,
+      };
+      results.sort((a, b) {
+        final byCategory = order[a['category_id']]!.compareTo(
+          order[b['category_id']]!,
+        );
+        if (byCategory != 0) return byCategory;
+        const modes = ['private', 'shared_auto', 'parcel'];
+        return modes
+            .indexOf(a['ride_mode'])
+            .compareTo(modes.indexOf(b['ride_mode']));
+      });
       setState(() {
         _serviceQuotes = results.where((item) => item['quote'] is Map).toList();
-        final selected = _serviceQuotes
-            .where(
-              (item) =>
-                  (item['category_id'] as num).toInt() == _categoryId &&
-                  item['ride_mode'] == _rideMode &&
-                  item['quote'] is Map,
-            )
-            .firstOrNull ?? _serviceQuotes.firstOrNull;
+        final selected =
+            _serviceQuotes
+                .where(
+                  (item) =>
+                      (item['category_id'] as num).toInt() == _categoryId &&
+                      item['ride_mode'] == _rideMode &&
+                      item['quote'] is Map,
+                )
+                .firstOrNull ??
+            _serviceQuotes.firstOrNull;
         if (selected != null) {
           _categoryId = (selected['category_id'] as num).toInt();
           _rideMode = selected['ride_mode'].toString();
@@ -632,6 +706,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
   }
 
+  String _parcelDescription = '';
   String? _pendingBookingKey;
 
   Future<void> _bookRide() async {
@@ -646,6 +721,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         if (mounted)
           setState(() => _error = 'Google sign-in failed. Please try again.');
       }
+      return;
+    }
+    if (_rideMode == 'parcel' && _parcelDescription.trim().length < 2) {
+      setState(() => _error = 'Describe the parcel before booking.');
       return;
     }
     if (_quote == null) {
@@ -684,9 +763,31 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
     try {
       await action();
+    } on FunctionException catch (error) {
+      final details = error.details;
+      final failure = details is Map ? details['error'] : null;
+      final code = failure is Map ? failure['code'] : null;
+      if (mounted)
+        setState(
+          () => _error = switch (code) {
+            'INVALID_SESSION' ||
+            'AUTH_REQUIRED' => 'Sign in again before booking.',
+            'BOOKING_REJECTED' =>
+              'Booking could not be confirmed. Check My rides before retrying and refresh your fare.',
+            'SERVICE_NOT_AVAILABLE' || 'FARE_NOT_CONFIGURED' =>
+              'This service is unavailable here. Refresh the available vehicles.',
+            'NO_ROUTE' || 'ROUTE_PROVIDER_ERROR' =>
+              'Could not find a route. Check both locations and try again.',
+            _ =>
+              'Could not confirm your request. Check My rides before retrying.',
+          },
+        );
     } catch (error) {
       if (mounted)
-        setState(() => _error = 'Something went wrong. Please try again.');
+        setState(
+          () => _error =
+              'Check your connection and My rides before trying again.',
+        );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -732,7 +833,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       (item) => (item['id'] as num?)?.toInt() == _categoryId,
       orElse: () => {'name': 'Ride'},
     );
-    final selectedVehicleName = _rideMode == 'shared_auto'
+    final selectedVehicleName = _rideMode == 'parcel'
+        ? 'Parcel delivery'
+        : _rideMode == 'shared_auto'
         ? 'Shared Auto'
         : selectedCategory['name'].toString();
     final selectedAvailability =
@@ -899,7 +1002,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                       autofocus: true,
                       textInputAction: TextInputAction.search,
                       onChanged: _onLocationSearchChanged,
-                      onSubmitted: _loadLocationSuggestions,
+                      onSubmitted: (value) {
+                        _locationSearchDebounce?.cancel();
+                        _loadLocationSuggestions(value, ++_searchEpoch);
+                      },
                       decoration: InputDecoration(
                         hintText: _selectPickup
                             ? 'Search pickup location'
@@ -984,83 +1090,92 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                       'Only vehicles with published fares are shown. Driver availability is checked separately.',
                     ),
                     const SizedBox(height: 8),
-                    ..._serviceQuotes.map((option) {
-                      final quoteValue = option['quote'];
-                      final quote = quoteValue is Map
-                          ? Map<String, dynamic>.from(quoteValue)
-                          : null;
-                      final isSelected =
-                          _categoryId ==
-                              (option['category_id'] as num).toInt() &&
-                          _rideMode == option['ride_mode'];
-                      final distance = (quote?['distance_m'] as num?)
-                          ?.toDouble();
-                      final duration = (quote?['duration_s'] as num?)?.toInt();
-                      final shared = option['ride_mode'] == 'shared_auto';
-                      final fareLabel = quote == null
-                          ? 'Fare pending'
-                          : '₹' +
-                                (quote['estimated_fare'] as num)
-                                    .toStringAsFixed(0);
-                      final detail = <String>[
-                        if (distance != null && duration != null)
-                          (distance / 1000).toStringAsFixed(1) +
-                              ' km · ' +
-                              (duration / 60).ceil().toString() +
-                              ' min',
-                        if (shared) 'Shared ride',
-                      ].join('\n');
-                      return Card(
-                        color: isSelected
-                            ? Theme.of(context).colorScheme.primaryContainer
-                            : null,
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            child: Icon(
-                              shared
-                                  ? Icons.groups_2_outlined
-                                  : option['category_code'] == 'bike'
-                                  ? Icons.two_wheeler
-                                  : option['category_code'] == 'auto' ||
-                                        option['category_code'] ==
-                                            'autorickshaw'
-                                  ? Icons.electric_rickshaw
-                                  : option['category_code'] == 'suv'
-                                  ? Icons.airport_shuttle_outlined
-                                  : Icons.local_taxi_outlined,
-                            ),
-                          ),
-                          title: Text(option['category_name'].toString()),
-                          subtitle: Text(
-                            detail,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          trailing: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                fareLabel,
-                                style: Theme.of(context).textTheme.titleMedium,
+                    ..._serviceQuotes.where((item) => item['quote'] is Map).map(
+                      (option) {
+                        final quoteValue = option['quote'];
+                        final quote = quoteValue is Map
+                            ? Map<String, dynamic>.from(quoteValue)
+                            : null;
+                        final isSelected =
+                            _categoryId ==
+                                (option['category_id'] as num).toInt() &&
+                            _rideMode == option['ride_mode'];
+                        final distance = (quote?['distance_m'] as num?)
+                            ?.toDouble();
+                        final duration = (quote?['duration_s'] as num?)
+                            ?.toInt();
+                        final shared = option['ride_mode'] == 'shared_auto';
+                        final fareLabel = quote == null
+                            ? ''
+                            : '₹' +
+                                  (quote['estimated_fare'] as num)
+                                      .toStringAsFixed(0);
+                        final detail = <String>[
+                          if (distance != null && duration != null)
+                            (distance / 1000).toStringAsFixed(1) +
+                                ' km · ' +
+                                (duration / 60).ceil().toString() +
+                                ' min',
+                          if (shared) 'Shared ride',
+                        ].join('\n');
+                        return Card(
+                          color: isSelected
+                              ? Theme.of(context).colorScheme.primaryContainer
+                              : null,
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              child: Icon(
+                                shared
+                                    ? Icons.groups_2_outlined
+                                    : option['category_code'] == 'bike'
+                                    ? Icons.two_wheeler
+                                    : option['category_code'] == 'auto' ||
+                                          option['category_code'] ==
+                                              'autorickshaw'
+                                    ? Icons.electric_rickshaw
+                                    : option['category_code'] == 'suv'
+                                    ? Icons.airport_shuttle_outlined
+                                    : Icons.local_taxi_outlined,
                               ),
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _selectServiceOption(option),
-                                child: Text(isSelected ? 'Selected' : 'Choose'),
+                            ),
+                            title: Text(option['category_name'].toString()),
+                            subtitle: Text(
+                              detail,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
                               ),
-                            ],
+                            ),
+                            trailing: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  fareLabel,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _selectServiceOption(option),
+                                  child: Text(
+                                    isSelected ? 'Selected' : 'Choose',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            onTap: _busy
+                                ? null
+                                : () => _selectServiceOption(option),
                           ),
-                          onTap: _busy
-                              ? null
-                              : () => _selectServiceOption(option),
-                        ),
-                      );
-                    }),
+                        );
+                      },
+                    ),
                     if (QuickRideAuth.currentUser == null)
                       FilledButton.icon(
                         onPressed: _busy ? null : _getQuote,
@@ -1070,6 +1185,17 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   ],
                   if (_quote != null) ...[
                     const SizedBox(height: 10),
+                    if (_rideMode == 'parcel')
+                      TextFormField(
+                        initialValue: _parcelDescription,
+                        maxLength: 160,
+                        decoration: const InputDecoration(
+                          labelText: 'Parcel contents and size',
+                          helperText:
+                              'Keep contact details and delivery codes private.',
+                        ),
+                        onChanged: (value) => _parcelDescription = value,
+                      ),
                     if (_rideMode == 'shared_auto') ...[
                       DropdownButtonFormField<int>(
                         initialValue: _passengerCount,
