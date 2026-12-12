@@ -52,7 +52,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   bool _offerRealtimeFailed = false;
   bool _offerRefreshInFlight = false;
   String? _streamUser;
-  String? _startupUser;
+  static String? _startupUser;
   late Stream<List<Map<String, dynamic>>> _profileStream;
   late Stream<List<Map<String, dynamic>>> _offerStream;
   late Stream<List<Map<String, dynamic>>> _chainOfferStream;

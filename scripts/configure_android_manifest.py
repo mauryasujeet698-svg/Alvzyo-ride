@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure Quick-Ride Android permissions and OAuth deep links."""
+"""Configure Alvzyo Ride Android permissions and OAuth deep links."""
 from __future__ import annotations
 
 import sys
@@ -42,7 +42,7 @@ def main() -> int:
         ])
 
     app_labels = {
-        "customer": "Alvzyo ride",
+        "customer": "Alvzyo Ride",
         "driver": "Alvzyo Driver",
         "admin": "Alvzyo Admin",
     }
@@ -68,7 +68,7 @@ def main() -> int:
     application = root.find("application")
     if application is None:
         raise SystemExit("Android application element not found")
-    application.set(f"{{{ANDROID_NS}}}label", app_labels.get(role, "Quick Ride"))
+    application.set(f"{{{ANDROID_NS}}}label", app_labels.get(role, "Alvzyo Ride"))
 
     # Use three distinct, original vector launcher marks. The vector drawable
     # works on Android 5.0+ and does not add raster assets to the APK.

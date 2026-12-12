@@ -64,7 +64,7 @@ class QuickRideNotifications {
       throw ArgumentError.value(
         appRole,
         'appRole',
-        'Unsupported Quick-Ride app role',
+        'Unsupported Alvzyo Ride app role',
       );
     }
     // Local inbox hydration is not required for app startup.
@@ -88,7 +88,7 @@ class QuickRideNotifications {
         senderId.isEmpty ||
         projectId.isEmpty) {
       debugPrint(
-        'Quick-Ride push notifications are not configured for this build.',
+        'Alvzyo Ride push notifications are not configured for this build.',
       );
       return false;
     }
@@ -144,7 +144,7 @@ class QuickRideNotifications {
       if (user != null) unawaited(_requestAndRegister());
       return true;
     } catch (error, stack) {
-      debugPrint('Quick-Ride push initialization failed: $error\n$stack');
+      debugPrint('Alvzyo Ride push initialization failed: $error\n$stack');
       return false;
     }
   }
@@ -250,7 +250,7 @@ class QuickRideNotifications {
     try {
       await requestPermission();
     } catch (error) {
-      debugPrint('Quick-Ride could not request push permission: $error');
+      debugPrint('Alvzyo Ride could not request push permission: $error');
     }
   }
 
@@ -271,7 +271,7 @@ class QuickRideNotifications {
       _currentFcmToken = registrationToken;
       await _saveToken(user.id, registrationToken);
     } catch (error) {
-      debugPrint('Quick-Ride could not register this device for push: $error');
+      debugPrint('Alvzyo Ride could not register this device for push: $error');
     }
   }
 
@@ -326,7 +326,7 @@ class QuickRideNotifications {
       await _messaging?.deleteToken();
       _currentFcmToken = null;
     } catch (error) {
-      debugPrint('Quick-Ride could not unregister this device: $error');
+      debugPrint('Alvzyo Ride could not unregister this device: $error');
     }
   }
 

@@ -14,9 +14,9 @@ class AdminNotificationCenterScreen extends StatefulWidget {
 
 class _AdminNotificationCenterScreenState
     extends State<AdminNotificationCenterScreen> {
-  final _title = TextEditingController(text: 'Quick Ride test notification');
+  final _title = TextEditingController(text: 'Alvzyo Ride test notification');
   final _body = TextEditingController(
-    text: 'This is a test notification from the Quick Ride Admin app.',
+    text: 'This is a test notification from the Alvzyo Admin app.',
   );
   final _userIds = TextEditingController();
   String _appRole = 'all';
@@ -156,11 +156,11 @@ class _AdminNotificationCenterScreenState
                     items: const [
                       DropdownMenuItem(
                         value: 'customer',
-                        child: Text('Quick Ride · Customer'),
+                        child: Text('Alvzyo Customer'),
                       ),
                       DropdownMenuItem(
                         value: 'driver',
-                        child: Text('Quick Ride Captain · Driver'),
+                        child: Text('Alvzyo Driver'),
                       ),
                       DropdownMenuItem(value: 'admin', child: Text('Admin')),
                       DropdownMenuItem(

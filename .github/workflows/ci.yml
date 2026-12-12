@@ -1,4 +1,4 @@
-name: Quick-Ride Flutter CI
+name: Alvzyo Ride Flutter CI
 on:
   pull_request:
     branches: [main]

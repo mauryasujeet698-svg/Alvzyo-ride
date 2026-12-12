@@ -290,7 +290,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       case 'details':
         final profile = await QuickRideBackend.client
             .from('profiles')
-            .select('full_name,phone_e164,avatar_url')
+            .select('full_name,phone_e164')
             .eq('id', user.id)
             .maybeSingle();
         final response = await QuickRideBackend.invoke(

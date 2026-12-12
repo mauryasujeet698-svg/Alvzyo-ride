@@ -70,7 +70,7 @@ class _QuickRideCustomerBootstrapState
       }
     } catch (error) {
       debugPrint(
-        'Quick-Ride Customer startup failed (' +
+        'Alvzyo Ride Customer startup failed (' +
             error.runtimeType.toString() +
             ').',
       );
@@ -151,7 +151,7 @@ class _QuickRideCustomerBootstrapState
   Widget build(BuildContext context) {
     if (!_ready) {
       return MaterialApp(
-        title: 'Quick Ride',
+        title: 'Alvzyo Ride',
         theme: QuickRideTheme.light(),
         darkTheme: QuickRideTheme.dark(),
         home: const Scaffold(
@@ -161,7 +161,7 @@ class _QuickRideCustomerBootstrapState
               children: [
                 CircularProgressIndicator(),
                 SizedBox(height: 14),
-                Text('Starting Quick Ride…'),
+                Text('Starting Alvzyo Ride…'),
               ],
             ),
           ),
@@ -302,7 +302,7 @@ class QuickRideCustomerApp extends StatelessWidget {
       valueListenable: QuickRideCustomerPreferences.locale,
       builder: (context, locale, __) => MaterialApp.router(
         scaffoldMessengerKey: messengerKey,
-        title: 'Quick Ride',
+        title: 'Alvzyo Ride',
         theme: QuickRideTheme.light(),
         darkTheme: QuickRideTheme.dark(),
         themeMode: themeMode,
