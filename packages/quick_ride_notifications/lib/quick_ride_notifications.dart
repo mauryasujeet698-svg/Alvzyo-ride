@@ -155,10 +155,14 @@ class QuickRideNotifications {
       _foregroundSubscription ??= FirebaseMessaging.onMessage.listen(
         _foregroundMessages.add,
       );
-      _initialMessage = await _messaging!.getInitialMessage().timeout(
-        const Duration(seconds: 4),
-        onTimeout: () => null,
-      );
+      try {
+        _initialMessage = await _messaging!.getInitialMessage().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => null,
+        );
+      } catch (error) {
+        debugPrint('Launch notification unavailable (${error.runtimeType}).');
+      }
 
       _authSubscription ??= QuickRideBackend.client.auth.onAuthStateChange
           .listen((state) {
@@ -177,8 +181,8 @@ class QuickRideNotifications {
       // Permission prompts and token registration must never block startup.
       if (user != null) unawaited(_requestAndRegister());
       return true;
-    } catch (error, stack) {
-      debugPrint('Alvzyo Ride push initialization failed: $error\n$stack');
+    } catch (error) {
+      debugPrint('Push initialization failed (${error.runtimeType}).');
       return false;
     }
   }

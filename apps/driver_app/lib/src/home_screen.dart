@@ -49,6 +49,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   bool _offerPollReady = false;
   Timer? _offerPollTimer;
+  Timer? _idleWarning;
+  String? _idleKey;
   bool _offerRealtimeFailed = false;
   bool _offerRefreshInFlight = false;
   String? _streamUser;
@@ -121,6 +123,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _otp.dispose();
     _locationSubscription?.cancel();
     _authSubscription?.cancel();
+    _idleWarning?.cancel();
     _offerPollTimer?.cancel();
     _lifecycle.dispose();
     super.dispose();
@@ -639,6 +642,42 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<void> _syncAvailabilityFromProfile(Map<String, dynamic> driver) async {
     final status = driver['availability_status']?.toString() ?? 'offline';
     final pincodeId = driver['active_pincode_id'];
+    final manual = DateTime.tryParse(driver['last_manual_activity'].toString());
+    final idleKey = '$status|$manual';
+    if (_idleKey != idleKey) {
+      _idleKey = idleKey;
+      _idleWarning?.cancel();
+      if (status == 'online' && manual != null) {
+        final warning = manual
+            .add(const Duration(minutes: 55))
+            .difference(DateTime.now());
+        _idleWarning = Timer(warning, () {
+          if (!mounted || !_online || _idleKey != idleKey) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('You’ll go offline soon due to inactivity.'),
+              action: SnackBarAction(
+                label: 'Stay online',
+                onPressed: () async {
+                  try {
+                    await QuickRideBackend.client.rpc(
+                      'record_driver_interaction',
+                    );
+                  } catch (_) {
+                    if (mounted)
+                      setState(
+                        () => _message =
+                            'Could not extend availability. Check your connection.',
+                      );
+                  }
+                },
+              ),
+              duration: const Duration(minutes: 1),
+            ),
+          );
+        });
+      }
+    }
     final shouldShareLocation = status == 'online' || status == 'busy';
     final key = '$status|$pincodeId';
     if (_syncingAvailability || _availabilitySyncKey == key) return;

@@ -37,6 +37,7 @@ class _CustomerRideTrackingScreenState
   DateTime _lastRouteFetchedAt = DateTime.fromMillisecondsSinceEpoch(0);
   String? _lastRouteStatus;
   LatLng? _lastRouteOrigin;
+  LatLng? _lastDestination;
   double? _routeDistanceMeters;
   double? _routeDurationSeconds;
   String? _error;
@@ -357,6 +358,10 @@ class _CustomerRideTrackingScreenState
     if (_routeRequestInFlight || pickup == null || destination == null) {
       return;
     }
+    if (_routePoints.isNotEmpty &&
+        pickup == _lastRouteOrigin &&
+        destination == _lastDestination)
+      return;
     final status = ride['status']?.toString() ?? '';
     final origin = pickup;
     final target = destination;
@@ -382,6 +387,7 @@ class _CustomerRideTrackingScreenState
       );
       if (!mounted) return;
       setState(() {
+        _lastDestination = destination;
         _routePoints = route.points;
         _routeDistanceMeters = route.distanceMeters;
         _routeDurationSeconds = route.durationSeconds;
@@ -638,10 +644,15 @@ class _CustomerRideTrackingScreenState
                           showUserLocation: false,
                           currentPosition: _position(location),
                           vehicleMarker: driver != null && location != null,
+                          vehicleIcon: _vehicleIcon(
+                            ride['vehicle_category'] ??
+                                driver?['vehicle_category'],
+                          ),
                           pickup: _position(ride['pickup']),
                           destination: _position(ride['destination']),
                           routePoints: _routePoints,
-                          followCurrentPosition: _active,
+                          followCurrentPosition:
+                              ride['status'] == 'in_progress',
                           fitRouteBottomInset: 70,
                           onMapCreated: (map) {
                             _mapController = map;
@@ -1297,4 +1308,13 @@ class _RouteDetail extends StatelessWidget {
       ),
     ],
   );
+}
+
+IconData _vehicleIcon(Object? category) {
+  final name = category.toString().toLowerCase();
+  if (name.contains('bike') || name.contains('motorcycle'))
+    return Icons.two_wheeler;
+  if (name.contains('auto') || name.contains('rickshaw'))
+    return Icons.electric_rickshaw;
+  return Icons.directions_car_filled_rounded;
 }

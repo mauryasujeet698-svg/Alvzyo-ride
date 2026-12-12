@@ -64,9 +64,7 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
 
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(
-        appRole: 'driver',
-      ).timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(appRole: 'driver');
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;

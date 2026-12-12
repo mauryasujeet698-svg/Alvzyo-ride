@@ -437,6 +437,7 @@ class QuickRideMapView extends StatefulWidget {
     this.followCurrentPosition = false,
     this.navigationCamera = false,
     this.vehicleMarker = false,
+    this.vehicleIcon = Icons.directions_car_filled_rounded,
     this.recenterSignal = 0,
     this.fitRouteBottomInset = 300,
     this.userAgentPackageName = 'com.alvzyo.ride.customer',
@@ -454,6 +455,7 @@ class QuickRideMapView extends StatefulWidget {
   final bool followCurrentPosition;
   final bool navigationCamera;
   final bool vehicleMarker;
+  final IconData vehicleIcon;
   final int recenterSignal;
   final double fitRouteBottomInset;
   final String userAgentPackageName;
@@ -532,11 +534,7 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
                   BoxShadow(color: Color(0x33000000), blurRadius: 6),
                 ],
               ),
-              child: const Icon(
-                Icons.directions_car_filled_rounded,
-                color: Colors.white,
-                size: 25,
-              ),
+              child: Icon(widget.vehicleIcon, color: Colors.white, size: 25),
             ),
           ),
         );

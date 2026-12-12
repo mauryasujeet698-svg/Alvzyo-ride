@@ -94,7 +94,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   }
 
   int _categoryEpoch = 0;
-  Future<void> _loadCategories() async {
+  Future<void> _loadCategories({bool autoQuote = true}) async {
     final epoch = ++_categoryEpoch;
     try {
       final pickupPincode = _pin.text.trim().isNotEmpty
@@ -124,6 +124,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           .eq('pincode', pickupPincode)
           .eq('is_active', true)
           .maybeSingle();
+      if (!mounted || epoch != _categoryEpoch) return;
       if (pincode == null) {
         if (!mounted) return;
         setState(() {
@@ -203,18 +204,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   ? null
                   : (categories.first['id'] as num).toInt())
             : (preferredCategory['id'] as num).toInt();
-        _serviceQuotes = categories
-            .map(
-              (category) => <String, dynamic>{
-                'category_id': category['id'],
-                'category_name': category['name'],
-                'category_code': category['code'],
-                'ride_mode': 'private',
-                'quote': null,
-                'quote_status': 'not_checked',
-              },
-            )
-            .toList(growable: false);
+        _serviceQuotes = [];
         _loadingCategories = false;
         _error = categories.isEmpty
             ? 'No vehicles with published fares are available for pickup pincode ' +
@@ -222,14 +212,15 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   '.'
             : null;
       });
-      if (QuickRideAuth.currentUser != null &&
+      if (autoQuote &&
+          QuickRideAuth.currentUser != null &&
           _pickup != null &&
           _destination != null &&
           categories.isNotEmpty) {
         unawaited(_getQuote());
       }
     } catch (error) {
-      if (mounted)
+      if (mounted && epoch == _categoryEpoch)
         setState(() {
           _categories = [];
           _serviceQuotes = [];
@@ -291,16 +282,21 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
   }
 
+  int _pointEpoch = 0;
   Future<void> _chooseLocationSuggestion(
     QuickRideSearchResult suggestion,
   ) async {
+    final epoch = ++_pointEpoch;
+    _locationSearchDebounce?.cancel();
+    ++_searchEpoch;
+    _searchingLocation = false;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       final place = await QuickRideMaps.retrieveSuggestion(suggestion);
-      if (!mounted) return;
+      if (!mounted || epoch != _pointEpoch) return;
       final point = RidePoint(
         longitude: place.point.longitude,
         latitude: place.point.latitude,
@@ -327,11 +323,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         await _loadCategories();
       }
       if (_pickup != null && _destination != null) {
-        await _refreshPreviewRoute();
+        unawaited(_refreshPreviewRoute());
         if (!_selectPickup &&
             QuickRideAuth.currentUser != null &&
             _categories.isNotEmpty) {
-          unawaited(_getQuote());
+          await _getQuote();
         }
       }
     } catch (_) {
@@ -344,20 +340,25 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
   }
 
+  int _previewEpoch = 0;
   Future<void> _refreshPreviewRoute() async {
+    final epoch = ++_previewEpoch;
     final pickup = _pickup;
     final destination = _destination;
     if (pickup == null || destination == null) {
-      if (mounted) setState(() => _previewRoutePoints = const []);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _previewRoutePoints = const []);
       return;
     }
-    if (mounted) setState(() => _loadingPreviewRoute = true);
+    if (mounted && epoch == _previewEpoch)
+      setState(() => _loadingPreviewRoute = true);
     try {
       final route = await QuickRideMaps.drivingRoute(
         origin: LatLng(pickup.latitude, pickup.longitude),
         destination: LatLng(destination.latitude, destination.longitude),
       );
-      if (mounted) setState(() => _previewRoutePoints = route.points);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _previewRoutePoints = route.points);
     } catch (error) {
       // A route-preview failure should not block quote/fare retrieval.
       debugPrint(
@@ -365,16 +366,19 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             error.runtimeType.toString() +
             ').',
       );
-      if (mounted) setState(() => _previewRoutePoints = const []);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _previewRoutePoints = const []);
     } finally {
-      if (mounted) setState(() => _loadingPreviewRoute = false);
+      if (mounted && epoch == _previewEpoch)
+        setState(() => _loadingPreviewRoute = false);
     }
   }
 
   Future<void> _tryCurrentLocation() async {
     try {
+      final epoch = _pointEpoch;
       final position = await QuickRideMaps.currentPosition();
-      if (!mounted) return;
+      if (!mounted || epoch != _pointEpoch || _editingLocation) return;
       await _setPoint(
         longitude: position.longitude,
         latitude: position.latitude,
@@ -405,8 +409,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       _error = null;
     });
     try {
+      final epoch = ++_pointEpoch;
       final address = await _reverseGeocode(longitude, latitude);
-      if (!mounted) return;
+      if (!mounted || epoch != _pointEpoch) return;
       final pincode = RegExp(
         r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
       ).firstMatch(address)?.group(0);
@@ -420,11 +425,13 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         if (pickup) {
           _pickup = point;
           _mapRecenterSignal += 1;
-          if (pincode != null) _pin.text = pincode;
+          _pin.text = pincode ?? '';
         } else {
           _destination = point;
         }
         _quote = null;
+        _serviceQuotes = [];
+        _booking = null;
       });
       if (pickup) unawaited(_loadCategories());
       if (_pickup != null && _destination != null)
@@ -532,7 +539,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
     if (_categories.isEmpty) {
-      await _loadCategories();
+      await _loadCategories(autoQuote: false);
+      if (!mounted) return;
     }
     if (_categories.isEmpty) {
       setState(
@@ -545,7 +553,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     await _run(() async {
       final results = <Map<String, dynamic>>[];
       final failures = <String>[];
-      for (final category in _categories) {
+      final epoch = _pointEpoch;
+      final categories = [..._categories];
+      Future<void> fetchCategory(Map<String, dynamic> category) async {
         final id = (category['id'] as num).toInt();
         final name = category['name'].toString();
         final code = category['code'].toString().toLowerCase().replaceAll(
@@ -629,7 +639,25 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           });
         }
       }
-      if (!mounted) return;
+
+      for (var i = 0; i < categories.length; i += 3) {
+        if (!mounted || epoch != _pointEpoch) return;
+        await Future.wait(categories.skip(i).take(3).map(fetchCategory));
+      }
+      if (!mounted || epoch != _pointEpoch) return;
+      final order = {
+        for (var i = 0; i < categories.length; i++) categories[i]['id']: i,
+      };
+      results.sort((a, b) {
+        final byCategory = order[a['category_id']]!.compareTo(
+          order[b['category_id']]!,
+        );
+        if (byCategory != 0) return byCategory;
+        const modes = ['private', 'shared_auto', 'parcel'];
+        return modes
+            .indexOf(a['ride_mode'])
+            .compareTo(modes.indexOf(b['ride_mode']));
+      });
       setState(() {
         _serviceQuotes = results.where((item) => item['quote'] is Map).toList();
         final selected =

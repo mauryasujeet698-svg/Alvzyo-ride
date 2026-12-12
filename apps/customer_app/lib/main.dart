@@ -81,9 +81,7 @@ class _QuickRideCustomerBootstrapState
 
   Future<void> _initializePushNotifications() async {
     try {
-      await QuickRideNotifications.initialize(
-        appRole: 'customer',
-      ).timeout(const Duration(seconds: 8));
+      await QuickRideNotifications.initialize(appRole: 'customer');
       if (!QuickRideBackend.isInitialized) return;
       QuickRideAuth.beforeSignOutCleanup =
           QuickRideNotifications.unregisterCurrentDevice;
