@@ -996,23 +996,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                       final distance = (quote?['distance_m'] as num?)
                           ?.toDouble();
                       final duration = (quote?['duration_s'] as num?)?.toInt();
-                      final availability = quote?['availability'] is Map
-                          ? Map<String, dynamic>.from(
-                              quote!['availability'] as Map,
-                            )
-                          : null;
-                      final nearbyCount =
-                          (availability?['available_count'] as num?)?.toInt();
                       final shared = option['ride_mode'] == 'shared_auto';
-                      final statusLabel = quote == null
-                          ? (QuickRideAuth.currentUser == null
-                                ? 'Sign in to check fare and drivers'
-                                : 'Fare not configured yet')
-                          : nearbyCount == 0
-                          ? 'No vehicle found · Select and search again'
-                          : nearbyCount == null
-                          ? 'Driver availability not confirmed'
-                          : nearbyCount.toString() + ' nearby driver(s)';
                       final fareLabel = quote == null
                           ? 'Fare pending'
                           : '₹' +
@@ -1025,7 +1009,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               (duration / 60).ceil().toString() +
                               ' min',
                         if (shared) 'Shared ride',
-                        statusLabel,
                       ].join('\n');
                       return Card(
                         color: isSelected
@@ -1053,11 +1036,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: quote != null && nearbyCount == 0
-                                  ? Theme.of(context).colorScheme.error
-                                  : Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
                           ),
                           trailing: Column(

@@ -351,36 +351,15 @@ class _CustomerRideTrackingScreenState
       return;
     }
     final status = ride['status']?.toString() ?? '';
-    if (driverLocation == null ||
-        !const {
-          'accepted',
-          'driver_arriving',
-          'arrived',
-          'in_progress',
-        }.contains(status)) {
-      if (_routePoints.isNotEmpty ||
-          _routeDistanceMeters != null ||
-          _routeDurationSeconds != null) {
-        if (mounted) {
-          setState(() {
-            _routePoints = [];
-            _routeDistanceMeters = null;
-            _routeDurationSeconds = null;
-          });
-        }
-      }
-      return;
-    }
-
-    final origin = driverLocation;
-    final target = status == 'in_progress' ? destination : pickup;
+    final origin = pickup;
+    final target = destination;
     final now = DateTime.now();
     final statusChanged = status != _lastRouteStatus;
     final originMoved =
         _lastRouteOrigin == null ||
         _distanceMeters(_lastRouteOrigin!, origin) >= 150;
     final intervalElapsed =
-        now.difference(_lastRouteFetchedAt) >= const Duration(seconds: 30);
+        _routePoints.isEmpty && now.difference(_lastRouteFetchedAt) >= const Duration(seconds: 30);
     if (!statusChanged && !originMoved && !intervalElapsed) return;
 
     _routeRequestInFlight = true;
