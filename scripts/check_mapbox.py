@@ -24,11 +24,16 @@ def check(path, name):
             if not valid:
                 raise ValueError()
     except urllib.error.HTTPError as error:
-        raise SystemExit(f"Mapbox {name} failed with HTTP {error.code}") from None
+        print(f"Mapbox {name} failed with HTTP {error.code}")
+        return False
     except Exception:
-        raise SystemExit(f"Mapbox {name} failed validation") from None
+        print(f"Mapbox {name} failed validation")
+        return False
     print(f"Mapbox {name} verified")
+    return True
 
 
-check("styles/v1/mapbox/streets-v12/tiles/256/12/2967/1730?", "tiles")
-check("directions/v5/mapbox/driving/80.946,26.846;81.004,26.856?overview=full&geometries=geojson&", "directions")
+tiles = check("styles/v1/mapbox/streets-v12/tiles/256/12/2967/1730?", "tiles")
+directions = check("directions/v5/mapbox/driving/80.946,26.846;81.004,26.856?overview=full&geometries=geojson&", "directions")
+if not (tiles and directions):
+    raise SystemExit(1)

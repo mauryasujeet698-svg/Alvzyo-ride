@@ -8,15 +8,19 @@ on:
 permissions:
   contents: read
 jobs:
-  flutter:
+  mapbox:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Verify public Mapbox tiles and directions
-        if: github.event_name == 'workflow_dispatch'
         env:
           MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
         run: python3 scripts/check_mapbox.py
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
