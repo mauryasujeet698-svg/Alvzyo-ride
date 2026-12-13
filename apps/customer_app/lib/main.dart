@@ -233,6 +233,7 @@ class QuickRideCustomerApp extends StatelessWidget {
               latitude: latitude.toDouble(),
               address: address,
               pincode: data['pincode']?.toString(),
+              fixTime: data['fixTime'] as DateTime?,
             );
           }
 

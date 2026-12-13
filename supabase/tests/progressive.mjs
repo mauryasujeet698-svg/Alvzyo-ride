@@ -3,13 +3,15 @@ import {readFileSync} from 'node:fs'
 export async function progressive(db,paths){
 await db.exec(`
 reset role;
-alter table rides add column ride_mode text default 'private', add column passenger_count int default 1,
+alter table rides add column cancelled_at timestamptz,add column cancellation_reason text,add column ride_mode text default 'private', add column passenger_count int default 1,
  add column started_at timestamptz, add column actual_distance_m int, add column actual_duration_s int,
  add column final_fare numeric, add column final_fare_breakdown jsonb;
 alter table driver_profiles add column vehicle_registration text, add column vehicle_make text, add column vehicle_model text, add column vehicle_color text, add primary key(user_id);
 alter table driver_locations add column heading_degrees numeric, add column speed_mps numeric, add column updated_at timestamptz,add primary key(driver_id);
 alter table ride_chain_offers add column current_ride_id uuid,add column responded_at timestamptz;
 create table ride_location_points(ride_id uuid,driver_id uuid,location extensions.geography, accuracy_m numeric, recorded_at timestamptz,heading_degrees numeric,speed_mps numeric);
+create table ride_commissions(ride_id uuid unique,driver_id uuid,pincode_id bigint,commercial_config_id bigint,business_model_snapshot text,commission_percent_snapshot numeric,fare_amount numeric,commission_amount numeric,currency text);
+create table ledger_entries(owner_user_id uuid,ride_id uuid,entry_type text,direction text,amount numeric,currency text,status text,idempotency_key text unique,description text);
 create function finish_ride(uuid,uuid,numeric) returns jsonb language sql as $$update public.rides set status='completed',final_fare=$3 where id=$1 returning '{}'::jsonb$$;
 update service_area_pincodes set is_active=true,archived_at=null;
 `)
@@ -80,16 +82,16 @@ begin
  perform record_driver_ride_location(d,77.01,28,5,1,0);
  begin
    perform finish_ride_from_track(r,d);
-   raise exception 'Missing approval guard';
- exception when others then if sqlerrm not like 'Customer must confirm%' then raise;end if;end;
- perform authorize_early_stop(r,'stop_here');
+   raise exception 'Missing driver confirmation guard';
+ exception when others then if sqlerrm not like 'EARLY_CONFIRMATION_REQUIRED' then raise;end if;end;
+
  update ride_location_points set location='POINT(78 28)' where ride_id=r and recorded_at<now();
  begin
-   perform finish_ride_from_track(r,d);
+   perform confirm_short_trip(r,d,'Route blocked');
    raise exception 'Missed GPS anomaly';
  exception when others then if sqlerrm not like 'Insufficient reliable%' then raise;end if;end;
  update ride_location_points set location='POINT(77.002 28)' where ride_id=r and recorded_at<now();
- result:=finish_ride_from_track(r,d);
+ result:=confirm_short_trip(r,d,'Passenger requested stop');
  assert result->>'fare_calculation_source'='early_gps_track';
  assert (select final_fare between 29 and 31 from rides where id=r);
  assert finish_ride_from_track(r,d)->>'duplicate'='true';
@@ -99,6 +101,38 @@ begin
  insert into ride_location_points(ride_id,driver_id,location,accuracy_m,recorded_at)
  values(r,d,'POINT(77.002 28)',5,now()-interval '50 seconds'),(r,d,'POINT(77.01 28)',5,now());
  assert finish_ride_from_track(r,d)->>'fare_calculation_source'='gps_track';
+ assert not has_function_privilege('authenticated','public.confirm_short_trip(uuid,uuid,text)','execute');
+ r:=gen_random_uuid();
+ insert into rides(id,status,customer_id,driver_id,started_at,estimated_fare,destination_location,fare_config_snapshot,estimated_distance_m)
+ values(r,'in_progress',a,d,now()-interval '100 seconds',150,'POINT(77.1 28)','{"base_fare":20,"per_km_rate":10,"minimum_fare":25}',10000);
+ insert into ride_location_points(ride_id,driver_id,location,accuracy_m,recorded_at)
+ values(r,d,'POINT(77.002 28)',5,now()-interval '50 seconds'),(r,d,'POINT(77.01 28)',5,now());
+ begin
+ perform customer_cancel_ride(a,r,'Waiting too long for a driver');
+ raise exception 'Rejected reason accepted';
+ exception when others then if sqlerrm not like 'Select an active%' then raise; end if; end;
+ insert into service_area_commercial_configs(id,commission_percent) values (9999,10);
+ update rides set commercial_config_id=9999 where id=r;
+ result:=customer_cancel_ride(a,r,'Safety concern');
+ assert (select count(*)=1 from ledger_entries where ride_id=r and amount between 2.9 and 3.1);
+ assert not can_end_early(r);
+ assert (result->>'final_fare')::numeric between 29 and 31;
+ assert (select status='cancelled' and cancelled_at is not null and actual_distance_m>900 from rides where id=r);
+ assert exists(select 1 from ride_events where ride_id=r and previous_status='in_progress' and actor_user_id=a);
+ begin
+ perform confirm_short_trip(r,d,'Vehicle issue');
+ raise exception 'Completion after cancellation';
+ exception when others then if sqlerrm not like 'Ride is not in progress%' then raise; end if; end;
+ r:=gen_random_uuid();
+ insert into rides(id,status,customer_id,driver_id,started_at,estimated_fare,destination_location)
+ values(r,'in_progress',a,d,now()-interval '10 seconds',150,'POINT(77.1 28)');
+ result:=customer_cancel_ride(a,r,'Emergency');
+ assert (result->>'needs_review')::boolean and result->>'final_fare' is null;
+ assert not has_function_privilege('anon','public.admin_trip_stops()','execute');
+ perform set_config('test.uid',d::text,true);
+ assert not exists(select 1 from admin_trip_stops());
+ perform set_config('test.uid',a::text,true);
+ assert exists(select 1 from admin_trip_stops());
  assert not has_function_privilege('authenticated','public.review_driver_change(uuid,uuid,text)','execute');
  assert not has_function_privilege('authenticated','public.offer_pickup(uuid,uuid)','execute');
 end $$;

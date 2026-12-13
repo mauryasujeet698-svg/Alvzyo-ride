@@ -22,6 +22,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   final _speech = stt.SpeechToText();
   Timer? _searchDebounce;
   StreamSubscription<dynamic>? _authSubscription;
+  late final AppLifecycleListener _lifecycle;
+  bool _devicePickup = true;
+  DateTime? _fixTime;
   LatLng? _currentPosition;
   QuickRidePlace? _pickup;
   QuickRidePlace? _destination;
@@ -38,6 +41,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            _devicePickup &&
+            !_loadingLocation &&
+            !_selectingPickup)
+          unawaited(_detectCurrentLocation(fresh: true));
+      },
+    );
     QuickRideCustomerPreferences.recentPlaces.addListener(_recentsChanged);
     _recovery = NetworkRecovery(() {
       if (!mounted) return;
@@ -62,6 +75,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _lifecycle.dispose();
     _authSubscription?.cancel();
     _recovery.dispose();
     QuickRideCustomerPreferences.recentPlaces.removeListener(_recentsChanged);
@@ -102,6 +116,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   int _pickupEpoch = 0, _routeEpoch = 0;
   void _recentsChanged() => setState(() {});
   void _manualPickup() {
+    _devicePickup = false;
+    _currentPosition = null;
+    _fixTime = null;
     ++_pickupEpoch;
     _failedAddress = _loadingLocation = false;
   }
@@ -109,6 +126,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   Future<void> _detectCurrentLocation({bool fresh = false}) async {
     final epoch = ++_pickupEpoch;
     setState(() {
+      if (_devicePickup) {
+        _fixTime = null;
+        _pickup = null;
+        _currentPosition = null;
+        ++_routeEpoch;
+        _route = null;
+        _loadingRoute = false;
+      }
       _loadingLocation = true;
       _failedAddress = false;
       if (_selectingPickup) {
@@ -124,6 +149,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted || epoch != _pickupEpoch) return;
       final point = LatLng(position.latitude, position.longitude);
       setState(() {
+        _devicePickup = true;
+        _fixTime = position.timestamp;
         _currentPosition = point;
         _mapRecenterSignal++;
         _pickup = QuickRidePlace(
@@ -357,6 +384,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       '/book',
       extra: {
         'pickup': {
+          'fixTime': _fixTime,
           'longitude': pickup.point.longitude,
           'latitude': pickup.point.latitude,
           'address': pickup.address,

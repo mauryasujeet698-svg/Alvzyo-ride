@@ -15,11 +15,13 @@ class RidePoint {
     required this.latitude,
     required this.address,
     this.pincode,
+    this.fixTime,
   });
   final double longitude;
   final double latitude;
   final String address;
   final String? pincode;
+  final DateTime? fixTime;
 
   Map<String, dynamic> toJson() => {
     'longitude': longitude,
@@ -75,6 +77,16 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            !_editingLocation &&
+            _booking == null &&
+            (_pickup == null || _pickup?.fixTime != null))
+          unawaited(_tryCurrentLocation(fresh: true));
+      },
+    );
     _recovery = NetworkRecovery(_recover);
     _pickup = widget.initialPickup;
     _destination = widget.initialDestination;
@@ -92,6 +104,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _recovery.dispose();
     _pin.dispose();
     _locationSearch.dispose();
@@ -99,6 +112,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     super.dispose();
   }
 
+  late final AppLifecycleListener _lifecycle;
+  bool _gpsInvalid = false;
   late final NetworkRecovery _recovery;
   bool _failedCategories = false,
       _failedQuotes = false,
@@ -449,6 +464,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     ++_searchEpoch;
     setState(() {
       _locating = true;
+      _gpsInvalid = _pickup?.fixTime != null;
       _editingLocation = false;
       _failedFix = null;
       _error = null;
@@ -459,6 +475,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       await _setPoint(
         longitude: position.longitude,
         latitude: position.latitude,
+        fixTime: position.timestamp,
         pickup: true,
         moveCamera: true,
       );
@@ -483,6 +500,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     required double latitude,
     required bool pickup,
     bool moveCamera = false,
+    DateTime? fixTime,
   }) async {
     if (longitude < 68 || longitude > 98 || latitude < 6 || latitude > 38) {
       setState(() => _error = 'Choose a location inside India.');
@@ -499,7 +517,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         ++_categoryEpoch;
         _mapController?.moveTo(LatLng(latitude, longitude), zoom: 15);
         setState(() {
+          _gpsInvalid = false;
           _pickup = RidePoint(
+            fixTime: fixTime ?? _pickup?.fixTime,
             longitude: longitude,
             latitude: latitude,
             address: 'Current location',
@@ -524,6 +544,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         longitude: longitude,
         latitude: latitude,
         address: address,
+        fixTime: moveCamera ? fixTime ?? _pickup?.fixTime : null,
         pincode: pincode,
       );
       setState(() {
@@ -846,6 +867,19 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       setState(() => _error = 'Describe the parcel before booking.');
       return;
     }
+    if (_locating || _busy) return;
+    final fixTime = _pickup?.fixTime;
+    if (fixTime != null &&
+        _pendingBookingKey == null &&
+        (_gpsInvalid ||
+            DateTime.now().difference(fixTime) > const Duration(minutes: 1))) {
+      await _tryCurrentLocation(fresh: true);
+      if (mounted && !_gpsInvalid && _error == null)
+        setState(
+          () => _error = 'Pickup refreshed. Review your fare before booking.',
+        );
+      return;
+    }
     if (_quote == null) {
       setState(() => _error = 'Search again to get a fare before booking.');
       return;
@@ -1051,7 +1085,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                           ? null
                           : LatLng(_pickup!.latitude, _pickup!.longitude),
                       recenterSignal: _mapRecenterSignal,
-                      currentPosition: _pickup == null
+                      currentPosition: _gpsInvalid || _pickup?.fixTime == null
                           ? null
                           : LatLng(_pickup!.latitude, _pickup!.longitude),
                       pickup: _pickup == null

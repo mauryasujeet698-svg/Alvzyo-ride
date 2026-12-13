@@ -1,3 +1,4 @@
+import 'driver_strings.dart';
 import 'driver_location.dart';
 import 'driver_theme.dart';
 import 'dart:async';
@@ -81,6 +82,37 @@ class _DriverRideNavigationScreenState
       throw StateError('$label coordinates are invalid.');
     }
     return LatLng(latitude.toDouble(), longitude.toDouble());
+  }
+
+  Future<void> _openExternalMaps() async {
+    try {
+      final data = await QuickRideBackend.client.rpc(
+        'get_driver_ride_navigation',
+        params: {'p_ride_id': widget.rideId},
+      );
+      final ride = data['ride'];
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (ride['status'] != _status) throw StateError('Ride changed');
+      final point = _readPoint(
+        ride[_navigatingToDestination ? 'destination' : 'pickup'],
+        'Navigation',
+      );
+      if (await launchUrl(
+        directionsUri(point),
+        mode: LaunchMode.externalApplication,
+      ))
+        return;
+    } catch (_) {
+      /* Keep in-app navigation available. */
+    }
+    if (mounted)
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Cannot open external maps. Check the ride status or use in-app navigation.',
+          ),
+        ),
+      );
   }
 
   Future<void> _prepareNavigation() async {
@@ -406,8 +438,22 @@ class _DriverRideNavigationScreenState
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: _finishing ? null : _finishNavigation,
         ),
-        title: Text(_arrived ? 'Route destination reached' : targetLabel),
+        title: Text(
+          _arrived ? 'Route destination reached' : context.tr(targetLabel),
+        ),
         actions: [
+          if (target != null && !_arrived)
+            PopupMenuButton<bool>(
+              tooltip: '${context.tr(targetLabel)} · Google Maps',
+              icon: const Icon(Icons.directions_outlined),
+              onSelected: (_) => _openExternalMaps(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: true,
+                  child: Text('${context.tr(targetLabel)} · Google Maps'),
+                ),
+              ],
+            ),
           IconButton(
             tooltip: _voiceGuidanceEnabled
                 ? 'Turn off voice guidance'
@@ -555,13 +601,13 @@ class _DriverRideNavigationScreenState
             OutlinedButton.icon(
               onPressed: _callCustomer,
               icon: const Icon(Icons.call_outlined),
-              label: const Text('Call customer'),
+              label: Text(context.tr('Call customer')),
             ),
           ],
           OutlinedButton.icon(
             onPressed: _finishing ? null : _finishNavigation,
             icon: const Icon(Icons.arrow_back_rounded),
-            label: const Text('Return to ride controls'),
+            label: Text(context.tr('Return to ride controls')),
           ),
         ],
       ),
@@ -607,14 +653,14 @@ class _DriverRideNavigationScreenState
               OutlinedButton.icon(
                 onPressed: _callCustomer,
                 icon: const Icon(Icons.call_outlined),
-                label: const Text('Call customer'),
+                label: Text(context.tr('Call customer')),
               ),
             ],
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed: _finishing ? null : _finishNavigation,
               icon: const Icon(Icons.arrow_back),
-              label: const Text('Return to ride controls'),
+              label: Text(context.tr('Return to ride controls')),
             ),
           ],
         ),
@@ -645,3 +691,10 @@ class _DriverRideNavigationScreenState
     ),
   );
 }
+
+Uri directionsUri(LatLng target) => Uri.https('www.google.com', '/maps/dir/', {
+  'api': '1',
+  'destination': '${target.latitude},${target.longitude}',
+  'travelmode': 'driving',
+  'dir_action': 'navigate',
+});

@@ -74,4 +74,34 @@ $function$
  assert.deepEqual((await admin.query('select status from ride_offers where ride_id=$1 order by status',[ride])).rows.map(r=>r.status),['accepted','withdrawn'])
  }
  console.log('9 concurrent acceptance races passed')
+ if(process.argv[4]){
+  // Exercise real row locks. Distances and final posting are isolated stubs.
+  await admin.query(readFileSync(new URL('./progressive.mjs',import.meta.url),'utf8').split('await db.exec(`')[1].split('`)')[0])
+  await admin.query(`
+    alter table rides add column customer_id uuid, add column destination_location extensions.geography,
+      add column estimated_fare numeric,add column estimated_duration_s int,add column fare_config_snapshot jsonb,
+      add column fare_breakdown jsonb,add column currency text;
+    alter table service_area_commercial_configs add column commission_percent numeric;
+    create function extensions.st_distance(text,text) returns numeric language sql as 'select 200';
+    create function authorize_early_stop(uuid,text) returns void language sql as 'select';
+  `)
+  await admin.query(readFileSync(process.argv[4],'utf8'))
+  for(let i=0;i<6;i++){
+    const ride=uuid(),driver=uuid(),customer=uuid()
+    await admin.query(`insert into rides(id,driver_id,customer_id,status,started_at,estimated_fare,fare_config_snapshot) values($1,$2,$3,'in_progress',now()-interval '60 seconds',100,'{"base_fare":20,"per_km_rate":10}')`,[ride,driver,customer])
+    await admin.query("insert into driver_locations(driver_id,location,accuracy_m,recorded_at) values($1,'fix',5,now())",[driver])
+    await admin.query("insert into ride_location_points(ride_id,driver_id,location,accuracy_m,recorded_at) values($1,$2,'origin',5,now()-interval '30 seconds'),($1,$2,'fix',5,now())",[ride,driver])
+    await admin.query('begin')
+    await admin.query('select id from rides where id=$1 for update',[ride])
+    const attempts=Promise.allSettled([a.query("select customer_cancel_ride($1,$2,'Emergency')",[customer,ride]),b.query('select finish_ride_from_track($1,$2)',[ride,driver])])
+    await new Promise(resolve=>setTimeout(resolve,80))
+    const count=await admin.query("select count(*) from pg_stat_activity where wait_event_type='Lock' and datname=current_database()")
+    await admin.query('commit')
+    const outcomes=await attempts
+    assert.equal(count.rows[0].count,'2')
+    assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1,JSON.stringify(outcomes))
+    assert.equal((await admin.query("select count(*) from rides where id=$1 and status in ('completed','cancelled') and final_fare=24",[ride])).rows[0].count,'1')
+  }
+  console.log('6 concurrent completion vs cancellation races passed')
+ }
 }finally{await Promise.all([admin,a,b].map(c=>c.end()))}

@@ -1,3 +1,5 @@
+import 'driver_strings.dart';
+import 'ride_details.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
@@ -448,13 +450,18 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             final id = row['id'].toString();
             return Card(
               child: ListTile(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => RideDetails(rideId: id)),
+                ),
                 leading: const Icon(Icons.route_outlined),
                 title: Text(
                   'Ride ' + id.substring(0, id.length < 8 ? id.length : 8),
                 ),
                 subtitle: Text(row['status'].toString().replaceAll('_', ' ')),
                 trailing: Text(
-                  _money(row['final_fare'] ?? row['estimated_fare']),
+                  row['status'] == 'cancelled' && row['final_fare'] == null
+                      ? '—'
+                      : _money(row['final_fare'] ?? row['estimated_fare']),
                 ),
               ),
             );
@@ -538,7 +545,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ('Vehicle colour', row['vehicle_color']),
                 ])
                   ListTile(
-                    title: Text(label),
+                    title: Text(context.tr(label)),
                     subtitle: Text(
                       detail?.toString().trim().isNotEmpty == true
                           ? detail.toString()
@@ -562,6 +569,20 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 ),
                 title: Text(data['nickname'] ?? name),
                 subtitle: Text(user?.email ?? 'Driver partner'),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.share_outlined),
+                title: Text(context.tr('Share App')),
+                onTap: () => shareDriver(context),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.system_update_outlined),
+                title: Text(context.tr('App Updates')),
+                onTap: () => context.push('/section/updates'),
               ),
             ),
             for (final (icon, title, description, route) in [
@@ -605,7 +626,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ),
                   leading: CircleAvatar(child: Icon(icon)),
                   title: Text(
-                    title,
+                    context.tr(title),
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   subtitle: Text(description),
@@ -670,7 +691,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text(
-                            'Unable to open the file. Check your connection and retry.',
+                            'Unable to open the file. Check your connection and pull down to retry.',
                           ),
                         ),
                       );
@@ -700,7 +721,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 ),
               ),
               ListTile(
-                title: const Text('Recent rides'),
+                onTap: () => context.go('/section/rides'),
+                title: Text(context.tr('Recent rides')),
                 trailing: Text(
                   (data['recent_window_ride_count'] ?? 0).toString(),
                 ),
@@ -714,17 +736,21 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
   }
 
   Widget _settingsContent() => ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.all(18),
     children: [
-      Text('App preferences', style: Theme.of(context).textTheme.titleLarge),
+      Text(
+        context.tr('App preferences'),
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
       const SizedBox(height: 10),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: DropdownButtonFormField<ThemeMode>(
             initialValue: _themeMode,
-            decoration: const InputDecoration(
-              labelText: 'App theme',
+            decoration: InputDecoration(
+              labelText: context.tr('App theme'),
               border: InputBorder.none,
             ),
             items: const [
@@ -749,8 +775,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           padding: const EdgeInsets.all(14),
           child: DropdownButtonFormField<String>(
             initialValue: DriverThemeController.language.value,
-            decoration: const InputDecoration(
-              labelText: 'Navigation language',
+            decoration: InputDecoration(
+              labelText: context.tr('Language'),
               border: InputBorder.none,
             ),
             items: const [
@@ -763,13 +789,16 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           ),
         ),
       ),
-      Text('Permissions', style: Theme.of(context).textTheme.titleLarge),
+      Text(
+        context.tr('Permissions'),
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
       Card(
         child: Column(
           children: [
             ListTile(
               leading: const Icon(Icons.notifications_active_outlined),
-              title: const Text('Push notifications'),
+              title: Text(context.tr('Push notifications')),
               subtitle: ValueListenableBuilder(
                 valueListenable: QuickRideNotifications.registration,
                 builder: (_, value, _) => Text('$_notificationStatus · $value'),
@@ -782,22 +811,18 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     )
                   : TextButton(
                       onPressed: _enableNotifications,
-                      child: const Text('Enable'),
+                      child: Text(context.tr('Enable')),
                     ),
             ),
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.location_on_outlined),
-              title: const Text('Location and GPS'),
+              title: Text(context.tr('Location and GPS')),
               subtitle: Text(_locationStatus),
-              trailing: TextButton(
-                onPressed: _refreshPermissionStatus,
-                child: const Text('Refresh'),
-              ),
             ),
             ListTile(
               leading: const Icon(Icons.settings_applications_outlined),
-              title: const Text('Open device app settings'),
+              title: Text(context.tr('Open device app settings')),
               onTap: _openAppSettings,
             ),
             ListTile(
@@ -847,7 +872,10 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         ),
       ),
       const SizedBox(height: 18),
-      Text('Information', style: Theme.of(context).textTheme.titleLarge),
+      Text(
+        context.tr('Information'),
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
       for (final (icon, label, route) in [
         (Icons.privacy_tip_outlined, 'Privacy policy', 'privacy'),
         (Icons.article_outlined, 'Terms and conditions', 'terms'),
@@ -858,7 +886,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         Card(
           child: ListTile(
             leading: Icon(icon),
-            title: Text(label),
+            title: Text(context.tr(label)),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push('/section/$route'),
           ),
@@ -866,7 +894,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       Card(
         child: ListTile(
           leading: const Icon(Icons.share_outlined),
-          title: const Text('Share App'),
+          title: Text(context.tr('Share App')),
           onTap: () => shareDriver(context),
         ),
       ),
@@ -901,134 +929,152 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     };
     return Scaffold(
       bottomNavigationBar: DriverBottomNavigationBar(currentIndex: selectedTab),
-      appBar: AppBar(
-        title: Text(page.title),
-        actions: [
-          if (signedIn && needsData)
-            IconButton(
-              tooltip: 'Refresh',
-              icon: const Icon(Icons.refresh),
-              onPressed: () => setState(() => _data = _load()),
-            ),
-        ],
-      ),
+      appBar: AppBar(title: Text(context.tr(page.title))),
       body: widget.section == 'notifications'
           ? (signedIn
                 ? DriverHistory(key: ValueKey(_account))
                 : const Center(child: Text('Sign in to view notifications.')))
-          : widget.section == 'settings'
-          ? _settingsContent()
-          : ListView(
-              padding: const EdgeInsets.all(18),
-              children: [
-                if (widget.section != 'profile') ...[
-                  Text(
-                    page.intro,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                if (needsData && signedIn)
-                  FutureBuilder<dynamic>(
-                    future: _data,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(20),
-                            child: CircularProgressIndicator(),
+          : RefreshIndicator(
+              notificationPredicate: (notification) =>
+                  notification.depth == 0 &&
+                  (widget.section == 'settings' || (signedIn && needsData)),
+              onRefresh: () async {
+                if (widget.section == 'settings') {
+                  await _refreshPermissionStatus();
+                  return;
+                }
+                setState(() => _data = _load());
+                try {
+                  await _data;
+                } catch (_) {
+                  /* FutureBuilder presents the error. */
+                }
+              },
+              child: widget.section == 'settings'
+                  ? _settingsContent()
+                  : ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(18),
+                      children: [
+                        if (widget.section != 'profile') ...[
+                          Text(
+                            context.tr(page.intro),
+                            style: Theme.of(context).textTheme.titleMedium,
                           ),
-                        );
-                      }
-                      if (snapshot.hasError) {
-                        if (widget.section == 'profile')
-                          return _liveContent(null);
-                        return Card(
-                          child: ListTile(
-                            dense: true,
-                            leading: Icon(
-                              Icons.cloud_off_outlined,
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                            title: const Text(
-                              'This section could not be loaded',
-                            ),
-                            subtitle: const Text(
-                              'Your other app sections are still available. Check your connection and retry.',
-                            ),
-                            trailing: IconButton(
-                              tooltip: 'Retry',
-                              onPressed: () => setState(() => _data = _load()),
-                              icon: const Icon(Icons.refresh_rounded),
-                            ),
-                          ),
-                        );
-                      }
-                      return _liveContent(snapshot.data);
-                    },
-                  )
-                else if (needsData)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        'Preview mode · Sign in to view your private ' +
-                            page.title.toLowerCase() +
-                            ' information.',
-                      ),
-                    ),
-                  ),
-                if (!needsData ||
-                    !signedIn ||
-                    widget.section == 'settings' ||
-                    widget.section == 'support' ||
-                    widget.section == 'privacy' ||
-                    widget.section == 'about') ...[
-                  ...page.details.map(
-                    (detail) => Padding(
-                      padding: const EdgeInsets.only(bottom: 13),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (widget.section == 'privacy' ||
-                              widget.section == 'about')
-                            SizedBox(
-                              width: 26,
+                          const SizedBox(height: 14),
+                        ],
+                        if (needsData && signedIn)
+                          FutureBuilder<dynamic>(
+                            future: _data,
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState ==
+                                  ConnectionState.waiting) {
+                                return const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(20),
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                );
+                              }
+                              if (snapshot.hasError) {
+                                if (widget.section == 'profile')
+                                  return _liveContent(null);
+                                return Card(
+                                  child: ListTile(
+                                    dense: true,
+                                    leading: Icon(
+                                      Icons.cloud_off_outlined,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.error,
+                                    ),
+                                    title: const Text(
+                                      'This section could not be loaded',
+                                    ),
+                                    subtitle: const Text(
+                                      'Your other app sections are still available. Check your connection and pull down to retry.',
+                                    ),
+                                  ),
+                                );
+                              }
+                              return _liveContent(snapshot.data);
+                            },
+                          )
+                        else if (needsData)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
                               child: Text(
-                                '${page.details.indexOf(detail) + 1}.',
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w800),
+                                'Preview mode · Sign in to view your private ' +
+                                    page.title.toLowerCase() +
+                                    ' information.',
                               ),
                             ),
-                          const SizedBox(width: 10),
-                          Expanded(child: Text(detail)),
+                          ),
+                        if (!needsData ||
+                            !signedIn ||
+                            widget.section == 'settings' ||
+                            widget.section == 'support' ||
+                            widget.section == 'privacy' ||
+                            widget.section == 'about') ...[
+                          ...page.details.map(
+                            (detail) => Padding(
+                              padding: const EdgeInsets.only(bottom: 13),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (widget.section == 'privacy' ||
+                                      widget.section == 'about')
+                                    SizedBox(
+                                      width: 26,
+                                      child: Text(
+                                        '${page.details.indexOf(detail) + 1}.',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                    ),
+                                  const SizedBox(width: 10),
+                                  Expanded(child: Text(detail)),
+                                ],
+                              ),
+                            ),
+                          ),
                         ],
-                      ),
+                        if (widget.section == 'updates' ||
+                            widget.section == 'about')
+                          DriverVersion(updates: widget.section == 'updates'),
+                        if (!signedIn &&
+                            needsData &&
+                            widget.section != "profile")
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: FilledButton.icon(
+                              onPressed:
+                                  QuickRideBackend.isInitialized && !_signInBusy
+                                  ? _signIn
+                                  : null,
+                              icon: _signInBusy
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.login_rounded),
+                              label: Text(
+                                _signInBusy
+                                    ? 'Signing in…'
+                                    : 'Sign in with Google',
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
-                ],
-                if (widget.section == 'updates' || widget.section == 'about')
-                  DriverVersion(updates: widget.section == 'updates'),
-                if (!signedIn && needsData && widget.section != "profile")
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: FilledButton.icon(
-                      onPressed: QuickRideBackend.isInitialized && !_signInBusy
-                          ? _signIn
-                          : null,
-                      icon: _signInBusy
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.login_rounded),
-                      label: Text(
-                        _signInBusy ? 'Signing in…' : 'Sign in with Google',
-                      ),
-                    ),
-                  ),
-              ],
             ),
     );
   }

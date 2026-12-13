@@ -1,3 +1,4 @@
+import 'driver_strings.dart';
 import 'driver_location.dart';
 import 'pickup_distance.dart';
 import 'dart:async';
@@ -87,7 +88,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _lifecycle = AppLifecycleListener(
       onResume: () {
         unawaited(_pollPendingOffers());
-        if (!_online) unawaited(_detectCurrentPosition());
+        if (_online && _locationSubscription == null) _startLocationUpdates();
+        unawaited(_detectCurrentPosition());
       },
     );
     _offerPollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -588,6 +590,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         final position = await QuickRideMaps.currentPosition(
           forceRefresh: true,
         );
+        if (mounted)
+          setState(() {
+            _currentPosition = LatLng(position.latitude, position.longitude);
+            _mapRecenterSignal++;
+          });
         final fix = <String, dynamic>{
           'longitude': position.longitude,
           'latitude': position.latitude,
@@ -711,6 +718,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (!mounted) return;
       setState(() {
         _currentPosition = LatLng(position.latitude, position.longitude);
+        _mapRecenterSignal++;
       });
       if (!_online &&
           QuickRideBackend.isInitialized &&
@@ -732,14 +740,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     } catch (error) {
       if (mounted)
         setState(() {
-          _message =
-              'Location unavailable. Enable GPS and grant location permission to go online.';
+          _message = error is StateError
+              ? error.message
+              : 'Location unavailable. Enable GPS and grant precise location permission to go online.';
         });
     }
-  }
-
-  void _recenterMap() {
-    setState(() => _mapRecenterSignal++);
   }
 
   Widget _captainMap({
@@ -786,9 +791,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             bottom: 12,
             child: FloatingActionButton.small(
               heroTag: 'captain-map-recenter',
-              onPressed: _currentPosition == null
-                  ? _detectCurrentPosition
-                  : _recenterMap,
+              onPressed: _detectCurrentPosition,
               child: const Icon(Icons.my_location_rounded),
             ),
           ),
@@ -819,6 +822,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       'Location update failed. Check GPS and connection.',
                 );
             }
+          },
+          onDone: () {
+            _locationSubscription = null;
           },
           onError: (Object error) {
             if (mounted)
@@ -853,13 +859,40 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       try {
         await _invoke(action, values);
       } on FunctionException catch (e) {
-        if (action == 'complete' &&
-            e.details.toString().contains('Customer must confirm')) {
-          throw StateError(
-            'Ask the customer to choose End here in tracking. After confirmation, tap Complete again within two minutes.',
-          );
-        }
-        rethrow;
+        if (action != 'complete' ||
+            !e.details.toString().contains('EARLY_CONFIRMATION_REQUIRED'))
+          rethrow;
+        if (!mounted) return;
+        final reason = await showDialog<String>(
+          context: context,
+          builder: (dialog) => SimpleDialog(
+            title: const Text('Complete trip early?'),
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'You are more than 200 m from the destination. Select a reason to confirm. The fare will use the recorded journey.',
+                ),
+              ),
+              for (final reason in [
+                'Passenger requested stop',
+                'Route blocked',
+                'Safety or emergency',
+                'Vehicle issue',
+              ])
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialog, reason),
+                  child: Text(reason),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Keep driving'),
+              ),
+            ],
+          ),
+        );
+        if (reason == null || !mounted) return;
+        await _invoke('complete', {...values, 'earlyReason': reason});
       }
       if (action == 'start' || action == 'complete') _otp.clear();
       if (action == 'complete' && mounted) {
@@ -1038,168 +1071,176 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 unawaited(_syncAvailabilityFromProfile(driver));
             });
 
-            return ListView(
-              padding: const EdgeInsets.only(bottom: 16),
-              children: [
-                StreamBuilder<List<Map<String, dynamic>>>(
-                  stream: _offerStream,
-                  builder: (context, offerSnapshot) {
-                    _offerRealtimeFailed = offerSnapshot.hasError;
-                    final sourceRows =
-                        offerSnapshot.hasData && !offerSnapshot.hasError
-                        ? offerSnapshot.data!
-                        : _polledOffers;
-                    final rows = sourceRows
-                        .where(
-                          (row) =>
-                              row['status'] == 'pending' &&
-                              DateTime.tryParse(
-                                    row['expires_at'].toString(),
-                                  )?.isAfter(DateTime.now()) ==
-                                  true,
-                        )
-                        .toList();
-                    for (final row in rows) {
-                      final offerId = row['id'].toString();
-                      if (_seenOfferIds.add(offerId)) {
-                        unawaited(SystemSound.play(SystemSoundType.alert));
+            return RefreshIndicator(
+              onRefresh: () async {
+                setState(() => _offerDetailsCache.clear());
+                await _pollPendingOffers();
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: 16),
+                children: [
+                  StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: _offerStream,
+                    builder: (context, offerSnapshot) {
+                      _offerRealtimeFailed = offerSnapshot.hasError;
+                      final sourceRows =
+                          offerSnapshot.hasData && !offerSnapshot.hasError
+                          ? offerSnapshot.data!
+                          : _polledOffers;
+                      final rows = sourceRows
+                          .where(
+                            (row) =>
+                                row['status'] == 'pending' &&
+                                DateTime.tryParse(
+                                      row['expires_at'].toString(),
+                                    )?.isAfter(DateTime.now()) ==
+                                    true,
+                          )
+                          .toList();
+                      for (final row in rows) {
+                        final offerId = row['id'].toString();
+                        if (_seenOfferIds.add(offerId)) {
+                          unawaited(SystemSound.play(SystemSoundType.alert));
+                        }
                       }
-                    }
-                    return Column(
-                      children: [
-                        AnnotatedRegion<SystemUiOverlayStyle>(
-                          value: const SystemUiOverlayStyle(
-                            statusBarColor: Colors.transparent,
-                            statusBarIconBrightness: Brightness.dark,
-                            statusBarBrightness: Brightness.light,
+                      return Column(
+                        children: [
+                          AnnotatedRegion<SystemUiOverlayStyle>(
+                            value: const SystemUiOverlayStyle(
+                              statusBarColor: Colors.transparent,
+                              statusBarIconBrightness: Brightness.dark,
+                              statusBarBrightness: Brightness.light,
+                            ),
+                            child: _captainMap(
+                              height: 290,
+                              offer: rows.firstOrNull,
+                            ),
                           ),
-                          child: _captainMap(
-                            height: 290,
-                            offer: rows.firstOrNull,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        if (offerSnapshot.hasError && !_offerPollReady)
-                          const Text(
-                            'Ride offer updates are temporarily unavailable.',
-                          ),
-                        ...rows.map(_offerCard),
-                      ],
-                    );
-                  },
-                ),
+                          const SizedBox(height: 12),
+                          if (offerSnapshot.hasError && !_offerPollReady)
+                            const Text(
+                              'Ride offer updates are temporarily unavailable.',
+                            ),
+                          ...rows.map(_offerCard),
+                        ],
+                      );
+                    },
+                  ),
 
-                const SizedBox(height: 12),
-                _availabilityCard(),
-                const SizedBox(height: 12),
-                if (_message != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _message!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                  const SizedBox(height: 12),
+                  _availabilityCard(),
+                  const SizedBox(height: 12),
+                  if (_message != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _message!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                     ),
+                  ],
+                  StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: _chainOfferStream,
+                    builder: (context, chainSnapshot) {
+                      final rows = (chainSnapshot.data ?? [])
+                          .where(
+                            (row) =>
+                                row['status'] == 'offered' &&
+                                DateTime.tryParse(
+                                      row['expires_at'].toString(),
+                                    )?.isAfter(DateTime.now()) ==
+                                    true,
+                          )
+                          .toList();
+                      if (chainSnapshot.hasError)
+                        return const Text(
+                          'Next-ride updates are temporarily unavailable.',
+                        );
+                      if (!chainSnapshot.hasData)
+                        return const LinearProgressIndicator();
+                      if (rows.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        children: [
+                          Text(
+                            'Next rides near your destination',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          ...rows.map(_chainOfferCard),
+                        ],
+                      );
+                    },
+                  ),
+                  StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: _ridesStream,
+                    builder: (context, rideSnapshot) {
+                      if (rideSnapshot.hasError)
+                        return const Text(
+                          'Ride status is temporarily unavailable.',
+                        );
+                      if (!rideSnapshot.hasData)
+                        return const LinearProgressIndicator();
+                      final active = rideSnapshot.data!.where((row) {
+                        final status = row['status']?.toString();
+                        if (const {
+                          'accepted',
+                          'driver_arriving',
+                          'arrived',
+                          'in_progress',
+                        }.contains(status))
+                          return true;
+                        if (status == 'cancelled') {
+                          final cancelledAt = DateTime.tryParse(
+                            row['cancelled_at']?.toString() ?? '',
+                          );
+                          return cancelledAt != null &&
+                              DateTime.now().difference(cancelledAt.toLocal()) <
+                                  const Duration(minutes: 10);
+                        }
+                        return false;
+                      }).toList();
+                      if (active.isEmpty) return const SizedBox.shrink();
+                      final sharedTripIds = active
+                          .where((row) => row['shared_auto_trip_id'] != null)
+                          .map((row) => row['shared_auto_trip_id'].toString())
+                          .toSet();
+                      final sharedRideIds = active
+                          .where((row) => row['shared_auto_trip_id'] != null)
+                          .map((row) => row['id'].toString())
+                          .toSet();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (sharedTripIds.isNotEmpty) ...[
+                            Text(
+                              'Shared Auto trips',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            ...sharedTripIds.map((tripId) {
+                              final leadRideId = active
+                                  .firstWhere(
+                                    (row) =>
+                                        row['shared_auto_trip_id'].toString() ==
+                                        tripId,
+                                  )['id']
+                                  .toString();
+                              return _sharedAutoTripCard(tripId, leadRideId);
+                            }),
+                          ],
+                          ...active
+                              .where(
+                                (row) => !sharedRideIds.contains(
+                                  row['id'].toString(),
+                                ),
+                              )
+                              .map(_activeRideCard),
+                        ],
+                      );
+                    },
                   ),
                 ],
-                StreamBuilder<List<Map<String, dynamic>>>(
-                  stream: _chainOfferStream,
-                  builder: (context, chainSnapshot) {
-                    final rows = (chainSnapshot.data ?? [])
-                        .where(
-                          (row) =>
-                              row['status'] == 'offered' &&
-                              DateTime.tryParse(
-                                    row['expires_at'].toString(),
-                                  )?.isAfter(DateTime.now()) ==
-                                  true,
-                        )
-                        .toList();
-                    if (chainSnapshot.hasError)
-                      return const Text(
-                        'Next-ride updates are temporarily unavailable.',
-                      );
-                    if (!chainSnapshot.hasData)
-                      return const LinearProgressIndicator();
-                    if (rows.isEmpty) return const SizedBox.shrink();
-                    return Column(
-                      children: [
-                        Text(
-                          'Next rides near your destination',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        ...rows.map(_chainOfferCard),
-                      ],
-                    );
-                  },
-                ),
-                StreamBuilder<List<Map<String, dynamic>>>(
-                  stream: _ridesStream,
-                  builder: (context, rideSnapshot) {
-                    if (rideSnapshot.hasError)
-                      return const Text(
-                        'Ride status is temporarily unavailable.',
-                      );
-                    if (!rideSnapshot.hasData)
-                      return const LinearProgressIndicator();
-                    final active = rideSnapshot.data!.where((row) {
-                      final status = row['status']?.toString();
-                      if (const {
-                        'accepted',
-                        'driver_arriving',
-                        'arrived',
-                        'in_progress',
-                      }.contains(status))
-                        return true;
-                      if (status == 'cancelled') {
-                        final cancelledAt = DateTime.tryParse(
-                          row['cancelled_at']?.toString() ?? '',
-                        );
-                        return cancelledAt != null &&
-                            DateTime.now().difference(cancelledAt.toLocal()) <
-                                const Duration(minutes: 10);
-                      }
-                      return false;
-                    }).toList();
-                    if (active.isEmpty) return const SizedBox.shrink();
-                    final sharedTripIds = active
-                        .where((row) => row['shared_auto_trip_id'] != null)
-                        .map((row) => row['shared_auto_trip_id'].toString())
-                        .toSet();
-                    final sharedRideIds = active
-                        .where((row) => row['shared_auto_trip_id'] != null)
-                        .map((row) => row['id'].toString())
-                        .toSet();
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (sharedTripIds.isNotEmpty) ...[
-                          Text(
-                            'Shared Auto trips',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          ...sharedTripIds.map((tripId) {
-                            final leadRideId = active
-                                .firstWhere(
-                                  (row) =>
-                                      row['shared_auto_trip_id'].toString() ==
-                                      tripId,
-                                )['id']
-                                .toString();
-                            return _sharedAutoTripCard(tripId, leadRideId);
-                          }),
-                        ],
-                        ...active
-                            .where(
-                              (row) =>
-                                  !sharedRideIds.contains(row['id'].toString()),
-                            )
-                            .map(_activeRideCard),
-                      ],
-                    );
-                  },
-                ),
-              ],
+              ),
             );
           },
         ),
@@ -1292,7 +1333,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            _online ? 'You are online' : 'You are offline',
+            context.tr(_online ? 'You are online' : 'You are offline'),
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
@@ -1301,11 +1342,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             children: [
               FilledButton(
                 onPressed: _busy || _online ? null : () => _setOnline(true),
-                child: const Text('Go online'),
+                child: Text(context.tr('Go online')),
               ),
               OutlinedButton(
                 onPressed: _busy || !_online ? null : () => _setOnline(false),
-                child: const Text('Go offline'),
+                child: Text(context.tr('Go offline')),
               ),
             ],
           ),
@@ -1340,12 +1381,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               leading: const Icon(Icons.warning_amber_rounded),
               title: const Text('New ride request'),
               subtitle: const Text(
-                'Ride details could not be loaded. Open the notification or refresh the dashboard.',
-              ),
-              trailing: IconButton(
-                onPressed: () =>
-                    setState(() => _offerDetailsCache.remove(offerId)),
-                icon: const Icon(Icons.refresh_rounded),
+                'Ride details could not be loaded. Open the notification or pull down to retry.',
               ),
             ),
           );
@@ -1374,7 +1410,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               children: [
                 if (ride['parcel_description'] != null)
                   Text("Parcel · ${ride['parcel_description']}"),
-                if (!_online) const Text('You are offline'),
+                if (!_online) Text(context.tr('You are offline')),
                 Row(
                   children: [
                     const Icon(
@@ -1450,7 +1486,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                   );
                               }),
                         icon: const Icon(Icons.check_circle_outline_rounded),
-                        label: Text(_online ? 'Accept' : 'Go live & accept'),
+                        label: Text(
+                          context.tr(_online ? 'Accept' : 'Go live & accept'),
+                        ),
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF17885C),
                           foregroundColor: Colors.white,
@@ -1473,7 +1511,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                   );
                               }),
                         icon: const Icon(Icons.close_rounded),
-                        label: const Text('Reject'),
+                        label: Text(context.tr('Reject')),
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size.fromHeight(48),
                           foregroundColor: Theme.of(context).colorScheme.error,
@@ -1628,11 +1666,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         'Shared Auto · ${reservedSeats}/${seatCapacity} passengers',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                    ),
-                    IconButton(
-                      tooltip: 'Refresh shared route',
-                      onPressed: _busy ? null : () => setState(() {}),
-                      icon: const Icon(Icons.refresh),
                     ),
                   ],
                 ),
@@ -1832,7 +1865,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       ? null
                       : () => _openEmergencyDialer(fallbackRideId),
                   icon: const Icon(Icons.call_rounded),
-                  label: const Text('Emergency · Call 112'),
+                  label: Text(context.tr('Emergency · Call 112')),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Theme.of(context).colorScheme.error,
                   ),
@@ -1888,12 +1921,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             if (status == 'accepted')
               FilledButton(
                 onPressed: _busy ? null : () => _transition('arriving', id),
-                child: const Text('I am on the way'),
+                child: Text(context.tr('I am on the way')),
               ),
             if (status == 'driver_arriving')
               FilledButton(
                 onPressed: _busy ? null : () => _transition('arrived', id),
-                child: const Text('I have arrived'),
+                child: Text(context.tr('I have arrived')),
               ),
             if (status == 'arrived') ...[
               TextField(
@@ -1908,7 +1941,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               ),
               FilledButton(
                 onPressed: _busy ? null : () => _transition('start', id),
-                child: const Text('Start trip'),
+                child: Text(context.tr('Start trip')),
               ),
             ],
             if (status == 'in_progress') ...[
@@ -1917,7 +1950,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                     ? null
                     : () => context.push('/ride/$id/navigation'),
                 icon: const Icon(Icons.navigation_rounded),
-                label: const Text('Navigate to destination'),
+                label: Text(context.tr('Navigate to destination')),
               ),
               if (ride['parcel_description'] != null)
                 TextField(
@@ -1931,7 +1964,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 ),
               FilledButton(
                 onPressed: _busy ? null : () => _transition('complete', id),
-                child: const Text('Complete trip'),
+                child: Text(context.tr('Complete trip')),
               ),
             ],
             const SizedBox(height: 8),
@@ -1939,7 +1972,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               OutlinedButton.icon(
                 onPressed: _busy ? null : () => _openEmergencyDialer(id),
                 icon: const Icon(Icons.call_rounded),
-                label: const Text('Emergency · Call 112'),
+                label: Text(context.tr('Emergency · Call 112')),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: Theme.of(context).colorScheme.error,
                 ),
@@ -1947,7 +1980,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             if (['accepted', 'driver_arriving', 'arrived'].contains(status))
               TextButton(
                 onPressed: _busy ? null : () => _transition('cancel', id),
-                child: const Text('Cancel ride'),
+                child: Text(context.tr('Cancel ride')),
               ),
           ],
         ),

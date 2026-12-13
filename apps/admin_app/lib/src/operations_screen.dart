@@ -22,7 +22,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
   final Map<String, TextEditingController> _supportReplyControllers = {};
   List<Map<String, dynamic>> _pincodeRequests = [];
   List<Map<String, dynamic>> _supportTickets = [];
-  List<Map<String, dynamic>> _safetyEvents = [];
+  List<Map<String, dynamic>> _safetyEvents = [], _stops = [];
   List<dynamic> _changes = [];
   bool _busy = false;
   String? _error;
@@ -71,6 +71,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
         _pincodeRequests = [];
         _supportTickets = [];
         _safetyEvents = [];
+        _stops = [];
       });
     }
   }
@@ -142,6 +143,11 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
       Map<String, dynamic> body = const {},
     ]) async {
       try {
+        if (action == 'admin_trip_stops') {
+          return {
+            'rows': await QuickRideBackend.client.rpc('admin_trip_stops'),
+          };
+        }
         return await _call(action, body);
       } catch (_) {
         failed.add(action);
@@ -160,10 +166,12 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
         }),
         load('list_safety_events'),
         load('pending_changes'),
+        load('admin_trip_stops'),
       ]);
       if (!mounted) return;
       setState(() {
         _summary = results[0];
+        _stops = List<Map<String, dynamic>>.from(results[6]?['rows'] ?? []);
         _changes = results[5]?['requests'] ?? [];
         if (results[1] != null) {
           final applications =
@@ -1264,6 +1272,27 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                   );
                 }),
               const SizedBox(height: 24),
+              if (_stops.isNotEmpty)
+                ExpansionTile(
+                  title: const Text('Cancelled during trip'),
+                  children: [
+                    for (final r in _stops)
+                      ListTile(
+                        title: Text(r['cancellation_reason'] ?? 'Cancelled'),
+                        subtitle: Text(
+                          [
+                            r['id'],
+                            r['cancelled_at'],
+                            if (r['actual_distance_m'] != null)
+                              "${r['actual_distance_m']} m",
+                            r['final_fare'] == null
+                                ? 'Fare review required'
+                                : "${r['currency']} ${r['final_fare']}",
+                          ].join(' · '),
+                        ),
+                      ),
+                  ],
+                ),
               Text(
                 'Ride safety alerts',
                 style: Theme.of(context).textTheme.titleLarge,

@@ -660,7 +660,9 @@ Deno.serve(async (req: Request) => {
         .select("customer_id,shared_auto_trip_id,parcel_description")
         .eq("id", rideId).eq("driver_id", user.id).maybeSingle();
       if (!rideBefore) return fail(404, "RIDE_NOT_FOUND", "This ride is not assigned to you");
-      const { data, error } = await db.rpc(rideBefore.parcel_description ? "finish_delivery" : "finish_ride_from_track", {
+      const early = !rideBefore.parcel_description && typeof body.earlyReason === "string";
+      const { data, error } = await db.rpc(rideBefore.parcel_description ? "finish_delivery" : early ? "confirm_short_trip" : "finish_ride_from_track", {
+        ...(early ? {p_reason:body.earlyReason} : {}),
         ...(rideBefore.parcel_description ? {p_code: String(body.deliveryCode ?? "")} : {}),
         p_ride_id: rideId,
         p_driver_id: user.id,

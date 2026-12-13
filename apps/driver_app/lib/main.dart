@@ -1,3 +1,4 @@
+import 'src/driver_strings.dart';
 import 'package:quick_ride_support/quick_ride_support.dart';
 import 'dart:async';
 
@@ -240,8 +241,12 @@ class QuickRideDriverApp extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
     valueListenable: DriverThemeController.mode,
     builder: (context, mode, _) => MaterialApp.router(
-      builder: (_, child) =>
-          Listener(onPointerDown: (_) => _driverInteraction(), child: child),
+      builder: (_, child) => DriverLanguage(
+        child: Listener(
+          onPointerDown: (_) => _driverInteraction(),
+          child: child,
+        ),
+      ),
       scaffoldMessengerKey: messengerKey,
       title: 'Alvzyo Driver',
       theme: QuickRideTheme.light(),

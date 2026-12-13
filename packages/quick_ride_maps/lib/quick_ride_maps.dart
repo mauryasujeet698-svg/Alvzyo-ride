@@ -80,34 +80,61 @@ class QuickRideMaps {
   static String? _postal(String value) =>
       RegExp(r'(?<![0-9])[1-9][0-9]{5}(?![0-9])').firstMatch(value)?.group(0);
 
-  static Future<geo.Position> currentPosition({bool forceRefresh = false}) {
-    if (forceRefresh) _cache.remove('device-current-location');
-    return _remember(
-      'device-current-location',
-      const Duration(seconds: 20),
-      () async {
-        if (!await geo.Geolocator.isLocationServiceEnabled()) {
-          throw StateError(
-            'Location services are disabled. Enable GPS and try again.',
-          );
-        }
-        var permission = await geo.Geolocator.checkPermission();
-        if (permission == geo.LocationPermission.denied) {
-          permission = await geo.Geolocator.requestPermission();
-        }
-        if (permission == geo.LocationPermission.denied ||
-            permission == geo.LocationPermission.deniedForever) {
-          throw StateError(
-            'Location permission was not granted. You can still search for a pickup location.',
-          );
-        }
-        return geo.Geolocator.getCurrentPosition(
-          locationSettings: const geo.LocationSettings(
-            accuracy: geo.LocationAccuracy.high,
-            timeLimit: Duration(seconds: 15),
+  // Coalesce simultaneous callers, never retain a completed location.
+  static Future<geo.Position>? _acquiring;
+  static Future<geo.Position> currentPosition({bool forceRefresh = false}) =>
+      _acquiring ??= _freshFix().whenComplete(() => _acquiring = null);
+
+  static bool validFix(geo.Position fix, {double maxAccuracy = 25}) {
+    final age = DateTime.now().difference(fix.timestamp);
+    return age >= const Duration(seconds: -2) &&
+        age <= const Duration(seconds: 10) &&
+        fix.accuracy > 0 &&
+        fix.accuracy <= maxAccuracy &&
+        fix.latitude.abs() <= 90 &&
+        fix.longitude.abs() <= 180 &&
+        (fix.latitude != 0 || fix.longitude != 0);
+  }
+
+  static Future<geo.Position> _freshFix() async {
+    if (!await geo.Geolocator.isLocationServiceEnabled()) {
+      throw StateError(
+        'Location services are disabled. Enable GPS and try again.',
+      );
+    }
+    var permission = await geo.Geolocator.checkPermission();
+    if (permission == geo.LocationPermission.denied) {
+      permission = await geo.Geolocator.requestPermission();
+    }
+    if (permission == geo.LocationPermission.denied ||
+        permission == geo.LocationPermission.deniedForever) {
+      throw StateError(
+        'Location permission was not granted. You can still search for a pickup location.',
+      );
+    }
+    if (await geo.Geolocator.getLocationAccuracy() ==
+        geo.LocationAccuracyStatus.reduced) {
+      throw StateError(
+        'Enable Precise location in app permissions, then retry.',
+      );
+    }
+    final clock = Stopwatch()..start();
+    while (clock.elapsed < const Duration(seconds: 17)) {
+      try {
+        final fix = await geo.Geolocator.getCurrentPosition(
+          locationSettings: geo.LocationSettings(
+            accuracy: geo.LocationAccuracy.best,
+            timeLimit: const Duration(seconds: 18) - clock.elapsed,
           ),
         );
-      },
+        if (validFix(fix)) return fix;
+      } on TimeoutException {
+        break;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    throw StateError(
+      'Waiting for accurate GPS. Move to an open area and retry or choose pickup manually.',
     );
   }
 
@@ -124,7 +151,7 @@ class QuickRideMaps {
             enableWakeLock: active,
           ),
         ),
-      );
+      ).where((fix) => validFix(fix, maxAccuracy: 50));
 
   static Future<List<QuickRideSearchResult>> searchSuggestions({
     required String query,
@@ -445,6 +472,7 @@ class QuickRideMapView extends StatefulWidget {
     this.onTap,
     this.followCurrentPosition = false,
     this.navigationCamera = false,
+    this.scrollWithPage = false,
     this.vehicleMarker = false,
     this.vehicleIcon = Icons.directions_car_filled_rounded,
     this.recenterSignal = 0,
@@ -463,6 +491,7 @@ class QuickRideMapView extends StatefulWidget {
   final ValueChanged<LatLng>? onTap;
   final bool followCurrentPosition;
   final bool navigationCamera;
+  final bool scrollWithPage;
   final bool vehicleMarker;
   final IconData vehicleIcon;
   final int recenterSignal;
@@ -615,6 +644,11 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
         fm.FlutterMap(
           mapController: _mapController,
           options: fm.MapOptions(
+            interactionOptions: fm.InteractionOptions(
+              flags: widget.scrollWithPage
+                  ? fm.InteractiveFlag.all & ~fm.InteractiveFlag.drag
+                  : fm.InteractiveFlag.all,
+            ),
             initialCenter: _initial,
             initialZoom: widget.initialZoom,
             minZoom: 3,
