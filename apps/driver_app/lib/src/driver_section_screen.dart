@@ -1,3 +1,5 @@
+import 'package:url_launcher/url_launcher.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'driver_history.dart';
 import 'driver_distribution.dart';
@@ -60,11 +62,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       title: 'Driver profile',
       intro:
           'Your driver and vehicle details are used for verification and ride operations.',
-      details: [
-        'Driver verification status',
-        'Registered vehicle details',
-        'Approved service area',
-      ],
+      details: ['Driver verification status', 'Registered vehicle details'],
     ),
     'settings': (
       title: 'Settings',
@@ -124,7 +122,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       intro:
           'Alvzyo Driver connects approved drivers with local customers and keeps trip details, earnings and support in one place.',
       details: [
-        'Go online inside your approved service area with GPS and internet enabled. Choose Go offline when you stop taking requests. Closing the app can leave you online.',
+        'Go online in any active area that supports your vehicle with GPS and internet enabled. Choose Go offline when you stop taking requests. Closing the app can leave you online.',
         'After about 55 minutes without interaction you may see a reminder. At about 60 minutes you go offline unless a ride is active. GPS updates alone do not extend availability.',
         'Review the pickup, destination and fare before accepting. Several drivers may see the same request. Wait for confirmation before driving to the pickup.',
         'Stop safely to use the app. Confirm the pickup PIN with the customer, follow traffic rules and update each trip stage only when it happens.',
@@ -316,7 +314,12 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             .rpc('my_driver_profile')
             .maybeSingle();
         if (widget.section == 'profile') {
-          return {'profile': profile};
+          return {
+            'profile': profile,
+            'nickname': (await SharedPreferences.getInstance()).getString(
+              'nickname_${user.id}',
+            ),
+          };
         }
         final response = await QuickRideBackend.invoke(
           'driver-ride-actions',
@@ -325,7 +328,16 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         return {
           'profile': profile,
           'driver': response.data['driver'],
-          'service_areas': response.data['service_areas'],
+          'request': await QuickRideBackend.client
+              .from('driver_change_requests')
+              .select('status,proposed,created_at')
+              .eq('driver_id', user.id)
+              .order('created_at', ascending: false)
+              .limit(1)
+              .maybeSingle(),
+          'nickname': (await SharedPreferences.getInstance()).getString(
+            'nickname_${user.id}',
+          ),
         };
       case 'documents':
         final response = await QuickRideBackend.invoke(
@@ -341,6 +353,79 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         return response.data;
       default:
         return null;
+    }
+  }
+
+  Future<void> _edit(Map<String, String> fields, {bool local = false}) async {
+    final account = _account;
+    final changes = <String, String>{};
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(local ? 'Preferred name' : 'Request verified changes'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final e in fields.entries)
+                TextFormField(
+                  initialValue: e.value,
+                  maxLength: 80,
+                  decoration: InputDecoration(
+                    labelText: e.key.replaceAll('_', ' '),
+                  ),
+                  onChanged: (value) {
+                    if (value.trim() != e.value) {
+                      changes[e.key] = value.trim();
+                    } else {
+                      changes.remove(e.key);
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(local ? 'Save' : 'Submit for review'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        submitted != true ||
+        account != _account ||
+        account == null ||
+        changes.isEmpty)
+      return;
+    try {
+      if (changes.values.any((v) => v.isEmpty)) throw StateError('Empty field');
+      if (local) {
+        await (await SharedPreferences.getInstance()).setString(
+          'nickname_$account',
+          changes['nickname']!,
+        );
+      } else {
+        await QuickRideBackend.client.rpc(
+          'request_driver_change',
+          params: {'p_fields': changes},
+        );
+      }
+      if (mounted) setState(() => _data = _load());
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not save. Check the fields and any pending request.',
+            ),
+          ),
+        );
     }
   }
 
@@ -391,10 +476,51 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             .toString()
             .replaceAll('_', ' ');
         if (widget.section == 'details') {
-          final areas = (data['service_areas'] as List? ?? []).join(', ');
+          final request = data['request'] as Map?;
+          final fields = <String, String>{
+            'full_name': profile['full_name'] ?? '',
+            for (final k in [
+              'vehicle_registration',
+              'vehicle_make',
+              'vehicle_model',
+              'vehicle_color',
+            ])
+              k: row[k]?.toString() ?? '',
+          };
           return Card(
             child: Column(
               children: [
+                ListTile(
+                  title: const Text('Preferred name on this device'),
+                  subtitle: Text(data['nickname'] ?? name),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => _edit({
+                    'nickname': data['nickname'] ?? name,
+                  }, local: true),
+                ),
+                if (request != null)
+                  ListTile(
+                    leading: const Icon(Icons.fact_check_outlined),
+                    title: Text("Last change · ${request['status']}"),
+                    subtitle: Text(
+                      (request['proposed'] as Map).entries
+                          .map(
+                            (e) =>
+                                "${e.key.toString().replaceAll('_', ' ')} · ${e.value}",
+                          )
+                          .join('\n'),
+                    ),
+                  ),
+                if (verification == 'approved')
+                  ListTile(
+                    title: const Text('Edit verified details'),
+                    subtitle: const Text(
+                      'Changes require Admin review. Your existing details stay active until approval.',
+                    ),
+                    enabled: request?['status'] != 'pending',
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: () => _edit(fields),
+                  ),
                 for (final (label, detail) in <(String, Object?)>[
                   ('Full name', name),
                   ('Registered phone', profile['phone_e164']),
@@ -410,7 +536,6 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ),
                   ('Registration number', row['vehicle_registration']),
                   ('Vehicle colour', row['vehicle_color']),
-                  ('Approved service area', areas),
                 ])
                   ListTile(
                     title: Text(label),
@@ -435,46 +560,63 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                       : null,
                   child: Text(name.isEmpty ? 'D' : name[0].toUpperCase()),
                 ),
-                title: Text(name),
+                title: Text(data['nickname'] ?? name),
                 subtitle: Text(user?.email ?? 'Driver partner'),
               ),
             ),
-            for (final (icon, title, route) in [
-              (Icons.badge_outlined, 'My Details', 'details'),
-              (Icons.description_outlined, 'Documents', 'documents'),
-              (Icons.notifications_outlined, 'Notifications', 'notifications'),
-              (Icons.support_agent_outlined, 'Help & Support', 'support'),
-              (Icons.settings_outlined, 'Settings', 'settings'),
-              (Icons.article_outlined, 'Terms & Conditions', 'terms'),
-              (Icons.privacy_tip_outlined, 'Privacy Policy', 'privacy'),
-              (Icons.info_outline, 'About Alvzyo Driver', 'about'),
-              (Icons.share_outlined, 'Share App', 'share'),
-              (Icons.system_update_outlined, 'App Updates', 'updates'),
+            for (final (icon, title, description, route) in [
+              (
+                Icons.badge_outlined,
+                'My Details',
+                'Identity, vehicle and change requests',
+                'details',
+              ),
+              (
+                Icons.description_outlined,
+                'Documents',
+                'View submissions and review status',
+                'documents',
+              ),
+              (
+                Icons.notifications_outlined,
+                'Notifications',
+                'Ride offers, messages and support',
+                'notifications',
+              ),
+              (
+                Icons.settings_outlined,
+                'Settings',
+                'Appearance, language, support and account',
+                'settings',
+              ),
+              (
+                Icons.info_outline,
+                'About Alvzyo Driver',
+                'How it works and installed version',
+                'about',
+              ),
             ])
               Card(
+                margin: const EdgeInsets.symmetric(vertical: 6),
                 child: ListTile(
-                  leading: Icon(icon),
-                  title: Text(title),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  leading: CircleAvatar(child: Icon(icon)),
+                  title: Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(description),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    if (route == 'share') {
-                      shareDriver(context);
-                    } else {
-                      context.push('/section/$route');
-                    }
+                  onTap: () async {
+                    await context.push('/section/$route');
+                    if (mounted && route == 'details')
+                      setState(() => _data = _load());
                   },
                 ),
               ),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.logout),
-                title: const Text('Sign Out'),
-                onTap: () async {
-                  await QuickRideAuth.signOut();
-                  if (context.mounted) context.go('/');
-                },
-              ),
-            ),
           ],
         );
       case 'documents':
@@ -494,10 +636,46 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   row['document_type'].toString().replaceAll('_', ' '),
                 ),
                 subtitle: Text(
-                  (row['verification_status'] ?? 'pending')
-                      .toString()
-                      .replaceAll('_', ' '),
+                  [
+                    (row['verification_status'] ?? 'pending')
+                        .toString()
+                        .replaceAll('_', ' '),
+                    if (row['document_number_last4'] != null)
+                      'Ending ${row['document_number_last4']}',
+                    if (row['expires_at'] != null)
+                      'Expires ${row['expires_at']}',
+                    if (row['review_note'] != null)
+                      row['review_note'].toString(),
+                  ].join('\n'),
                 ),
+                trailing: const Icon(Icons.open_in_new),
+                onTap: () async {
+                  try {
+                    final result = await QuickRideBackend.invoke(
+                      'driver-ride-actions',
+                      body: {
+                        'action': 'view_my_document',
+                        'documentId': row['id'],
+                      },
+                    );
+                    final uri = Uri.parse(result.data['url']);
+                    if (uri.scheme != 'https' ||
+                        !await launchUrl(
+                          uri,
+                          mode: LaunchMode.externalApplication,
+                        ))
+                      throw StateError('Open failed');
+                  } catch (_) {
+                    if (mounted)
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Unable to open the file. Check your connection and retry.',
+                          ),
+                        ),
+                      );
+                  }
+                },
               ),
             );
           }).toList(),
@@ -567,11 +745,22 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       ),
       const SizedBox(height: 18),
       Card(
-        child: ListTile(
-          leading: const Icon(Icons.notifications_outlined),
-          title: const Text('Notifications'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/section/notifications'),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: DropdownButtonFormField<String>(
+            initialValue: DriverThemeController.language.value,
+            decoration: const InputDecoration(
+              labelText: 'Navigation language',
+              border: InputBorder.none,
+            ),
+            items: const [
+              DropdownMenuItem(value: 'en', child: Text('English')),
+              DropdownMenuItem(value: 'hi', child: Text('हिन्दी')),
+            ],
+            onChanged: (value) {
+              if (value != null) DriverThemeController.setLanguage(value);
+            },
+          ),
         ),
       ),
       Text('Permissions', style: Theme.of(context).textTheme.titleLarge),
@@ -662,7 +851,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       for (final (icon, label, route) in [
         (Icons.privacy_tip_outlined, 'Privacy policy', 'privacy'),
         (Icons.article_outlined, 'Terms and conditions', 'terms'),
-        (Icons.info_outline, 'About Alvzyo Driver', 'about'),
+
         (Icons.support_agent_outlined, 'Help and support', 'support'),
         (Icons.system_update_outlined, 'App Updates', 'updates'),
       ])
@@ -818,23 +1007,9 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     ),
                   ),
                 ],
-                if (widget.section == 'about') ...[
-                  for (final (name, route) in [
-                    ('Help & Support', 'support'),
-                    ('Privacy Policy', 'privacy'),
-                    ('Terms & Conditions', 'terms'),
-                  ])
-                    Card(
-                      child: ListTile(
-                        title: Text(name),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push('/section/$route'),
-                      ),
-                    ),
-                ],
                 if (widget.section == 'updates' || widget.section == 'about')
                   DriverVersion(updates: widget.section == 'updates'),
-                if (!signedIn && needsData)
+                if (!signedIn && needsData && widget.section != "profile")
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: FilledButton.icon(

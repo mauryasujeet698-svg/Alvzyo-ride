@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
+
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -54,13 +54,11 @@ class _DriverVersionState extends State<DriverVersion> {
             ),
             if (widget.updates)
               if (_listing.isEmpty)
-                ListTile(
-                  title: const Text('Manual updates'),
-                  subtitle: const Text(
-                    'This APK is distributed directly. Share the version and build above with support to check for a newer APK.',
+                const ListTile(
+                  title: Text('Direct APK distribution'),
+                  subtitle: Text(
+                    'Google Play updates are not available yet. Compare your build number with the latest APK supplied by Alvzyo.',
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/section/support'),
                 )
               else
                 ListTile(

@@ -298,9 +298,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       'chain_offer_ttl_seconds': 90,
     };
     const labels = <String, String>{
-      'initial_radius_m': 'Initial driver search radius (metres)',
-      'max_radius_m': 'Maximum driver search radius (metres)',
-      'radius_step_m': 'Search expansion step (metres)',
+      'initial_radius_m': 'Legacy initial radius (m)',
+      'max_radius_m': 'Legacy maximum radius (m)',
+      'radius_step_m': 'Legacy step (m)',
       'offer_batch_size': 'Drivers offered at a time',
       'offer_ttl_seconds': 'Ride offer expiry (seconds)',
       'location_max_age_seconds': 'Maximum GPS fix age (seconds)',
@@ -324,21 +324,30 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: fields.entries
-                    .where((entry) => !entry.key.endsWith('ttl_seconds'))
-                    .map((entry) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: TextField(
-                          controller: entry.value,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: labels[entry.key],
+                children: [
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.timer_outlined),
+                    title: Text('Automatic search'),
+                    subtitle: Text(
+                      'The server expands the search every five seconds up to 10 km. Passenger trips over 30 km can reach 15 km. Legacy radius fields do not override this schedule.',
+                    ),
+                  ),
+                  ...fields.entries
+                      .where((entry) => !entry.key.endsWith('ttl_seconds'))
+                      .map((entry) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: TextField(
+                            controller: entry.value,
+                            keyboardType: TextInputType.number,
+                            decoration: InputDecoration(
+                              labelText: labels[entry.key],
+                            ),
                           ),
-                        ),
-                      );
-                    })
-                    .toList(),
+                        );
+                      }),
+                ],
               ),
             ),
           ),
@@ -1713,7 +1722,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                               );
                         final radiusLabel = dispatch.isEmpty
                             ? 'Default dispatch settings'
-                            : '${dispatch['initial_radius_m']} m → ${dispatch['max_radius_m']} m · batch ${dispatch['offer_batch_size']}';
+                            : 'Timed expansion · batch ${dispatch['offer_batch_size']}';
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [

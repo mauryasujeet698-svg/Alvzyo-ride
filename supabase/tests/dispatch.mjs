@@ -161,5 +161,6 @@ do $$begin
 end$$;
 `)
 }
+if(process.argv[6]) await (await import('./progressive.mjs')).progressive(db,process.argv.slice(6))
 console.log('PASS');await db.close()
 }catch(e){console.log(e.message,e.where,e.position);process.exit(1)}

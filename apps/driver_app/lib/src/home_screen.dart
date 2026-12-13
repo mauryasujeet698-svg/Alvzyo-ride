@@ -1,3 +1,5 @@
+import 'driver_location.dart';
+import 'pickup_distance.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -36,9 +38,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   int? _categoryId;
   StreamSubscription<dynamic>? _locationSubscription;
   StreamSubscription<dynamic>? _authSubscription;
-  DateTime _lastLocationSent = DateTime.fromMillisecondsSinceEpoch(0);
+
   String? _message;
-  String _activePincodeLabel = '';
+  Future<bool>? _isNew;
+  bool _onTrip = false;
+
+  void _retryProfile() {
+    setState(() {
+      _isNew = null;
+      _streamUser = null;
+    });
+  }
+
+  Widget _profileError() => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('Unable to verify your driver profile.'),
+        FilledButton(onPressed: _retryProfile, child: const Text('Retry')),
+      ],
+    ),
+  );
   List<Map<String, dynamic>> _documents = [];
   bool _loadingDocuments = false;
   String? _uploadingDocumentType;
@@ -254,6 +274,26 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       await work();
     } catch (error) {
       if (mounted) {
+        if (error is FunctionException &&
+            error.details is Map &&
+            error.details['error'] is Map) {
+          final cause = error.details['error'];
+          if (cause['code'] == 'OFFER_NOT_ACCEPTED') {
+            setState(
+              () => _message = 'Ride already assigned or no longer available.',
+            );
+            unawaited(_pollPendingOffers());
+            return;
+          }
+          if (cause['code'] == 'RIDE_COMPLETION_FAILED' &&
+              cause['message'].toString().contains('GPS')) {
+            setState(
+              () => _message =
+                  'Unable to confirm the journey. Check GPS and retry or contact support.',
+            );
+            return;
+          }
+        }
         final details = error
             .toString()
             .replaceFirst('Exception: ', '')
@@ -553,23 +593,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           'latitude': position.latitude,
           'accuracyM': position.accuracy,
         };
-        var result = await _invoke('set_online', fix);
-        if (result['availability']?['serviceable'] == false) {
-          final address = await QuickRideMaps.reverseGeocode(
-            LatLng(position.latitude, position.longitude),
-          );
-          final postcode = RegExp(
-            r'\b[1-9][0-9]{5}\b',
-          ).firstMatch(address)?.group(0);
-          if (postcode != null)
-            result = await _invoke('set_online', {...fix, 'pincode': postcode});
-        }
+        final result = await _invoke('set_online', fix);
         final availability = Map<String, dynamic>.from(
           result['availability'] as Map? ?? const {},
         );
         final accepted = availability['online'] == true;
         _online = accepted;
-        _activePincodeLabel = availability['pincode']?.toString() ?? '';
+
         if (!accepted) {
           if (mounted) {
             setState(
@@ -591,7 +621,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       } else {
         await _invoke('set_offline');
         _online = false;
-        _activePincodeLabel = '';
+
         await _locationSubscription?.cancel();
         _locationSubscription = null;
         if (mounted) {
@@ -648,14 +678,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _availabilitySyncKey = key;
     try {
       if (shouldShareLocation && pincodeId != null) {
-        final row = await QuickRideBackend.client
-            .from('service_area_pincodes')
-            .select('pincode')
-            .eq('id', pincodeId)
-            .maybeSingle();
-        if (!mounted || _streamUser != driver['user_id']) return;
-        final pin = row?['pincode']?.toString();
-        _activePincodeLabel = pin ?? '';
+        final trip = status == 'busy';
+        if (_onTrip != trip) {
+          _onTrip = trip;
+          await _locationSubscription?.cancel();
+          _locationSubscription = null;
+          if (!mounted || _streamUser != driver['user_id']) return;
+        }
         if (!_online) setState(() => _online = true);
         _startLocationUpdates();
       } else {
@@ -770,50 +799,68 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   void _startLocationUpdates() {
     if (_locationSubscription != null) return;
-    _locationSubscription = QuickRideMaps.watchDriverPosition().listen(
-      (position) async {
-        if (mounted) {
-          setState(() {
-            _currentPosition = LatLng(position.latitude, position.longitude);
-          });
-        }
-        final now = DateTime.now();
-        if (now.difference(_lastLocationSent) < const Duration(seconds: 8))
-          return;
-        _lastLocationSent = now;
-        try {
-          await _invoke('update_location', {
-            'longitude': position.longitude,
-            'latitude': position.latitude,
-            'accuracyM': position.accuracy,
-            'speedMps': position.speed,
-            'headingDegrees': position.heading,
-            'recordedAt': position.timestamp.toUtc().toIso8601String(),
-          });
-        } catch (error) {
-          if (mounted)
-            setState(
-              () => _message =
-                  'Location update failed. Check GPS and connection.',
-            );
-        }
-      },
-      onError: (Object error) {
-        if (mounted)
-          setState(
-            () => _message =
-                'GPS updates stopped. Check location permission and GPS.',
-          );
-      },
-    );
+    _locationSubscription = QuickRideMaps.watchDriverPosition(active: _onTrip)
+        .listen(
+          (position) async {
+            if (mounted) {
+              setState(() {
+                _currentPosition = LatLng(
+                  position.latitude,
+                  position.longitude,
+                );
+              });
+            }
+            try {
+              await DriverLocation.publish(position, active: _onTrip);
+            } catch (error) {
+              if (mounted)
+                setState(
+                  () => _message =
+                      'Location update failed. Check GPS and connection.',
+                );
+            }
+          },
+          onError: (Object error) {
+            if (mounted)
+              setState(
+                () => _message =
+                    'GPS updates stopped. Check location permission and GPS.',
+              );
+          },
+        );
   }
 
   Future<void> _transition(String action, String rideId) async {
     await _run(() async {
       final values = <String, dynamic>{'rideId': rideId};
-      if (action == 'complete') values['deliveryCode'] = _otp.text.trim();
+      if (action == 'complete') {
+        values['deliveryCode'] = _otp.text.trim();
+        if (_otp.text.isEmpty) {
+          try {
+            final fix = await QuickRideMaps.currentPosition(forceRefresh: true);
+            await _invoke('update_location', {
+              'longitude': fix.longitude,
+              'latitude': fix.latitude,
+              'accuracyM': fix.accuracy,
+              'recordedAt': fix.timestamp.toUtc().toIso8601String(),
+            });
+          } catch (_) {
+            /* The server validates its most recent fix. */
+          }
+        }
+      }
       if (action == 'start') values['pickupOtp'] = _otp.text.trim();
-      await _invoke(action, values);
+      try {
+        await _invoke(action, values);
+      } on FunctionException catch (e) {
+        if (action == 'complete' &&
+            e.details.toString().contains('Customer must confirm')) {
+          throw StateError(
+            'Ask the customer to choose End here in tracking. After confirmation, tap Complete again within two minutes.',
+          );
+        }
+        rethrow;
+      }
       if (action == 'start' || action == 'complete') _otp.clear();
       if (action == 'complete' && mounted) {
         setState(
@@ -845,6 +892,26 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       );
     } catch (error) {
       if (mounted) {
+        if (error is FunctionException &&
+            error.details is Map &&
+            error.details['error'] is Map) {
+          final cause = error.details['error'];
+          if (cause['code'] == 'OFFER_NOT_ACCEPTED') {
+            setState(
+              () => _message = 'Ride already assigned or no longer available.',
+            );
+            unawaited(_pollPendingOffers());
+            return;
+          }
+          if (cause['code'] == 'RIDE_COMPLETION_FAILED' &&
+              cause['message'].toString().contains('GPS')) {
+            setState(
+              () => _message =
+                  'Unable to confirm the journey. Check GPS and retry or contact support.',
+            );
+            return;
+          }
+        }
         final details = error.toString();
         final safeDetails = details.length > 180
             ? details.substring(0, 180)
@@ -907,6 +974,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     if (_streamUser != user.id) {
       _streamUser = user.id;
+      _isNew = null;
       final db = QuickRideBackend.client;
       _profileStream = db
           .from('driver_profiles')
@@ -915,15 +983,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       _offerStream = db
           .from('ride_offers')
           .stream(primaryKey: ['id'])
-          .eq('driver_id', user.id);
+          .eq('driver_id', user.id)
+          .order('offered_at', ascending: false)
+          .limit(50);
       _chainOfferStream = db
           .from('ride_chain_offers')
           .stream(primaryKey: ['id'])
-          .eq('driver_id', user.id);
+          .eq('driver_id', user.id)
+          .order('expires_at', ascending: false)
+          .limit(50);
       _ridesStream = db
           .from('rides')
           .stream(primaryKey: ['id'])
-          .eq('driver_id', user.id);
+          .eq('driver_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(50);
     }
 
     return Scaffold(
@@ -931,6 +1005,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         top: false,
         bottom: false,
         child: StreamBuilder<List<Map<String, dynamic>>>(
+          key: ValueKey(user.id),
           stream: _profileStream,
           builder: (context, snapshot) {
             final driver = snapshot.data?.isNotEmpty == true
@@ -940,7 +1015,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 driver == null) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (driver == null) return _applicationForm();
+            if (snapshot.hasError) return _profileError();
+            if (driver == null) {
+              _isNew ??= _invoke(
+                'onboarding_state',
+              ).then((row) => row['registered'] == false);
+              return FutureBuilder<bool>(
+                future: _isNew,
+                builder: (_, check) {
+                  if (check.connectionState != ConnectionState.done)
+                    return const Center(child: CircularProgressIndicator());
+                  if (check.data != true) return _profileError();
+                  return _applicationForm();
+                },
+              );
+            }
+            _isNew = null;
             final status = driver['verification_status'].toString();
             if (status != 'approved') return _pendingApproval(status);
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1206,16 +1296,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.my_location_outlined),
-            title: const Text('Detected service area'),
-            subtitle: Text(
-              _activePincodeLabel.isEmpty
-                  ? 'Automatically checked when you go online'
-                  : 'Pincode $_activePincodeLabel',
-            ),
-          ),
           Wrap(
             spacing: 8,
             children: [
@@ -1244,6 +1324,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Widget _offerDetailsCard(Map<String, dynamic> offer, int secondsLeft) {
     final offerId = offer['id'].toString();
+    if (_offerDetailsCache.length >= 60 &&
+        !_offerDetailsCache.containsKey(offerId))
+      _offerDetailsCache.remove(_offerDetailsCache.keys.first);
     final future = _offerDetailsCache.putIfAbsent(
       offerId,
       () => _invoke('get_offer_details', {'offerId': offerId}),
@@ -1320,6 +1403,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 const SizedBox(height: 10),
                 Text('Pickup: ${ride['pickup_address'] ?? 'Unavailable'}'),
                 const SizedBox(height: 4),
+                if (ride['approach'] case final Map info)
+                  PickupDistance(key: ValueKey(rideId), approach: info),
                 Text(
                   'Destination: ${ride['destination_address'] ?? 'Unavailable'}',
                 ),
@@ -1338,8 +1423,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                     ),
                     Text(
                       distance == null
-                          ? 'Distance pending'
-                          : '${(distance.toDouble() / 1000).toStringAsFixed(1)} km',
+                          ? 'Trip distance pending'
+                          : 'Trip · ${(distance.toDouble() / 1000).toStringAsFixed(1)} km',
                     ),
                     Text(
                       duration == null

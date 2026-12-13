@@ -679,6 +679,18 @@ Deno.serve(async (req: Request) => {
       return response(200, { dispatch_config: data });
     }
 
+    if (action==="pending_changes"){
+      const {data,error}=await admin.from("driver_change_requests").select("id,driver_id,original,proposed,created_at")
+        .eq("status","pending").order("created_at").limit(50);
+      return error ? fail(500,"Could not load changes") : response(200,{requests:data});
+    }
+    if (action==="review_change"){
+      const {error}=await admin.rpc("review_driver_change",{
+        p_admin:user.id,p_request:body.id,p_decision:body.decision,
+      });
+      return error ? fail(409,"Check driver availability, reviewer and current details") : response(200,{reviewed:true});
+    }
+
     if (action === "list_driver_applications") {
       // Do not depend on a PostgREST relationship between driver_profiles and
       // driver_documents: the documents table references auth.users directly.

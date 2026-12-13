@@ -12,6 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify public Mapbox tiles and directions
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
+        run: python3 scripts/check_mapbox.py
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
@@ -37,7 +42,7 @@ jobs:
             deno check --config "supabase/functions/$fn/deno.json" "supabase/functions/$fn/index.ts"
           done
       - name: Test shared Auto route planner
-        run: deno test supabase/functions/_shared/shared-auto-routing.test.ts
+        run: deno test supabase/functions/_shared/shared-auto-routing.test.ts supabase/tests/push.test.ts
       - name: Run application and shared-package tests
         run: |
           for app in apps/customer_app apps/driver_app apps/admin_app; do

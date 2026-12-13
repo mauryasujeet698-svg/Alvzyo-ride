@@ -8,7 +8,10 @@ dependencies:
   flutter:
     sdk: flutter
   geolocator: ^14.1.2
+  url_launcher: ^6.3.3
   http: ^1.4.0
   latlong2: ^0.10.1
   flutter_map: ^8.3.1
 flutter:
+  assets:
+    - assets/mapbox.png

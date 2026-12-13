@@ -1,3 +1,4 @@
+import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -21,7 +22,11 @@ class _CacheEntry {
 class QuickRideMaps {
   QuickRideMaps._();
   static const defaultLanguage = 'en';
-  static const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  static const _key = String.fromEnvironment('MAPBOX_ACCESS_TOKEN');
+  static bool get useMapbox => _key.startsWith('pk.');
+  static String get tileUrl => useMapbox
+      ? 'https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}?access_token=$_key'
+      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   static const _userAgent = 'AlvzyoRide/0.1 (com.alvzyo.ride.customer)';
   static final _http = http.Client();
   static final Map<String, _CacheEntry> _cache = {};
@@ -106,17 +111,17 @@ class QuickRideMaps {
     );
   }
 
-  static Stream<geo.Position> watchDriverPosition() =>
+  static Stream<geo.Position> watchDriverPosition({bool active = true}) =>
       geo.Geolocator.getPositionStream(
         locationSettings: geo.AndroidSettings(
           accuracy: geo.LocationAccuracy.high,
           distanceFilter: 0,
-          intervalDuration: const Duration(seconds: 10),
-          foregroundNotificationConfig: const geo.ForegroundNotificationConfig(
+          intervalDuration: Duration(seconds: active ? 5 : 10),
+          foregroundNotificationConfig: geo.ForegroundNotificationConfig(
             notificationTitle: 'Alvzyo Driver location',
             notificationText:
                 'Location is shared while you are online or completing a ride.',
-            enableWakeLock: true,
+            enableWakeLock: active,
           ),
         ),
       );
@@ -129,7 +134,7 @@ class QuickRideMaps {
     final q = query.trim();
     if (q.length < 2) return const [];
     return _remember(
-      'search:${q.toLowerCase()}:$language',
+      'search:${q.toLowerCase()}:$language:${proximity?.latitude.toStringAsFixed(2)}:${proximity?.longitude.toStringAsFixed(2)}',
       const Duration(minutes: 10),
       () async {
         await _nominatimSlot();
@@ -242,16 +247,21 @@ class QuickRideMaps {
     required LatLng origin,
     required LatLng destination,
     bool includeSteps = false,
+    String language = "en",
   }) => _remember(
-    'route:${origin.latitude.toStringAsFixed(5)}:${origin.longitude.toStringAsFixed(5)}:${destination.latitude.toStringAsFixed(5)}:${destination.longitude.toStringAsFixed(5)}:$includeSteps',
+    'route:${origin.latitude.toStringAsFixed(5)}:${origin.longitude.toStringAsFixed(5)}:${destination.latitude.toStringAsFixed(5)}:${destination.longitude.toStringAsFixed(5)}:$includeSteps:$language',
     const Duration(minutes: 5),
     () async {
       final coordinates =
           '${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}';
       final uri = Uri.https(
-        'router.project-osrm.org',
-        '/route/v1/driving/$coordinates',
+        useMapbox ? 'api.mapbox.com' : 'router.project-osrm.org',
+        useMapbox
+            ? '/directions/v5/mapbox/driving/$coordinates'
+            : '/route/v1/driving/$coordinates',
         {
+          if (useMapbox) 'access_token': _key,
+          if (useMapbox && includeSteps) 'language': language,
           'alternatives': 'false',
           'overview': 'full',
           'geometries': 'geojson',
@@ -268,9 +278,7 @@ class QuickRideMaps {
           )
           .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200)
-        throw StateError(
-          'OpenStreetMap route service failed (${response.statusCode}).',
-        );
+        throw StateError('Route service failed (${response.statusCode}).');
       final payload = _map(jsonDecode(response.body));
       if (payload['code'] != 'Ok')
         throw StateError(
@@ -278,7 +286,7 @@ class QuickRideMaps {
         );
       final routes = payload['routes'] as List<dynamic>? ?? const [];
       if (routes.isEmpty)
-        throw StateError('OpenStreetMap returned no drivable route.');
+        throw StateError('Routing provider returned no drivable route.');
       final route = _map(routes.first);
       final geometry = _map(route['geometry']);
       final raw = geometry['coordinates'] as List<dynamic>? ?? const [];
@@ -290,7 +298,7 @@ class QuickRideMaps {
           )
           .toList(growable: false);
       if (points.length < 2)
-        throw StateError('OpenStreetMap returned an incomplete route.');
+        throw StateError('Routing provider returned an incomplete route.');
       final steps = <QuickRideRouteStep>[];
       if (includeSteps) {
         for (final rawLeg in route['legs'] as List<dynamic>? ?? const []) {
@@ -312,7 +320,7 @@ class QuickRideMaps {
             if (road.isNotEmpty) instruction += ' onto $road';
             steps.add(
               QuickRideRouteStep(
-                instruction: instruction,
+                instruction: maneuver['instruction']?.toString() ?? instruction,
                 location:
                     location.length >= 2 &&
                         location[0] is num &&
@@ -657,12 +665,62 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
                 ],
               ),
             fm.MarkerLayer(markers: _markers()),
-            fm.RichAttributionWidget(
-              alignment: fm.AttributionAlignment.bottomRight,
-              attributions: const [
-                fm.TextSourceAttribution('© OpenStreetMap contributors'),
-              ],
-            ),
+            if (QuickRideMaps.useMapbox)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        GestureDetector(
+                          onTap: () =>
+                              launchUrl(Uri.https('www.mapbox.com', '/')),
+                          child: Image.asset(
+                            'assets/mapbox.png',
+                            package: 'quick_ride_maps',
+                            width: 88,
+                            height: 23,
+                            semanticLabel: 'Mapbox',
+                          ),
+                        ),
+                        for (final (label, url) in [
+                          ('© Mapbox', 'https://www.mapbox.com/about/maps/'),
+                          (
+                            '© OpenStreetMap',
+                            'https://www.openstreetmap.org/copyright',
+                          ),
+                          (
+                            'Improve this map',
+                            'https://apps.mapbox.com/feedback/',
+                          ),
+                        ])
+                          GestureDetector(
+                            onTap: () => launchUrl(Uri.parse(url)),
+                            child: ColoredBox(
+                              color: Colors.white,
+                              child: Text(
+                                ' $label ',
+                                style: const TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              fm.RichAttributionWidget(
+                alignment: fm.AttributionAlignment.bottomRight,
+                attributions: const [
+                  fm.TextSourceAttribution('© OpenStreetMap contributors'),
+                ],
+              ),
           ],
         ),
         if (!_mapReady)

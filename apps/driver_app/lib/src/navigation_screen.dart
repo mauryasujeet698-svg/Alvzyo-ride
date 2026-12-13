@@ -1,3 +1,5 @@
+import 'driver_location.dart';
+import 'driver_theme.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -8,12 +10,8 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:quick_ride_maps/quick_ride_maps.dart';
 
-
 class DriverRideNavigationScreen extends StatefulWidget {
-  const DriverRideNavigationScreen({
-    super.key,
-    required this.rideId,
-  });
+  const DriverRideNavigationScreen({super.key, required this.rideId});
 
   final String rideId;
 
@@ -48,8 +46,7 @@ class _DriverRideNavigationScreenState
   bool _finishing = false;
   bool _voiceGuidanceEnabled = true;
   String? _lastAnnouncedInstruction;
-  DateTime _lastRouteFetchedAt =
-      DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastRouteFetchedAt = DateTime.fromMillisecondsSinceEpoch(0);
   LatLng? _lastRouteOrigin;
 
   bool get _navigatingToDestination => _status == 'in_progress';
@@ -122,7 +119,7 @@ class _DriverRideNavigationScreenState
           : ride['pickup_address']?.toString();
 
       await _initializeVoiceGuidance();
-      final current = await QuickRideMaps.currentPosition();
+      final current = await QuickRideMaps.currentPosition(forceRefresh: true);
       if (!mounted) return;
       final origin = LatLng(current.latitude, current.longitude);
       setState(() {
@@ -133,13 +130,16 @@ class _DriverRideNavigationScreenState
         _loading = false;
       });
 
-      await _loadRoute(force: true);
+      unawaited(_loadRoute(force: true));
+      _onLocation(current);
+      if (!mounted) return;
       _locationSubscription = QuickRideMaps.watchDriverPosition().listen(
         _onLocation,
         onError: (Object error) {
           if (mounted) {
             setState(() {
-              _error = 'Live GPS updates are unavailable. Check GPS and try again.';
+              _error =
+                  'Live GPS updates are unavailable. Check GPS and try again.';
             });
           }
         },
@@ -156,7 +156,9 @@ class _DriverRideNavigationScreenState
 
   Future<void> _initializeVoiceGuidance() async {
     try {
-      await _tts.setLanguage('en-IN');
+      await _tts.setLanguage(
+        DriverThemeController.language.value == 'hi' ? 'hi-IN' : 'en-IN',
+      );
       await _tts.setSpeechRate(0.48);
       await _tts.setVolume(1.0);
     } catch (_) {
@@ -165,8 +167,7 @@ class _DriverRideNavigationScreenState
   }
 
   Future<void> _announceInstruction(String instruction) async {
-    if (!_voiceGuidanceEnabled ||
-        instruction == _lastAnnouncedInstruction) {
+    if (!_voiceGuidanceEnabled || instruction == _lastAnnouncedInstruction) {
       return;
     }
     _lastAnnouncedInstruction = instruction;
@@ -178,7 +179,17 @@ class _DriverRideNavigationScreenState
   }
 
   void _onLocation(dynamic position) {
-    if (!mounted || _targetPosition == null) return;
+    if (!mounted) return;
+    unawaited(
+      DriverLocation.publish(position, active: true).catchError((Object error) {
+        if (mounted)
+          setState(
+            () => _error =
+                'Location sync interrupted. Retrying on the next GPS fix.',
+          );
+      }),
+    );
+    if (_targetPosition == null) return;
     final next = LatLng(
       (position.latitude as num).toDouble(),
       (position.longitude as num).toDouble(),
@@ -199,19 +210,24 @@ class _DriverRideNavigationScreenState
       unawaited(_announceInstruction(_instruction!));
     }
 
-
     final last = _lastRouteOrigin;
     final moved = last == null || _distanceMeters(last, next) >= 120;
     final elapsed =
         DateTime.now().difference(_lastRouteFetchedAt) >=
-            const Duration(seconds: 30);
-    if (!_arrived && (moved || elapsed)) {
+        const Duration(seconds: 30);
+    if (!_arrived &&
+        (moved ||
+            (elapsed && _distanceMeters(last, next) > 35) ||
+            _routePoints.isEmpty)) {
       unawaited(_loadRoute());
     }
   }
 
   Future<void> _markPickupArrival() async {
-    if (_arrivalTransitionInFlight || _status == 'arrived' || _navigatingToDestination) return;
+    if (_arrivalTransitionInFlight ||
+        _status == 'arrived' ||
+        _navigatingToDestination)
+      return;
     _arrivalTransitionInFlight = true;
     try {
       if (_status == 'accepted') {
@@ -236,7 +252,10 @@ class _DriverRideNavigationScreenState
       if (mounted) setState(() => _status = 'arrived');
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'You are near the pickup, but arrival could not be confirmed. Please retry.');
+        setState(
+          () => _error =
+              'You are near the pickup, but arrival could not be confirmed. Please retry.',
+        );
       }
     } finally {
       _arrivalTransitionInFlight = false;
@@ -246,11 +265,13 @@ class _DriverRideNavigationScreenState
   Future<void> _callCustomer() async {
     final phone = _customerPhone?.trim() ?? '';
     if (phone.isEmpty) {
-      if (mounted) setState(() => _error = 'Customer phone number is not available.');
+      if (mounted)
+        setState(() => _error = 'Customer phone number is not available.');
       return;
     }
     final opened = await launchUrl(Uri(scheme: 'tel', path: phone));
-    if (!opened && mounted) setState(() => _error = 'Could not open the phone dialer.');
+    if (!opened && mounted)
+      setState(() => _error = 'Could not open the phone dialer.');
   }
 
   Future<void> _loadRoute({bool force = false}) async {
@@ -273,6 +294,7 @@ class _DriverRideNavigationScreenState
         origin: origin,
         destination: target,
         includeSteps: true,
+        language: DriverThemeController.language.value,
       );
       if (!mounted) return;
       setState(() {
@@ -290,11 +312,11 @@ class _DriverRideNavigationScreenState
       if (_instruction != null) {
         unawaited(_announceInstruction(_instruction!));
       }
-
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = 'Route guidance is temporarily unavailable. Please try again.';
+          _error =
+              'Route guidance is temporarily unavailable. Please try again.';
         });
       }
     } finally {
@@ -329,11 +351,9 @@ class _DriverRideNavigationScreenState
     final dLng = (b.longitude - a.longitude) * radians;
     final sinLat = math.sin(dLat / 2);
     final sinLng = math.sin(dLng / 2);
-    final haversine = sinLat * sinLat +
-        math.cos(lat1) * math.cos(lat2) * sinLng * sinLng;
-    return earthRadius *
-        2 *
-        math.asin(math.sqrt(haversine.clamp(0.0, 1.0)));
+    final haversine =
+        sinLat * sinLat + math.cos(lat1) * math.cos(lat2) * sinLng * sinLng;
+    return earthRadius * 2 * math.asin(math.sqrt(haversine.clamp(0.0, 1.0)));
   }
 
   void _centerMap() {
@@ -418,210 +438,210 @@ class _DriverRideNavigationScreenState
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _status == 'arrived'
-              ? _arrivalMessage(
-                  'You are at the pickup point.',
-                  'Return to the ride controls to verify the passenger OTP and start the trip.',
-                )
-              : current == null || target == null
-                  ? _errorState()
-                  : Column(
-                      children: [
-                        Expanded(
-                          child: QuickRideMapView(
-                            key: ValueKey('driver-navigation-mapbox-${widget.rideId}'),
-                            initialCenter: current,
-                            currentPosition: current,
-                            pickup: _navigatingToDestination ? null : target,
-                            destination: _navigatingToDestination ? target : null,
-                            routePoints: _routePoints,
-                            followCurrentPosition: true,
-                            navigationCamera: true,
-                            recenterSignal: _mapRecenterSignal,
-                            onMapCreated: (map) => _mapController = map,
+          ? _arrivalMessage(
+              'You are at the pickup point.',
+              'Return to the ride controls to verify the passenger OTP and start the trip.',
+            )
+          : current == null || target == null
+          ? _errorState()
+          : Column(
+              children: [
+                Expanded(
+                  child: QuickRideMapView(
+                    key: ValueKey('driver-navigation-mapbox-${widget.rideId}'),
+                    initialCenter: current,
+                    currentPosition: current,
+                    pickup: _navigatingToDestination ? null : target,
+                    destination: _navigatingToDestination ? target : null,
+                    routePoints: _routePoints,
+                    followCurrentPosition: true,
+                    navigationCamera: true,
+                    recenterSignal: _mapRecenterSignal,
+                    onMapCreated: (map) => _mapController = map,
+                  ),
+                ),
+                if (_error != null)
+                  Material(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(_error!)),
+                          TextButton(
+                            onPressed: () => _loadRoute(force: true),
+                            child: const Text('RETRY'),
                           ),
-                        ),
-                        if (_error != null)
-                          Material(
-                            color: Theme.of(context).colorScheme.errorContainer,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  Expanded(child: Text(_error!)),
-                                  TextButton(
-                                    onPressed: () => _loadRoute(force: true),
-                                    child: const Text('RETRY'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        if (_arrived)
-                          _arrivalMessage(
-                            _navigatingToDestination
-                                ? 'You have reached the destination.'
-                                : 'You have reached the pickup point.',
-                            _navigatingToDestination
-                                ? 'Return to the ride controls and complete the trip after confirming the drop-off.'
-                                : 'Return to the ride controls to mark arrival and verify the passenger OTP.',
-                          )
-                        else
-                          _navigationStatusCard(),
-                      ],
+                        ],
+                      ),
                     ),
+                  ),
+                if (_arrived)
+                  _arrivalMessage(
+                    _navigatingToDestination
+                        ? 'You have reached the destination.'
+                        : 'You have reached the pickup point.',
+                    _navigatingToDestination
+                        ? 'Return to the ride controls and complete the trip after confirming the drop-off.'
+                        : 'Return to the ride controls to mark arrival and verify the passenger OTP.',
+                  )
+                else
+                  _navigationStatusCard(),
+              ],
+            ),
     );
   }
 
   Widget _navigationStatusCard() => SafeArea(
-        top: false,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.08),
-                blurRadius: 16,
-                offset: const Offset(0, -4),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _instruction ?? 'Calculating route…',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-              ),
-              if (_destinationAddress != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  _destinationAddress!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _navigationMetric(
-                      'Remaining',
-                      _formatDistance(_distanceRemaining),
-                    ),
-                  ),
-                  Expanded(
-                    child: _navigationMetric(
-                      'ETA',
-                      _formatDuration(_durationRemaining),
-                    ),
-                  ),
-                  Expanded(
-                    child: _navigationMetric(
-                      'Status',
-                      _routeRequestInFlight ? 'Rerouting' : 'Navigating',
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (_customerPhone != null && _customerPhone!.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _callCustomer,
-                  icon: const Icon(Icons.call_outlined),
-                  label: const Text('Call customer'),
-                ),
-              ],
-              OutlinedButton.icon(
-                onPressed: _finishing ? null : _finishNavigation,
-                icon: const Icon(Icons.arrow_back_rounded),
-                label: const Text('Return to ride controls'),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _navigationMetric(String label, String value) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.labelSmall),
-          Text(
-            value,
-            style: Theme.of(context)
-                .textTheme
-                .titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
+    top: false,
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
           ),
         ],
-      );
-
-  Widget _arrivalMessage(String title, String subtitle) => SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.flag_circle_rounded,
-                  size: 64,
-                  color: Colors.green,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  title,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(subtitle, textAlign: TextAlign.center),
-                if (_customerPhone != null && _customerPhone!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  OutlinedButton.icon(
-                    onPressed: _callCustomer,
-                    icon: const Icon(Icons.call_outlined),
-                    label: const Text('Call customer'),
-                  ),
-                ],
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: _finishing ? null : _finishNavigation,
-                  icon: const Icon(Icons.arrow_back),
-                  label: const Text('Return to ride controls'),
-                ),
-              ],
-            ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _instruction ?? 'Calculating route…',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
           ),
-        ),
-      );
-
-  Widget _errorState() => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          if (_destinationAddress != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _destinationAddress!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
             children: [
-              const Icon(Icons.navigation_outlined, size: 56),
-              const SizedBox(height: 12),
-              Text(
-                _error ?? 'Navigation is unavailable.',
-                textAlign: TextAlign.center,
+              Expanded(
+                child: _navigationMetric(
+                  'Remaining',
+                  _formatDistance(_distanceRemaining),
+                ),
               ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () => context.go('/'),
-                icon: const Icon(Icons.arrow_back_rounded),
-                label: const Text('Back to ride controls'),
+              Expanded(
+                child: _navigationMetric(
+                  'ETA',
+                  _formatDuration(_durationRemaining),
+                ),
+              ),
+              Expanded(
+                child: _navigationMetric(
+                  'Status',
+                  _routeRequestInFlight ? 'Rerouting' : 'Navigating',
+                ),
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          if (_customerPhone != null && _customerPhone!.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _callCustomer,
+              icon: const Icon(Icons.call_outlined),
+              label: const Text('Call customer'),
+            ),
+          ],
+          OutlinedButton.icon(
+            onPressed: _finishing ? null : _finishNavigation,
+            icon: const Icon(Icons.arrow_back_rounded),
+            label: const Text('Return to ride controls'),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _navigationMetric(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: Theme.of(context).textTheme.labelSmall),
+      Text(
+        value,
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+      ),
+    ],
+  );
+
+  Widget _arrivalMessage(String title, String subtitle) => SafeArea(
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.flag_circle_rounded,
+              size: 64,
+              color: Colors.green,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.headlineSmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(subtitle, textAlign: TextAlign.center),
+            if (_customerPhone != null &&
+                _customerPhone!.trim().isNotEmpty) ...[
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: _callCustomer,
+                icon: const Icon(Icons.call_outlined),
+                label: const Text('Call customer'),
+              ),
+            ],
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _finishing ? null : _finishNavigation,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Return to ride controls'),
+            ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
+
+  Widget _errorState() => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.navigation_outlined, size: 56),
+          const SizedBox(height: 12),
+          Text(
+            _error ?? 'Navigation is unavailable.',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => context.go('/'),
+            icon: const Icon(Icons.arrow_back_rounded),
+            label: const Text('Back to ride controls'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

@@ -134,6 +134,55 @@ class _CustomerRideTrackingScreenState
         .subscribe();
   }
 
+  Future<bool>? _eligibleEarly;
+  Future<void> _endHere() async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Allow this ride to end here?'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'The driver can finish within two minutes. Your fare will use the recorded trip, subject to the minimum fare.',
+            ),
+          ),
+          for (final (label, key) in [
+            ('My destination changed', 'destination_changed'),
+            ('I want to stop here', 'stop_here'),
+            ('Safety concern', 'safety'),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, key),
+              child: Text(label),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Keep riding'),
+          ),
+        ],
+      ),
+    );
+    if (reason == null || !mounted) return;
+    try {
+      await QuickRideBackend.client.rpc(
+        'authorize_early_stop',
+        params: {'p_ride': widget.rideId, 'p_reason': reason},
+      );
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Confirmed. Ask your driver to complete the trip now.',
+            ),
+          ),
+        );
+    } catch (_) {
+      if (mounted)
+        setState(() => _error = 'Unable to confirm this stop. Please retry.');
+    }
+  }
+
   Future<void> _syncDriverLocationSubscription() async {
     final driverId = _active ? _driverId : null;
     if (driverId == _subscribedDriverId) return;
@@ -270,6 +319,9 @@ class _CustomerRideTrackingScreenState
       setState(() {
         _tracking = data;
         if (_ride?['status'] == 'in_progress') {
+          _eligibleEarly ??= QuickRideBackend.client
+              .rpc('can_end_early', params: {'p_ride': widget.rideId})
+              .then((value) => value == true);
           _deliveryCode ??= QuickRideBackend.client.rpc(
             'customer_delivery_code',
             params: {'p_ride_id': widget.rideId},
@@ -771,6 +823,17 @@ class _CustomerRideTrackingScreenState
                             ),
                           ),
                         ),
+                        if (ride['status'] == 'in_progress')
+                          FutureBuilder<bool>(
+                            future: _eligibleEarly,
+                            builder: (_, check) => check.data == true
+                                ? OutlinedButton.icon(
+                                    onPressed: _endHere,
+                                    icon: const Icon(Icons.pin_drop_outlined),
+                                    label: const Text('End here'),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
                         if (ride['status'] == 'in_progress')
                           FutureBuilder<dynamic>(
                             future: _deliveryCode,
