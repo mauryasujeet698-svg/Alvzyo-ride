@@ -82,8 +82,10 @@ class QuickRideMaps {
 
   // Coalesce simultaneous callers, never retain a completed location.
   static Future<geo.Position>? _acquiring;
-  static Future<geo.Position> currentPosition({bool forceRefresh = false}) =>
-      _acquiring ??= _freshFix().whenComplete(() => _acquiring = null);
+  static Future<geo.Position> currentPosition({
+    bool forceRefresh = false,
+    bool pickup = false,
+  }) => _acquiring ??= _freshFix(pickup).whenComplete(() => _acquiring = null);
 
   static bool validFix(geo.Position fix, {double maxAccuracy = 25}) {
     final age = DateTime.now().difference(fix.timestamp);
@@ -96,7 +98,7 @@ class QuickRideMaps {
         (fix.latitude != 0 || fix.longitude != 0);
   }
 
-  static Future<geo.Position> _freshFix() async {
+  static Future<geo.Position> _freshFix(bool pickup) async {
     if (!await geo.Geolocator.isLocationServiceEnabled()) {
       throw StateError(
         'Location services are disabled. Enable GPS and try again.',
@@ -117,6 +119,32 @@ class QuickRideMaps {
       throw StateError(
         'Enable Precise location in app permissions, then retry.',
       );
+    }
+    // A short continuous acquisition lets Android refine an initial coarse fix.
+    // Keep driver foreground-service subscriptions separate from this pickup path.
+    if (pickup) {
+      try {
+        return await geo.Geolocator.getPositionStream(
+              locationSettings: geo.AndroidSettings(
+                accuracy: geo.LocationAccuracy.high,
+                distanceFilter: 0,
+                intervalDuration: const Duration(seconds: 1),
+              ),
+            )
+            .transform(
+              StreamTransformer.fromHandlers(
+                handleData: (geo.Position fix, EventSink<geo.Position> sink) {
+                  if (validFix(fix)) sink.add(fix);
+                },
+              ),
+            )
+            .timeout(const Duration(seconds: 18))
+            .first;
+      } on TimeoutException {
+        throw StateError(
+          'GPS is still imprecise. Retry outdoors or select a pickup manually.',
+        );
+      }
     }
     final clock = Stopwatch()..start();
     while (clock.elapsed < const Duration(seconds: 17)) {
@@ -386,6 +414,18 @@ class QuickRideMapController {
     EdgeInsets padding = const EdgeInsets.fromLTRB(36, 175, 36, 250),
   }) {
     if (points.length >= 2) {
+      final size = _map.camera.nonRotatedSize;
+      if (size.height <= 0 || size.width <= 0) return;
+      final fraction = (size.height * .50 / (padding.vertical + 1)).clamp(
+        0.0,
+        1.0,
+      );
+      padding = EdgeInsets.fromLTRB(
+        padding.left,
+        padding.top * fraction,
+        padding.right,
+        padding.bottom * fraction,
+      );
       _map.fitCamera(
         fm.CameraFit.coordinates(coordinates: points, padding: padding),
       );
@@ -532,6 +572,12 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
     setState(() {
       _mapReady = true;
     });
+    if (widget.routePoints.isEmpty && widget.cameraTarget != null) {
+      _controller?.moveTo(
+        widget.cameraTarget!,
+        zoom: widget.navigationCamera ? 17 : 15.5,
+      );
+    }
     widget.onMapCreated?.call(_controller!);
   }
 
@@ -586,11 +632,6 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
           ),
         );
       } else {
-        add(
-          LatLng(current.latitude + 0.00010, current.longitude),
-          const Color(0xFF159B65),
-          16,
-        );
         add(current, const Color(0xFF2463EB), 12);
       }
     }
@@ -606,6 +647,7 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
   void didUpdateWidget(covariant QuickRideMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final recenter =
+        (oldWidget.routePoints.isNotEmpty && widget.routePoints.isEmpty) ||
         widget.recenterSignal != oldWidget.recenterSignal ||
         (widget.followCurrentPosition &&
             oldWidget.currentPosition != widget.currentPosition) ||
@@ -679,22 +721,6 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
                     points: widget.routePoints,
                     color: const Color(0xFF2167D5),
                     strokeWidth: 5,
-                  ),
-                ],
-              ),
-            if (widget.showUserLocation && widget.currentPosition != null)
-              fm.PolylineLayer(
-                polylines: [
-                  fm.Polyline(
-                    points: [
-                      widget.currentPosition!,
-                      LatLng(
-                        widget.currentPosition!.latitude + 0.00010,
-                        widget.currentPosition!.longitude,
-                      ),
-                    ],
-                    color: const Color(0xFF263238),
-                    strokeWidth: 2.5,
                   ),
                 ],
               ),

@@ -1,3 +1,4 @@
+import 'src/ai_screen.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -258,6 +259,14 @@ class QuickRideAdminApp extends StatelessWidget {
     ),
     routes: [
       GoRoute(path: '/', builder: (_, __) => const AdminDashboardScreen()),
+      GoRoute(
+        path: '/assistant',
+        builder: (_, __) => const AiScreen(controls: false),
+      ),
+      GoRoute(
+        path: '/ai-controls',
+        builder: (_, __) => const AiScreen(controls: true),
+      ),
       GoRoute(
         path: '/dashboard',
         builder: (_, __) => const AdminDashboardScreen(),

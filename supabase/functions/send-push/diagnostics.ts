@@ -26,3 +26,12 @@ export function rejection(status: number, payload: unknown) {
   if (status >= 500) return "PROVIDER_UNAVAILABLE";
   return "REQUEST_REJECTED";
 }
+
+export function notificationTag(data:Record<string,string>){
+ if(data.safety_event_id)return 'safety-'+data.safety_event_id;
+ if(data.type==='ride_offer'||data.type==='ride_chain_offer')return data.offer_id||data.chain_offer_id;
+ if(data.notification_source==='support_reply'&&data.ticket_id&&!data.type)return 'support-'+data.ticket_id;
+ if(data.ride_id && ['driver_assigned','ride_arriving','ride_arrived','ride_start','ride_completed','ride_cancel','ride_cancelled','shared_auto_driver_assigned'].includes(data.type))return 'ride-'+data.ride_id;
+ if(data.shared_auto_trip_id&&data.type==='shared_auto_route_updated')return 'shared-'+data.shared_auto_trip_id;
+ return undefined;
+}

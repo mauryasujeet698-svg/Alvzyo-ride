@@ -1,4 +1,4 @@
-import { rejection } from "./diagnostics.ts";
+import { notificationTag, rejection } from "./diagnostics.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const corsHeaders = {
@@ -310,7 +310,7 @@ Deno.serve(async (req: Request) => {
 
   const isOffer = data.type === "ride_offer" || data.type === "ride_chain_offer";
   const offerExpiryMs = Date.parse(data.expires_at ?? "");
-  const offerId = data.offer_id ?? data.chain_offer_id;
+  const tag = notificationTag(data);
   if (isOffer && (!Number.isFinite(offerExpiryMs) || offerExpiryMs <= Date.now())) {
     return respond(200, { attempted: 0, sent: 0, stale_tokens_removed: 0 });
   }
@@ -369,7 +369,7 @@ Deno.serve(async (req: Request) => {
               android: {
                 priority: "HIGH",
                 ...(isOffer ? { ttl: `${offerTtl}s` } : {}),
-                notification: { channel_id: isOffer ? "ride_offers" : "updates", sound: "default", default_vibrate_timings: true, ...(isOffer && offerId ? { tag: offerId } : {}) },
+                notification: { channel_id: isOffer ? "ride_offers" : "updates", sound: "default", default_vibrate_timings: true, ...(tag ? { tag } : {}) },
               },
               apns: {
                 ...(isOffer ? { headers: { "apns-expiration": String(Math.floor(offerExpiryMs / 1000)) } } : {}),

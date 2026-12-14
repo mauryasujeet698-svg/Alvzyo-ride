@@ -571,20 +571,6 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 subtitle: Text(user?.email ?? 'Driver partner'),
               ),
             ),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.share_outlined),
-                title: Text(context.tr('Share App')),
-                onTap: () => shareDriver(context),
-              ),
-            ),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.system_update_outlined),
-                title: Text(context.tr('App Updates')),
-                onTap: () => context.push('/section/updates'),
-              ),
-            ),
             for (final (icon, title, description, route) in [
               (
                 Icons.badge_outlined,
@@ -616,6 +602,18 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 'How it works and installed version',
                 'about',
               ),
+              (
+                Icons.share_outlined,
+                'Share App',
+                'Invite another driver',
+                'share',
+              ),
+              (
+                Icons.system_update_outlined,
+                'App Updates',
+                'Version and installation options',
+                'updates',
+              ),
             ])
               Card(
                 margin: const EdgeInsets.symmetric(vertical: 6),
@@ -632,6 +630,10 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   subtitle: Text(description),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
+                    if (route == 'share') {
+                      await shareDriver(context);
+                      return;
+                    }
                     await context.push('/section/$route');
                     if (mounted && route == 'details')
                       setState(() => _data = _load());

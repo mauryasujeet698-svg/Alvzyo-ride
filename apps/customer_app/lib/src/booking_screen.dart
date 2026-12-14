@@ -303,6 +303,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     _locating = false;
     _failedFix = null;
     setState(() {
+      ++_previewEpoch;
+      _previewRoutePoints = [];
+      _loadingPreviewRoute = false;
+      _mapRecenterSignal++;
       _selectPickup = pickup;
       _editingLocation = true;
       _locationSearch.clear();
@@ -392,6 +396,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _editingLocation = false;
         _locationSearch.clear();
         _locationSuggestions = const [];
+        ++_previewEpoch;
+        _previewRoutePoints = [];
+        _mapRecenterSignal++;
         _quote = null;
         _serviceQuotes = [];
         _booking = null;
@@ -430,7 +437,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
     if (mounted && epoch == _previewEpoch)
-      setState(() => _loadingPreviewRoute = true);
+      setState(() {
+        _previewRoutePoints = [];
+        _loadingPreviewRoute = true;
+      });
     try {
       final route = await QuickRideMaps.drivingRoute(
         origin: LatLng(pickup.latitude, pickup.longitude),
@@ -470,7 +480,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       _error = null;
     });
     try {
-      final position = await QuickRideMaps.currentPosition(forceRefresh: fresh);
+      final position = await QuickRideMaps.currentPosition(
+        forceRefresh: fresh,
+        pickup: true,
+      );
       if (!mounted || epoch != _pointEpoch) return;
       await _setPoint(
         longitude: position.longitude,
@@ -555,6 +568,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         } else {
           _destination = point;
         }
+        ++_previewEpoch;
+        _previewRoutePoints = [];
+        _mapRecenterSignal++;
         _quote = null;
         _serviceQuotes = [];
         _booking = null;
@@ -578,6 +594,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   }
 
   List<LatLng> get _quoteRoutePoints {
+    if (_editingLocation || _locating) return const [];
     final geometryValue = _quote?['route_geometry'];
     if (geometryValue is! Map) return _previewRoutePoints;
     final geometry = Map<String, dynamic>.from(geometryValue);

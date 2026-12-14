@@ -1496,7 +1496,11 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                                         ListTile(
                                           title: Text(
                                             entry['author_role'] == 'admin'
-                                                ? 'Alvzyo Support'
+                                                ? (entry['body']
+                                                          .toString()
+                                                          .startsWith('[AI] ')
+                                                      ? 'Alvzyo AI'
+                                                      : 'Alvzyo Support')
                                                 : customer,
                                           ),
                                           subtitle: Text(

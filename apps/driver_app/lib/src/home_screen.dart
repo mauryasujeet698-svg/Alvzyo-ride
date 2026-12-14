@@ -1,3 +1,4 @@
+import 'package:quick_ride_notifications/quick_ride_notifications.dart';
 import 'driver_strings.dart';
 import 'driver_location.dart';
 import 'pickup_distance.dart';
@@ -42,6 +43,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   String? _message;
   Future<bool>? _isNew;
+  Map<String, dynamic>? _verifiedProfile;
+  Timer? _retryTimer;
+  int _retries = 0;
+  void _scheduleRetry() {
+    if (_retryTimer != null || _retries >= 5) return;
+    _retryTimer = Timer(Duration(seconds: 1 << _retries++), () {
+      _retryTimer = null;
+      if (mounted && QuickRideAuth.currentUser != null) _retryProfile();
+    });
+  }
+
   bool _onTrip = false;
 
   void _retryProfile() {
@@ -87,6 +99,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     unawaited(_detectCurrentPosition());
     _lifecycle = AppLifecycleListener(
       onResume: () {
+        if (_retries > 0) _retryProfile();
         unawaited(_pollPendingOffers());
         if (_online && _locationSubscription == null) _startLocationUpdates();
         unawaited(_detectCurrentPosition());
@@ -118,6 +131,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           _idleWarning?.cancel();
           _idleKey = null;
           _restoredRideId = null;
+          QuickRideNotifications.shownOffers.clear();
+          QuickRideNotifications.visibleDriverRides.clear();
+          _verifiedProfile = null;
           _seenOfferIds.clear();
           _offerDetailsCache.clear();
         } else {
@@ -137,6 +153,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
+    QuickRideNotifications.visibleDriverRides.clear();
+    QuickRideNotifications.shownOffers.clear();
     _registration.dispose();
     _make.dispose();
     _model.dispose();
@@ -856,8 +875,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         }
       }
       if (action == 'start') values['pickupOtp'] = _otp.text.trim();
+      Map<String, dynamic> response;
       try {
-        await _invoke(action, values);
+        response = await _invoke(action, values);
       } on FunctionException catch (e) {
         if (action != 'complete' ||
             !e.details.toString().contains('EARLY_CONFIRMATION_REQUIRED'))
@@ -892,12 +912,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           ),
         );
         if (reason == null || !mounted) return;
-        await _invoke('complete', {...values, 'earlyReason': reason});
+        response = await _invoke('complete', {
+          ...values,
+          'earlyReason': reason,
+        });
       }
       if (action == 'start' || action == 'complete') _otp.clear();
       if (action == 'complete' && mounted) {
-        setState(
-          () => _message = 'Trip completed. Fare was calculated by the server.',
+        final result = response['result'];
+        final fare = result is Map ? result['final_fare'] : null;
+        final message = completionMessage(fare);
+        setState(() => _message = message);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            duration: const Duration(seconds: 8),
+          ),
         );
       }
     });
@@ -1006,6 +1036,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }
 
     if (_streamUser != user.id) {
+      if (_verifiedProfile?['user_id'] != user.id) _verifiedProfile = null;
       _streamUser = user.id;
       _isNew = null;
       final db = QuickRideBackend.client;
@@ -1041,14 +1072,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           key: ValueKey(user.id),
           stream: _profileStream,
           builder: (context, snapshot) {
-            final driver = snapshot.data?.isNotEmpty == true
+            final fresh = snapshot.data?.isNotEmpty == true
                 ? snapshot.data!.first
                 : null;
+            if (snapshot.hasError) _scheduleRetry();
+            if (fresh != null &&
+                fresh['user_id'] == user.id &&
+                !snapshot.hasError &&
+                snapshot.connectionState == ConnectionState.active) {
+              _verifiedProfile = fresh;
+              _retries = 0;
+              _retryTimer?.cancel();
+              _retryTimer = null;
+            }
+            final recovering =
+                snapshot.hasError ||
+                snapshot.connectionState == ConnectionState.waiting;
+            final driver = recovering ? _verifiedProfile : fresh;
             if (snapshot.connectionState == ConnectionState.waiting &&
                 driver == null) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (snapshot.hasError) return _profileError();
+            if (snapshot.hasError && driver == null) return _profileError();
             if (driver == null) {
               _isNew ??= _invoke(
                 'onboarding_state',
@@ -1058,21 +1103,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 builder: (_, check) {
                   if (check.connectionState != ConnectionState.done)
                     return const Center(child: CircularProgressIndicator());
-                  if (check.data != true) return _profileError();
+                  if (check.data != true) {
+                    _scheduleRetry();
+                    return _profileError();
+                  }
                   return _applicationForm();
                 },
               );
             }
             _isNew = null;
             final status = driver['verification_status'].toString();
-            if (status != 'approved') return _pendingApproval(status);
+            if (status != 'approved')
+              return recovering ? _profileError() : _pendingApproval(status);
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _streamUser == driver['user_id'])
+              if (!recovering && mounted && _streamUser == driver['user_id'])
                 unawaited(_syncAvailabilityFromProfile(driver));
             });
 
             return RefreshIndicator(
               onRefresh: () async {
+                _retries = 0;
+                _retryProfile();
                 setState(() => _offerDetailsCache.clear());
                 await _pollPendingOffers();
               },
@@ -1098,6 +1149,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                     true,
                           )
                           .toList();
+                      QuickRideNotifications.shownOffers = rows
+                          .map((row) => row['id'].toString())
+                          .toSet();
                       for (final row in rows) {
                         final offerId = row['id'].toString();
                         if (_seenOfferIds.add(offerId)) {
@@ -1129,7 +1183,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   ),
 
                   const SizedBox(height: 12),
-                  _availabilityCard(),
+                  if (recovering)
+                    const ListTile(
+                      leading: Icon(Icons.cloud_off),
+                      title: Text('Reconnecting… Pull down to retry.'),
+                    )
+                  else
+                    _availabilityCard(),
                   const SizedBox(height: 12),
                   if (_message != null) ...[
                     const SizedBox(height: 8),
@@ -1174,6 +1234,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   StreamBuilder<List<Map<String, dynamic>>>(
                     stream: _ridesStream,
                     builder: (context, rideSnapshot) {
+                      QuickRideNotifications.visibleDriverRides.clear();
                       if (rideSnapshot.hasError)
                         return const Text(
                           'Ride status is temporarily unavailable.',
@@ -1199,6 +1260,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         }
                         return false;
                       }).toList();
+                      QuickRideNotifications.visibleDriverRides = {
+                        for (final ride in active)
+                          if (ride['shared_auto_trip_id'] == null)
+                            ride['id'].toString(): ride['status'].toString(),
+                      };
                       if (active.isEmpty) return const SizedBox.shrink();
                       final sharedTripIds = active
                           .where((row) => row['shared_auto_trip_id'] != null)
@@ -1901,6 +1967,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   'The ride has been removed from your active work.',
                 ),
               ),
+            if (status == 'cancelled' && ride['final_fare'] is num)
+              Text(
+                'Final fare ₹${(ride['final_fare'] as num).toStringAsFixed(2)}',
+              ),
             if (ride['pickup_address'] != null)
               Text('Pickup: ' + ride['pickup_address'].toString()),
             if (ride['destination_address'] != null)
@@ -2031,3 +2101,7 @@ class _OfferCountdownState extends State<_OfferCountdown> {
   Widget build(BuildContext context) =>
       _remaining == 0 ? const SizedBox.shrink() : widget.builder(_remaining);
 }
+
+String completionMessage(Object? fare) => fare is num
+    ? 'Trip completed · Final fare ₹${fare.toStringAsFixed(2)}'
+    : 'Trip completed. Check My Rides for the final fare.';

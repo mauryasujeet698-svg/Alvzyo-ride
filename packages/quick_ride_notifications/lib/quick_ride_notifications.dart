@@ -38,6 +38,50 @@ Future<void> quickRideFirebaseBackgroundHandler(RemoteMessage message) async {
 class QuickRideNotifications {
   QuickRideNotifications._();
 
+  // Only suppress routine events on the exact live screen. FCM still
+  // owns all delivery while the application is backgrounded.
+  static Set<String> shownOffers = {};
+  static Map<String, String> visibleDriverRides = {};
+  static bool alreadyVisible(Map data, String path, AppLifecycleState? state) {
+    if (state != AppLifecycleState.resumed ||
+        data['safety_event_id'] != null ||
+        data['notification_source'] == 'admin_console')
+      return false;
+    final type = data['type'];
+    if (type == null &&
+        data['notification_source'] == 'support_reply' &&
+        data['ticket_id'] != null)
+      return path == '/support/request/${data['ticket_id']}';
+    if (type == 'ride_offer')
+      return data['offer_id'] != null &&
+          (path == '/offer/${data['offer_id']}' ||
+              (path == '/' && shownOffers.contains(data['offer_id'])));
+    if (!const {
+      'driver_assigned',
+      'ride_arriving',
+      'ride_arrived',
+      'ride_start',
+      'ride_completed',
+      'ride_cancel',
+      'ride_cancelled',
+      'shared_auto_driver_assigned',
+    }.contains(type))
+      return false;
+    final id = data['ride_id'];
+    if (id is! String || id.isEmpty) return false;
+    if (path == '/ride/$id') return true;
+    if (path != '/') return false;
+    final status = visibleDriverRides[id];
+    return status != null &&
+        status ==
+            const {
+              'driver_assigned': 'accepted',
+              'ride_arriving': 'driver_arriving',
+              'ride_arrived': 'arrived',
+              'ride_start': 'in_progress',
+            }[type];
+  }
+
   static bool _initialized = false;
   static String? _loadedKey;
   static String? get _inboxKey {
@@ -311,9 +355,34 @@ class QuickRideNotifications {
       'received_at': DateTime.now().toIso8601String(),
       'is_read': false,
     };
+    String? group(Map row) {
+      if (row['safety_event_id'] != null) return null;
+      if (row['ticket_id'] != null &&
+          row['notification_source'] == 'support_reply')
+        return 'support-${row['ticket_id']}';
+      if (row['ride_id'] != null &&
+          const {
+            'driver_assigned',
+            'ride_arriving',
+            'ride_arrived',
+            'ride_start',
+            'ride_completed',
+            'ride_cancel',
+            'ride_cancelled',
+            'shared_auto_driver_assigned',
+          }.contains(row['type']))
+        return 'ride-${row['ride_id']}';
+      return null;
+    }
+
+    final idGroup = group(data);
     inbox.value = [
       entry,
-      ...inbox.value.where((item) => item['id'] != id),
+      ...inbox.value.where(
+        (item) =>
+            item['id'] != id &&
+            (idGroup == null || group(item['data'] as Map? ?? {}) != idGroup),
+      ),
     ].take(50).toList(growable: false);
     await _saveInbox();
   }

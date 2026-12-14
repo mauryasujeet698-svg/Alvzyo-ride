@@ -42,11 +42,11 @@ jobs:
           deno-version: v2.x
       - name: Type-check Supabase Edge Functions
         run: |
-          for fn in admin-service-areas delete-account driver-ride-actions ride-booking ride-share send-push; do
+          for fn in admin-service-areas delete-account driver-ride-actions ride-booking ride-share send-push ride-ai; do
             deno check --config "supabase/functions/$fn/deno.json" "supabase/functions/$fn/index.ts"
           done
       - name: Test shared Auto route planner
-        run: deno test supabase/functions/_shared/shared-auto-routing.test.ts supabase/tests/push.test.ts
+        run: deno test supabase/functions/_shared/shared-auto-routing.test.ts supabase/tests/push.test.ts supabase/tests/ai.test.ts
       - name: Run application and shared-package tests
         run: |
           for app in apps/customer_app apps/driver_app apps/admin_app; do

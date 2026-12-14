@@ -116,6 +116,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   int _pickupEpoch = 0, _routeEpoch = 0;
   void _recentsChanged() => setState(() {});
   void _manualPickup() {
+    _clearDestination();
     _devicePickup = false;
     _currentPosition = null;
     _fixTime = null;
@@ -145,7 +146,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       }
     });
     try {
-      final position = await QuickRideMaps.currentPosition(forceRefresh: fresh);
+      final position = await QuickRideMaps.currentPosition(
+        forceRefresh: fresh,
+        pickup: true,
+      );
       if (!mounted || epoch != _pickupEpoch) return;
       final point = LatLng(position.latitude, position.longitude);
       setState(() {
@@ -200,6 +204,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   void _onSearchChanged(String value) {
+    if (!_selectingPickup && _destination != null) setState(_clearDestination);
     _failedQuery = null;
     _searchDebounce?.cancel();
     if (value.trim().length < 2) {
@@ -270,6 +275,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       });
       if (mounted) setState(() {});
       await _refreshRoute();
+      if (_destination != place && !wasSelectingPickup) return;
       if (!wasSelectingPickup &&
           _pickup != null &&
           _destination != null &&
@@ -288,6 +294,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   Future<void> _refreshRoute() async {
     final epoch = ++_routeEpoch;
     _failedRoute = false;
+    _route = null;
     final origin = _pickup?.point;
     final destination = _destination?.point;
     if (origin == null || destination == null) {
@@ -380,7 +387,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       );
       return;
     }
-    context.push(
+    final pushed = context.push(
       '/book',
       extra: {
         'pickup': {
@@ -397,6 +404,24 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         },
       },
     );
+    setState(_clearDestination);
+    pushed.then((_) {
+      if (mounted &&
+          _devicePickup &&
+          !_loadingLocation &&
+          _destination == null &&
+          ModalRoute.of(context)?.isCurrent == true)
+        unawaited(_detectCurrentLocation(fresh: true));
+    });
+  }
+
+  void _clearDestination() {
+    ++_routeEpoch;
+    _destination = null;
+    _route = null;
+    _failedRoute = false;
+    _loadingRoute = false;
+    _mapRecenterSignal++;
   }
 
   @override
@@ -704,6 +729,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         unawaited(() async {
                           await _refreshRoute();
                           if (!wasSelectingPickup &&
+                              _destination == selected &&
                               _pickup != null &&
                               _destination != null &&
                               mounted) {

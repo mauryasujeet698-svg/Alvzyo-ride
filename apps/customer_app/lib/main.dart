@@ -120,6 +120,14 @@ class _QuickRideCustomerBootstrapState
 
   void _handleForegroundMessage(dynamic message) {
     unawaited(QuickRideNotifications.recordMessage(message));
+    final path =
+        QuickRideCustomerApp.router.routeInformationProvider.value.uri.path;
+    if (QuickRideNotifications.alreadyVisible(
+      message.data,
+      path,
+      WidgetsBinding.instance.lifecycleState,
+    ))
+      return;
     final notification = message.notification;
     if (notification == null) return;
     final route = _notificationRoute(message);

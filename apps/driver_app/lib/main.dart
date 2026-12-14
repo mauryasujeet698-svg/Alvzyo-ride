@@ -122,10 +122,13 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
 
   void _handleForegroundMessage(dynamic message) {
     unawaited(QuickRideNotifications.recordMessage(message));
-    // The Realtime offer card owns the foreground alert and countdown.
-    if (message.data['type'] == 'ride_offer' &&
-        QuickRideDriverApp.router.routeInformationProvider.value.uri.path ==
-            '/')
+    final path =
+        QuickRideDriverApp.router.routeInformationProvider.value.uri.path;
+    if (QuickRideNotifications.alreadyVisible(
+      message.data,
+      path,
+      WidgetsBinding.instance.lifecycleState,
+    ))
       return;
     final notification = message.notification;
     if (notification == null) return;
