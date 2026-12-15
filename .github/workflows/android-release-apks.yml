@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - release/device-20261215
       - fix/dispatch-registration-ed0114d
     paths:
       - ".github/workflows/android-release-apks.yml"
@@ -302,6 +303,10 @@ jobs:
               echo "::error::Missing complete release APK for ${app}."
               exit 1
             fi
+            build_tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+            "$build_tools" verify --print-certs "$source" | grep 'certificate SHA-256 digest'
+            "$(dirname "$build_tools")/aapt" dump badging "$source" > "$RUNNER_TEMP/$app.badging"
+            grep -F "package: name='com.alvzyo.ride.${app}'" "$RUNNER_TEMP/$app.badging"
             cp "$source" "$output"
             echo "Built ${output} ($(stat -c%s "$output") bytes)"
           done
@@ -316,7 +321,7 @@ jobs:
             find dist -type f -name '*.apk' -printf '%p %s bytes\n' | sort
           } > dist/RELEASE_INFO.txt
           (cd dist && find . -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum) > dist/SHA256SUMS.txt
-          cat dist/RELEASE_INFO.txt
+          cat dist/RELEASE_INFO.txt dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: alvzyo-customer-release
