@@ -115,36 +115,22 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
     }
   }
 
-  void _handleOpenedMessage(dynamic message) {
-    unawaited(QuickRideNotifications.recordMessage(message));
+  void _handleOpenedMessage(dynamic message) async {
+    if(await QuickRideNotifications.accept(message)) unawaited(QuickRideNotifications.recordMessage(message));
+    if(!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _openMessage(message));
   }
 
-  void _handleForegroundMessage(dynamic message) {
+  void _handleForegroundMessage(dynamic message) async {
+    if(!await QuickRideNotifications.accept(message) || !mounted) return;
     unawaited(QuickRideNotifications.recordMessage(message));
-    final path =
-        QuickRideDriverApp.router.routeInformationProvider.value.uri.path;
-    if (QuickRideNotifications.alreadyVisible(
-      message.data,
-      path,
-      WidgetsBinding.instance.lifecycleState,
-    ))
-      return;
-    final notification = message.notification;
-    if (notification == null) return;
-    QuickRideDriverApp.messengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${notification.title ?? 'Alvzyo'}\n'
-          '${notification.body ?? 'You have an update.'}',
-        ),
-        action: SnackBarAction(
-          label: 'OPEN',
-          onPressed: () => _openMessage(message),
-        ),
-        duration: const Duration(seconds: 8),
-      ),
-    );
+    final path=QuickRideDriverApp.router.routeInformationProvider.value.uri.path;
+    if(QuickRideNotifications.alreadyVisible(message.data,path,WidgetsBinding.instance.lifecycleState)) return;
+    final notice=message.notification;
+    if(notice==null) return;
+    
+    QuickRideNotifications.banner(QuickRideDriverApp.router.routerDelegate.navigatorKey.currentState?.overlay,
+      notice.title??'Alvzyo',notice.body??'',()=>_openMessage(message),ride:message.data['ride_id']);
   }
 
   @override

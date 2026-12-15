@@ -167,7 +167,7 @@ class _CustomerRideTrackingScreenState
   Future<void> _cancelRide() async {
     if (_cancellingRide || !_active) return;
     final started = _ride?['status'] == 'in_progress';
-    final reason = await chooseCancellationReason(context, started: started);
+    final reason = await chooseCancellationReason(context, started: started,stage:_ride?['status']);
     if (reason == null || !mounted) return;
     setState(() {
       _cancellingRide = true;

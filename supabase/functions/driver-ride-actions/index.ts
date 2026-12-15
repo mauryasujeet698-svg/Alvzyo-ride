@@ -619,7 +619,9 @@ Deno.serve(async (req: Request) => {
       }
       const { data: rideBefore } = await db.from("rides").select("customer_id")
         .eq("id", rideId).eq("driver_id", user.id).maybeSingle();
-      const { data, error } = await db.rpc("driver_ride_transition", {
+      const { data, error } = action==="cancel" ? await db.rpc("cancel_driver_with_reason",{
+        p_ride:rideId,p_driver:user.id,p_reason:body.reason??"Driver cancelled"
+      }) : await db.rpc("driver_ride_transition", {
         p_ride_id: rideId,
         p_driver_id: user.id,
         p_action: action,

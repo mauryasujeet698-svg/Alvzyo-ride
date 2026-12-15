@@ -348,6 +348,16 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  if (tag?.startsWith("ride-") && !isOffer && !data.safety_event_id) {
+    const expected: Record<string,string> = {driver_assigned:"accepted",shared_auto_driver_assigned:"accepted",
+      ride_arriving:"driver_arriving",ride_arrived:"arrived",ride_start:"in_progress",
+      ride_completed:"completed",ride_cancel:"cancelled",ride_cancelled:"cancelled"};
+    const {data: ride} = await db.from("rides").select("status,updated_at").eq("id",data.ride_id).maybeSingle();
+    if (!ride || ride.status !== expected[data.type]) return respond(200,{attempted:0,sent:0,obsolete:true});
+    data.event_time = ride.updated_at;
+    data.ride_status = ride.status;
+  }
+  if(isOffer) console.info("offer_fcm",data.offer_id,Date.now());
   const receipt = data.notification_source === "admin_console" ? crypto.randomUUID() : null;
   const results = await Promise.all(devices.map(async (device: { id: string; token: string; target_kind: string }) => {
     try {
@@ -368,6 +378,7 @@ Deno.serve(async (req: Request) => {
               data: receipt ? {...data, receipt, device_id: device.id} : data,
               android: {
                 priority: "HIGH",
+                ...(data.ride_status && tag ? {collapse_key:tag,ttl:["completed","cancelled"].includes(data.ride_status)?"300s":"30s"} : {}),
                 ...(isOffer ? { ttl: `${offerTtl}s` } : {}),
                 notification: { channel_id: isOffer ? "ride_offers" : "updates", sound: "default", default_vibrate_timings: true, ...(tag ? { tag } : {}) },
               },

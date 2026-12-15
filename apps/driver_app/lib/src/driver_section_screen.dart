@@ -144,6 +144,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         final id = QuickRideAuth.currentUser?.id;
         if (!mounted || _account == id) return;
         setState(() {
+          _cache.clear();
           _account = id;
           _data = _load();
         });
@@ -237,9 +238,9 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete your Alvzyo account?'),
+        title: const Text('Delete your Alvzyo Driver account?'),
         content: const Text(
-          'This permanently blocks sign-in. If your account has ride, payment, safety or support history, those records are retained where required and your personal profile is anonymized. This action cannot be undone.',
+          'This permanently blocks sign-in across Alvzyo Ride, including Customer access. If your account has ride, payment, safety or support history, those records are retained where required and your personal profile is anonymized. This action cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -248,7 +249,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete account'),
+            child: const Text('Delete Account'),
           ),
         ],
       ),
@@ -257,6 +258,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     setState(() => _deletingAccount = true);
     try {
       await QuickRideBackend.invoke('delete-account', body: const {});
+      _cache.clear();
       await QuickRideAuth.signOut();
       if (mounted) context.go('/');
     } catch (error) {
@@ -297,7 +299,20 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     }
   }
 
-  Future<dynamic> _load() async {
+  static final _cache=<(String,String),(DateTime,dynamic)>{};
+  (String,String) get _key=>(_account??'',widget.section);
+  dynamic get _cached=>_account==null?null:_cache[_key]?.$2;
+  Future<dynamic> _load({bool force=false}) async {
+    final key=_key;
+    if(_account==null || !const ['details','documents','profile','rides'].contains(widget.section)) return _fetch();
+    if(force) _cache.clear();
+    final entry=_cache[key];
+    if(entry!=null && DateTime.now().difference(entry.$1)<const Duration(seconds:20)) return entry.$2;
+    final value=await _fetch();
+    if(mounted && _key==key && QuickRideAuth.currentUser?.id==key.$1) _cache[key]=(DateTime.now(),value);
+    return value;
+  }
+  Future<dynamic> _fetch() async {
     if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null) {
       return null;
     }
@@ -418,7 +433,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           params: {'p_fields': changes},
         );
       }
-      if (mounted) setState(() => _data = _load());
+      if (mounted) setState(() => _data = _load(force:true));
     } catch (_) {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
@@ -636,7 +651,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     }
                     await context.push('/section/$route');
                     if (mounted && route == 'details')
-                      setState(() => _data = _load());
+                      setState(() => _data = _load(force:true));
                   },
                 ),
               ),
@@ -844,6 +859,12 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
               leading: const Icon(Icons.logout_rounded),
               title: const Text('Log out'),
               onTap: () async {
+                final confirm=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+                  title:const Text('Log out of Alvzyo?'),actions:[
+                    TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
+                    FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Log out'))]));
+                if(confirm!=true || !mounted) return;
+                _cache.clear();
                 await QuickRideAuth.signOut();
                 if (mounted) context.go('/');
               },
@@ -945,7 +966,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   await _refreshPermissionStatus();
                   return;
                 }
-                setState(() => _data = _load());
+                setState(() => _data = _load(force:true));
                 try {
                   await _data;
                 } catch (_) {
@@ -968,8 +989,9 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                         if (needsData && signedIn)
                           FutureBuilder<dynamic>(
                             future: _data,
+                            initialData:_cached,
                             builder: (context, snapshot) {
-                              if (snapshot.connectionState ==
+                              if (!snapshot.hasData && snapshot.connectionState ==
                                   ConnectionState.waiting) {
                                 return const Center(
                                   child: Padding(

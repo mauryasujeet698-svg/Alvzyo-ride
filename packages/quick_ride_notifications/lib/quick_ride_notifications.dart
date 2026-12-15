@@ -5,7 +5,7 @@ import 'package:firebase_app_installations/firebase_app_installations.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -80,6 +80,75 @@ class QuickRideNotifications {
               'ride_arrived': 'arrived',
               'ride_start': 'in_progress',
             }[type];
+  }
+
+  static const phases = {
+    'driver_assigned':'accepted','shared_auto_driver_assigned':'accepted',
+    'ride_arriving':'driver_arriving','ride_arrived':'arrived',
+    'ride_start':'in_progress','ride_completed':'completed',
+    'ride_cancel':'cancelled','ride_cancelled':'cancelled',
+  };
+  static const order = {'accepted':1,'driver_arriving':2,'arrived':3,
+    'in_progress':4,'completed':5,'cancelled':5};
+  static final _seen=<String,int>{};
+  static bool advance(String id, String status){
+    final rank=order[status]??0;
+    if(rank<=(_seen[id]??0)) return false;
+    _seen[id]=rank;
+    if(_seen.length>100) _seen.remove(_seen.keys.first);
+    return true;
+  }
+  static OverlayEntry? _entry;
+  static Timer? _timer;
+  static String? _bannerRide;
+  static void dismiss(){
+    _timer?.cancel();
+    _entry?.remove();
+    _entry=null;
+    _bannerRide=null;
+  }
+  static void banner(OverlayState? overlay,String title,String body,VoidCallback? open,{String? ride}){
+    if(overlay==null || WidgetsBinding.instance.lifecycleState!=AppLifecycleState.resumed) return;
+    dismiss();
+    _bannerRide=ride;
+    final entry=OverlayEntry(builder:(context)=>Positioned(top:0,left:8,right:8,
+      child:SafeArea(bottom:false,child:Dismissible(key:UniqueKey(),onDismissed:(_)=>dismiss(),
+        child:Card(elevation:6,child:ListTile(dense:true,
+          title:Text(title,maxLines:1,overflow:TextOverflow.ellipsis),
+          subtitle:body.isEmpty?null:Text(body,maxLines:2,overflow:TextOverflow.ellipsis),
+          onTap:(){dismiss();open?.call();},
+          trailing:IconButton(tooltip:'Dismiss',onPressed:dismiss,icon:const Icon(Icons.close))))))));
+    _entry=entry;
+    overlay.insert(entry);
+    _timer=Timer(const Duration(seconds:5),dismiss);
+  }
+  static void reconcile(String id,String status){
+    if(advance(id,status) && _bannerRide==id) dismiss();
+  }
+  static Future<bool> accept(RemoteMessage message) async {
+    final data=message.data;
+    final id=data['ride_id'];
+    final expected=phases[data['type']];
+    if(data['safety_event_id']!=null || data['notification_source']=='admin_console') return true;
+    if(data['type']=='ride_offer'||data['type']=='ride_chain_offer'){
+      final expiry=DateTime.tryParse(data['expires_at']??'');
+      return expiry!=null && expiry.isAfter(DateTime.now());
+    }
+    if(expected==null) return true;
+    final sent=DateTime.tryParse(data['event_time']??'')??message.sentTime;
+    if(id is! String || sent==null || sent.isAfter(DateTime.now().add(const Duration(seconds:30))) ||
+       DateTime.now().difference(sent)>const Duration(minutes:5)) return false;
+    final account=_inboxKey;
+    if(account==null) return false;
+    try{
+      final row=await QuickRideBackend.client.from('rides').select('status').eq('id',id).maybeSingle();
+      if(account!=_inboxKey || row==null) return false;
+      if(row['status']!=expected){
+        reconcile(id,row['status'].toString());
+        return false;
+      }
+      return advance(id,expected);
+    }catch(_){return false;}
   }
 
   static bool _initialized = false;
@@ -238,7 +307,9 @@ class QuickRideNotifications {
           .listen((state) {
             final user = state.session?.user;
             if (state.event == AuthChangeEvent.signedOut) {
-              _signingOut = true;
+              dismiss();
+    _seen.clear();
+    _signingOut = true;
               _savedUser = null;
               _currentFcmToken = null;
               _loadedKey = null;
@@ -376,6 +447,11 @@ class QuickRideNotifications {
     }
 
     final idGroup = group(data);
+    if(idGroup!=null && idGroup.startsWith('ride-')){
+      final prior=inbox.value.where((m)=>group(m['data'] as Map? ?? {})==idGroup).firstOrNull;
+      final rank=order[phases[data['type']]]??0;
+      if((_seen[data['ride_id']]??0)>rank || (prior!=null && (order[phases[prior['data']['type']]]??0)>=rank)) return;
+    }
     inbox.value = [
       entry,
       ...inbox.value.where(
@@ -559,6 +635,8 @@ class QuickRideNotifications {
     if (!_initialized || !QuickRideBackend.isInitialized) return;
     final user = QuickRideBackend.client.auth.currentUser;
     if (user == null) return;
+    dismiss();
+    _seen.clear();
     _signingOut = true;
     _savedUser = null;
     _retry?.cancel();

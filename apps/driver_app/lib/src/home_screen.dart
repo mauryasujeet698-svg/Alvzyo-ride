@@ -76,6 +76,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   bool _loadingDocuments = false;
   String? _uploadingDocumentType;
   final Map<String, DateTime?> _documentExpiryDates = {};
+  String? _session;
   final Set<String> _seenOfferIds = <String>{};
   final Map<String, Future<Map<String, dynamic>>> _offerDetailsCache = {};
   final List<Map<String, dynamic>> _polledOffers = [];
@@ -96,16 +97,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _session=QuickRideBackend.isInitialized?QuickRideAuth.currentUser?.id:null;
     unawaited(_detectCurrentPosition());
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (_retries > 0) _retryProfile();
         unawaited(_pollPendingOffers());
         if (_online && _locationSubscription == null) _startLocationUpdates();
-        unawaited(_detectCurrentPosition());
+        if(_locationSubscription==null) unawaited(_detectCurrentPosition());
       },
     );
-    _offerPollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    _offerPollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_online &&
           _offerRealtimeFailed &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -116,7 +118,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     if (QuickRideBackend.isInitialized) {
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
-        if (!mounted) return;
+        if (!mounted || _session==QuickRideAuth.currentUser?.id) return;
+        _session=QuickRideAuth.currentUser?.id;
         setState(() {});
         if (QuickRideAuth.currentUser == null) {
           _locationSubscription?.cancel();
@@ -611,7 +614,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         );
         if (mounted)
           setState(() {
-            _currentPosition = LatLng(position.latitude, position.longitude);
+            _showPosition(LatLng(position.latitude, position.longitude));
             _mapRecenterSignal++;
           });
         final fix = <String, dynamic>{
@@ -731,12 +734,32 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }
   }
 
+  LatLng? _labelPoint;
+  String? _locationLabel;
+  DateTime? _lookup;
+  void _showPosition(LatLng point){
+    _currentPosition=point;
+    if(_labelPoint!=null && const Distance()(_labelPoint!,point)<120) return;
+    if(_lookup!=null && DateTime.now().difference(_lookup!)<const Duration(minutes:1)){
+      _locationLabel=null;
+      return;
+    }
+    _labelPoint=point;
+    _lookup=DateTime.now();
+    _locationLabel=null;
+    unawaited(QuickRideMaps.reverseGeocode(point).then((label){
+      if(mounted && _labelPoint==point && _currentPosition!=null && const Distance()(_currentPosition!,point)<120){
+        setState(()=>_locationLabel=label);
+      }
+    }).catchError((Object e){if(_labelPoint==point) _labelPoint=null;}));
+  }
+
   Future<void> _detectCurrentPosition() async {
     try {
       final position = await QuickRideMaps.currentPosition();
       if (!mounted) return;
       setState(() {
-        _currentPosition = LatLng(position.latitude, position.longitude);
+        _showPosition(LatLng(position.latitude, position.longitude));
         _mapRecenterSignal++;
       });
       if (!_online &&
@@ -785,6 +808,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             followCurrentPosition: false,
             recenterSignal: _mapRecenterSignal,
           ),
+          if(offer==null && _locationLabel!=null)
+            Positioned(top:MediaQuery.paddingOf(context).top+8,left:12,right:56,
+              child:IgnorePointer(child:Card(child:Padding(padding:const EdgeInsets.all(8),
+                child:Text(_locationLabel!,maxLines:2,overflow:TextOverflow.ellipsis))))),
           if (offer != null)
             Positioned(
               top: MediaQuery.paddingOf(context).top + 8,
@@ -826,10 +853,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           (position) async {
             if (mounted) {
               setState(() {
-                _currentPosition = LatLng(
-                  position.latitude,
-                  position.longitude,
-                );
+                if(QuickRideMaps.validFix(position,maxAccuracy:50)) _showPosition(LatLng(position.latitude,position.longitude));
               });
             }
             try {
@@ -855,9 +879,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         );
   }
 
-  Future<void> _transition(String action, String rideId) async {
+  Future<void> _transition(String action, String rideId,{String? stage}) async {
+    String? reason;
+    if(action=='cancel'){
+      reason=await showDialog<String>(context:context,builder:(dialog)=>SimpleDialog(
+        title:const Text('Cancel ride?'),
+        children:[for(final item in ['Vehicle issue','Safety concern','Emergency',if(stage=='arrived') 'Customer no-show',if(stage!='arrived') 'Cannot reach pickup','Customer requested cancellation'])
+          SimpleDialogOption(onPressed:()=>Navigator.pop(dialog,item),child:Text(item)),
+          SimpleDialogOption(onPressed:()=>Navigator.pop(dialog),child:const Text('Keep ride'))]));
+      if(reason==null || !mounted) return;
+    }
     await _run(() async {
-      final values = <String, dynamic>{'rideId': rideId};
+      final values = <String, dynamic>{'rideId': rideId,if(reason!=null)'reason':reason};
       if (action == 'complete') {
         values['deliveryCode'] = _otp.text.trim();
         if (_otp.text.isEmpty) {
@@ -1155,6 +1188,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       for (final row in rows) {
                         final offerId = row['id'].toString();
                         if (_seenOfferIds.add(offerId)) {
+                          debugPrint('offer received $offerId db=${row["offered_at"]} at=${DateTime.now().toUtc()} realtime=${offerSnapshot.hasData}');
+                          WidgetsBinding.instance.addPostFrameCallback((_){
+                            if(mounted) debugPrint('offer frame $offerId ${DateTime.now().toUtc()}');
+                          });
                           unawaited(SystemSound.play(SystemSoundType.alert));
                         }
                       }
@@ -2049,7 +2086,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               ),
             if (['accepted', 'driver_arriving', 'arrived'].contains(status))
               TextButton(
-                onPressed: _busy ? null : () => _transition('cancel', id),
+                onPressed: _busy ? null : () => _transition('cancel', id,stage:status),
                 child: Text(context.tr('Cancel ride')),
               ),
           ],
@@ -2083,6 +2120,7 @@ class _OfferCountdownState extends State<_OfferCountdown> {
   @override
   void initState() {
     super.initState();
+    _session=QuickRideBackend.isInitialized?QuickRideAuth.currentUser?.id:null;
     if (_remaining > 0) {
       _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
         setState(() {});

@@ -108,8 +108,9 @@ class _QuickRideCustomerBootstrapState
     return null;
   }
 
-  void _handleOpenedMessage(dynamic message) {
-    unawaited(QuickRideNotifications.recordMessage(message));
+  void _handleOpenedMessage(dynamic message) async {
+    if(await QuickRideNotifications.accept(message)) unawaited(QuickRideNotifications.recordMessage(message));
+    if(!mounted) return;
     final route = _notificationRoute(message);
     if (route != null) {
       WidgetsBinding.instance.addPostFrameCallback(
@@ -118,32 +119,16 @@ class _QuickRideCustomerBootstrapState
     }
   }
 
-  void _handleForegroundMessage(dynamic message) {
+  void _handleForegroundMessage(dynamic message) async {
+    if(!await QuickRideNotifications.accept(message) || !mounted) return;
     unawaited(QuickRideNotifications.recordMessage(message));
-    final path =
-        QuickRideCustomerApp.router.routeInformationProvider.value.uri.path;
-    if (QuickRideNotifications.alreadyVisible(
-      message.data,
-      path,
-      WidgetsBinding.instance.lifecycleState,
-    ))
-      return;
-    final notification = message.notification;
-    if (notification == null) return;
-    final route = _notificationRoute(message);
-    QuickRideCustomerApp.messengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${notification.title ?? 'Alvzyo Rides'}\n${notification.body ?? 'You have an update.'}',
-        ),
-        action: route == null
-            ? null
-            : SnackBarAction(
-                label: 'OPEN',
-                onPressed: () => QuickRideCustomerApp.router.push(route),
-              ),
-      ),
-    );
+    final path=QuickRideCustomerApp.router.routeInformationProvider.value.uri.path;
+    if(QuickRideNotifications.alreadyVisible(message.data,path,WidgetsBinding.instance.lifecycleState)) return;
+    final notice=message.notification;
+    if(notice==null) return;
+    final route=_notificationRoute(message);
+    QuickRideNotifications.banner(QuickRideCustomerApp.router.routerDelegate.navigatorKey.currentState?.overlay,
+      notice.title??'Alvzyo',notice.body??'',route==null?null:()=>QuickRideCustomerApp.router.push(route),ride:message.data['ride_id']);
   }
 
   @override

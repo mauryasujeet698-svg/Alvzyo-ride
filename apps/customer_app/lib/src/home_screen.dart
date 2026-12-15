@@ -1,3 +1,4 @@
+import 'package:quick_ride_notifications/quick_ride_notifications.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -99,9 +100,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     'in_progress',
   };
 
+  final _lastStates=<String,String>{};
   void _bindActiveRides() {
     final userId = QuickRideAuth.currentUser?.id;
     if (userId == _rideStreamUser) return;
+    _lastStates.clear();
     _rideStreamUser = userId;
     _activeRideStream = userId == null
         ? null
@@ -110,7 +113,25 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               .stream(primaryKey: ['id'])
               .eq('customer_id', userId)
               .order('created_at', ascending: false)
-              .limit(15);
+              .limit(15).map((rows){
+                for(final r in rows){
+                  final id=r['id'].toString(), status=r['status'].toString();
+                  final before=_lastStates[id];
+                  _lastStates[id]=status;
+                  if(before==null || before==status) continue;
+                  final label=const {'accepted':'Ride accepted','driver_arriving':'Driver on the way','arrived':'Driver arrived','in_progress':'Ride started','completed':'Ride completed','cancelled':'Ride cancelled'}[status];
+                  if(label==null || !QuickRideNotifications.advance(id,status)) continue;
+                  final event=DateTime.tryParse(r['updated_at']??'');
+                  if(event==null || DateTime.now().difference(event)>const Duration(minutes:2)) continue;
+                  WidgetsBinding.instance.addPostFrameCallback((_){
+                    if(!mounted || _lastStates[id]!=status || _rideStreamUser!=userId) return;
+                    final router=GoRouter.of(context);
+                    QuickRideNotifications.banner(router.routerDelegate.navigatorKey.currentState?.overlay,label,'',
+                      (){if(router.routeInformationProvider.value.uri.path!='/ride/$id') router.push('/ride/$id');},ride:id);
+                  });
+                }
+                return rows;
+              });
   }
 
   late final NetworkRecovery _recovery;

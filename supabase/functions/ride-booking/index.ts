@@ -113,8 +113,8 @@ async function notifyUsers(
   }
 }
 
-async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string, includeChainOffers = true) {
-  const { data: offers } = await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: false });
+async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string, includeChainOffers = true, chainOnly=false) {
+  const { data: offers } = chainOnly ? {data:[]} : await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: false });
   if (!offers?.length && !includeChainOffers) return;
   const { data: ride } = await db.from("rides")
     .select("vehicle_category_id")
@@ -237,6 +237,7 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return error(400, "INVALID_JSON", "Request body must be valid JSON"); }
 
   const action = body.action;
+  const receivedAt=Date.now();
   if (action === "dispatch_retry") {
     const rideId = String(body.rideId ?? "");
     if (!/^[0-9a-f-]{36}$/i.test(rideId)) {
@@ -661,6 +662,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const ride = bookingResult.ride as Record<string, unknown>;
+    console.info("ride_created",ride.id,Date.parse(String(body.clientTime)),receivedAt,Date.now());
     let sharedAuto: Record<string, unknown> | null = null;
     let sharedAutoJoined = false;
     if (rideMode === "shared_auto" && bookingResult.created === true) {
@@ -797,10 +799,18 @@ Deno.serve(async (req: Request) => {
     if (bookingResult.created && !sharedAutoJoined) {
       // The scheduled search recovers if this instance stops after responding.
       const start = async () => {
+        console.info("lookup_start",ride.id,Date.now());
         const { error: dispatchError } = await db.rpc("advance_ride_search", { p_ride_id: ride.id });
         if (dispatchError) console.warn("Initial dispatch failed", dispatchError.code);
-        if (rideMode !== "parcel") await db.rpc("create_ride_chain_offer_batch", { p_next_ride_id: ride.id });
-        await notifyOfferedDrivers(db, url, serviceKey, String(ride.id));
+        console.info("offers_committed",ride.id,Date.now());
+        await Promise.all([
+          notifyOfferedDrivers(db,url,serviceKey,String(ride.id),false),
+          (async()=>{
+            if(rideMode==="parcel") return;
+            await db.rpc("create_ride_chain_offer_batch",{p_next_ride_id:ride.id});
+            await notifyOfferedDrivers(db,url,serviceKey,String(ride.id),true,true);
+          })()
+        ]);
       };
       const runtime = (globalThis as any).EdgeRuntime;
       if (runtime) runtime.waitUntil(start());

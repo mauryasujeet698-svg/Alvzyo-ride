@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 Future<String?> chooseCancellationReason(
   BuildContext context, {
   required bool started,
+  String? stage,
 }) {
   final reasons = started
       ? const [
@@ -12,12 +13,13 @@ Future<String?> chooseCancellationReason(
           'Wrong route or serious trip issue',
           'I need to stop the trip',
         ]
-      : const <String>[
+      : <String>[
           'Changed my plans',
           'Booked by mistake',
           'Pickup location is incorrect',
           'Destination is incorrect',
-          'Waiting too long for a driver',
+          if(stage!='arrived') 'Waiting too long for a driver',
+          if(stage=='arrived') 'Cannot locate driver',
           'Fare is higher than expected',
           'Other reason',
         ];
