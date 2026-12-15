@@ -215,7 +215,7 @@ class QuickRideMaps {
     return session.run(key, (client) async {
       Future<List<QuickRideSearchResult>> fetch(String term,{String? tag}) async {
         final uri = Uri.https(_placesHost, tag==null?'/api/':'/reverse', {
-          if(tag==null)'q':term else ...{'osm_tag':tag,'radius':'50'}, 'countrycode':'IN', 'limit':'16','lang':'en',
+          if(tag==null)'q':term else ...{'osm_tag':tag,'radius':'50'}, if(tag==null)'countrycode':'IN', 'limit':tag==null?'16':'8','lang':'en',
           if(proximity!=null)...{
             'lat':'${proximity.latitude}', 'lon':'${proximity.longitude}',
             if(tag==null)'location_bias_scale':'0.35',
@@ -255,8 +255,10 @@ class QuickRideMaps {
       final tag=const {'hospital':'amenity:hospital','railway station':'railway:station',
         'bus station':'amenity:bus_station','airport':'aeroway:aerodrome','mall':'shop:mall'}[q];
       if(tag!=null && proximity!=null){
-        final nearby=await fetch(q,tag:tag);
-        if(nearby.isNotEmpty) return nearby;
+        try{
+          final nearby=await fetch(q,tag:tag);
+          if(nearby.isNotEmpty) return nearby;
+        }on StateError{ /* Continue with the unrestricted name query. */ }
       }
       final matches=await fetch(q);
       if(matches.isNotEmpty || q.length<5) return matches;
