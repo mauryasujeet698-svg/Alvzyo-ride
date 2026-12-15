@@ -1,5 +1,6 @@
 export const reads = [
   "get_ride_summary",
+  "get_support_cases",
   "get_failed_searches",
   "get_cancellations",
   "get_pincode",
@@ -29,7 +30,7 @@ export function validate(
   ) throw Error("Specify one supported operation.");
   const params: Input = {};
   if (
-    ["get_ride_summary", "get_failed_searches", "get_cancellations"].includes(
+    ["get_ride_summary","get_support_cases", "get_failed_searches", "get_cancellations"].includes(
       tool,
     )
   ) {
@@ -135,7 +136,7 @@ export function decide(input: Input, model: Input) {
     ? ["tracking", "pin", "gps", "notifications"]
     : ["start", "offers", "gps", "notifications", "updates", "documents"];
   if (
-    !reason && allowed.includes(key) && model.confident === true &&
+    !reason && !input.previous && allowed.includes(key) && model.confident === true &&
     model.human === false && model.urgent === false && !input.attachment &&
     Number(input.length) <= 1200
   ) return { resolved: true, answer: answers[key] };
@@ -143,7 +144,7 @@ export function decide(input: Input, model: Input) {
     0,
     200,
   );
-  const why = reason || "Uncertain, attachment or unsupported request";
+  const why = reason || (input.previous ? "Follow-up after automated guidance" : "Uncertain, attachment or unsupported request");
   return {
     resolved: false,
     urgent: reason.startsWith("Safety") || model.urgent === true,

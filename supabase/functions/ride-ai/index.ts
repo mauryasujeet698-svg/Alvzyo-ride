@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
         if (!info.id) return reply({ manual: true });
         let response;
         const why = escalation(info.category, info.question);
-        if (why) response = decide(info, {});
+        if (why || info.previous) response = decide(info, {});
         else {
           try {
             const decision = await generate(
@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
           } catch {
             response = {
               resolved: false,
-              answer: "AI unavailable. Your request is with the support team.",
+              answer: "AI classification unavailable. No changes made. Your request is with the support team.",
             };
           }
         }

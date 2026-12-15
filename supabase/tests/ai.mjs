@@ -32,6 +32,7 @@ for(const key of ['master','assistant','customer','service','pincode'])await tog
 const plan=async(tool,params={})=>call('plan',{id:(await call('ask',{request:tool})).id,tool,params})
 const fare={pincode:'230001',vehicle:'bike',rate:9}
 assert.equal((await plan('get_ride_summary')).result.requests,1)
+assert.deepEqual((await plan('get_support_cases')).result,[])
 assert.equal((await plan('get_failed_searches')).result[0].failed,1)
 assert.equal((await plan('get_fares',fare)).result.per_km_rate,8)
 assert((await plan('set_vehicle_fare',fare)).error)

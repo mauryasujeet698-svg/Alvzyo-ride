@@ -1,6 +1,7 @@
 import {
   createRemoteJWKSet,
   importPKCS8,
+  importJWK,
   jwtVerify,
   SignJWT,
 } from "npm:jose@6.1.0";
@@ -9,7 +10,7 @@ const jwks = createRemoteJWKSet(
 );
 const project = "alvzyo-ride", number = "178250171089";
 export const configured = () =>
-  Boolean(Deno.env.get("GEMINI_SERVICE_ACCOUNT_JSON"));
+  Boolean(Deno.env.get("GEMINI_SERVICE_ACCOUNT_JSON") || (Deno.env.get("GCP_WIF_PRIVATE_JWK") && vertexIdentity()));
 export const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.1-flash-lite";
 export async function attest(token: string | null) {
   const allowed = Deno.env.get("AI_APP_CHECK_IDS")?.split(",").map((s) =>
@@ -26,9 +27,44 @@ export async function attest(token: string | null) {
   if (!allowed.includes(String(payload.sub))) throw Error("Unknown app");
   return true;
 }
+function vertexIdentity() {
+  const email=Deno.env.get("GEMINI_WIF_SERVICE_ACCOUNT")??"";
+  return /^[a-z][a-z0-9-]{4,28}[a-z0-9]@alvzyo-ride\.iam\.gserviceaccount\.com$/.test(email)
+    && !email.startsWith("alvzyo-fcm-sender@") ? email : "";
+}
+async function federated(email:string,raw:string){
+  const jwk=JSON.parse(raw);
+  const audience="//iam.googleapis.com/projects/"+number+"/locations/global/workloadIdentityPools/alvzyo-supabase-pool/providers/supabase-edge-oidc";
+  const scope="https://www.googleapis.com/auth/cloud-platform";
+  const key=await importJWK(jwk,"RS256");
+  const jwt=await new SignJWT({}).setProtectedHeader({alg:"RS256",typ:"JWT",kid:jwk.kid})
+    .setIssuer("https://czbelhtemzklcmssumpc.supabase.co/functions/v1/send-push")
+    .setSubject("alvzyo-supabase-edge-gemini").setAudience(audience).setIssuedAt()
+    .setExpirationTime("5m").sign(key);
+  const exchange=await fetch("https://sts.googleapis.com/v1/token",{
+    method:"POST",signal:AbortSignal.timeout(4000),headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({audience,scope,grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",
+      requested_token_type:"urn:ietf:params:oauth:token-type:access_token",
+      subject_token_type:"urn:ietf:params:oauth:token-type:jwt",subject_token:jwt}),
+  });
+  if(!exchange.ok) throw Error("Vertex federation failed");
+  const token=(await exchange.json()).access_token;
+  const res=await fetch("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"+encodeURIComponent(email)+":generateAccessToken",{
+    method:"POST",signal:AbortSignal.timeout(4000),
+    headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+    body:JSON.stringify({scope:[scope],lifetime:"3600s"}),
+  });
+  if(!res.ok) throw Error("Vertex runtime authorization failed");
+  const {accessToken}=await res.json();
+  if(typeof accessToken!=="string") throw Error("Vertex token missing");
+  cached={bearer:accessToken,expires:Date.now()+3000000};
+  return accessToken;
+}
 let cached: { expires: number; bearer: string } | undefined;
 async function access() {
   if (cached && cached.expires > Date.now()) return cached.bearer;
+  const email=vertexIdentity(),jwk=Deno.env.get("GCP_WIF_PRIVATE_JWK");
+  if(email && jwk) return await federated(email,jwk);
   const account = JSON.parse(
     Deno.env.get("GEMINI_SERVICE_ACCOUNT_JSON") || "{}",
   );
