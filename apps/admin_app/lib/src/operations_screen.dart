@@ -897,7 +897,11 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                           'Vehicle · ${change['original']['vehicle_registration']}',
                         ),
                         const Divider(),
-                        for (final entry in (change['proposed'] as Map).entries)
+                        Text("Requested · ${change['created_at']}"),
+                        for(final link in (change['links'] as Map? ?? {}).entries)
+                          TextButton.icon(onPressed:()=>launchUrl(Uri.parse(link.value),mode:LaunchMode.externalApplication),
+                            icon:const Icon(Icons.description_outlined),label:Text('Review ${link.key}')),
+                        for (final entry in (change['proposed'] as Map).entries.where((e)=>e.key!='files'))
                           ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text(

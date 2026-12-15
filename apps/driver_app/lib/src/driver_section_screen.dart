@@ -1,3 +1,5 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import 'driver_strings.dart';
 import 'ride_details.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -232,6 +234,73 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
 
   Future<void> _openAppSettings() async {
     await Geolocator.openAppSettings();
+  }
+
+  Future<void> _requestVehicle(String? current) async {
+    final db=QuickRideBackend.client;
+    final uid=_account;
+    if(uid==null) return;
+    final values=<String,String>{};
+    final files=<String,String>{};
+    int? category;
+    DateTime? expiry;
+    bool busy=false;
+    String? error;
+    try{
+      final rows=await db.from('vehicle_categories').select('id,name').eq('is_active',true).order('id');
+      if(!mounted) return;
+      final sent=await showDialog<bool>(context:context,barrierDismissible:false,builder:(dialog)=>StatefulBuilder(builder:(context,update){
+        Future<void> run(Future<void> Function() action) async {
+          if(busy) return;
+          update((){busy=true;error=null;});
+          try{await action();}catch(_){error='Check your details, upload size and connection, then retry.';}
+          finally{if(context.mounted) update(()=>busy=false);}
+        }
+        return AlertDialog(scrollable:true,title:const Text('Request vehicle change'),
+          content:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text('Current vehicle · $current. This stays active until Admin approval.'),
+            DropdownButton<int>(isExpanded:true,value:category,hint:const Text('New category'),
+              items:[for(final row in rows) if(row['name']!=current) DropdownMenuItem<int>(value:row['id'],child:Text(row['name']))],
+              onChanged:busy?null:(value)=>update(()=>category=value)),
+            for(final field in ['registration','make','model','colour'])
+              TextField(enabled:!busy,decoration:InputDecoration(labelText:field),onChanged:(v)=>values[field]=v.trim()),
+            TextButton(onPressed:busy?null:()async{
+              final date=await showDatePicker(context:context,firstDate:DateTime.now().add(const Duration(days:1)),lastDate:DateTime.now().add(const Duration(days:7300)));
+              if(context.mounted && date!=null) update(()=>expiry=date);
+            },child:Text(expiry==null?'Insurance expiry':expiry.toString().split(' ').first)),
+            const Text('PDF, JPG or PNG · up to 5 MB each'),
+            for(final key in ['vehicle_rc','insurance'])
+              TextButton.icon(icon:Icon(files.containsKey(key)?Icons.check:Icons.upload_file),
+                label:Text(key=='vehicle_rc'?'New registration certificate':'New insurance'),
+                onPressed:busy?null:()=>run(()async{
+                  final f=await FilePicker.pickFile(type:FileType.custom,allowedExtensions:const ['pdf','jpg','jpeg','png']);
+                  if(f==null) return;
+                  final size=f.lengthSync()??await f.length();
+                  if(size==null || size<1 || size>5242880) throw StateError('Size');
+                  final ext=f.extension?.toLowerCase();
+                  final path='$uid/changes/$key/${DateTime.now().microsecondsSinceEpoch}.$ext';
+                  await db.storage.from('driver-documents').uploadBinary(path,await f.readAsBytes(),
+                    fileOptions:FileOptions(contentType:ext=='pdf'?'application/pdf':ext=='png'?'image/png':'image/jpeg'));
+                  files[key]=path;
+                })),
+            if(busy) const LinearProgressIndicator(),
+            if(error!=null) Text(error!),
+          ]),actions:[
+            TextButton(onPressed:busy?null:()=>Navigator.pop(dialog),child:const Text('Cancel')),
+            FilledButton(onPressed:busy || category==null || expiry==null || files.length!=2?null:()=>run(()async{
+              if(values.length!=4 || values.values.any((v)=>v.isEmpty)) throw StateError('Missing details');
+              await db.rpc('request_vehicle_change',params:{...values,'category':category,'files':files,'insurance_until':expiry.toString().split(' ').first});
+              if(dialog.mounted) Navigator.pop(dialog,true);
+            }),child:const Text('Submit for review'))
+          ]);
+      }));
+      if(mounted && sent==true){
+        setState(()=>_data=_load(force:true));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Pending Admin Review')));
+      }
+    }catch(_){
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Vehicle options unavailable. Retry shortly.')));
+    }
   }
 
   Future<void> _deleteAccount() async {
@@ -525,7 +594,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     leading: const Icon(Icons.fact_check_outlined),
                     title: Text("Last change · ${request['status']}"),
                     subtitle: Text(
-                      (request['proposed'] as Map).entries
+                      (request['proposed'] as Map).entries.where((e)=>e.key!='files')
                           .map(
                             (e) =>
                                 "${e.key.toString().replaceAll('_', ' ')} · ${e.value}",
@@ -533,6 +602,9 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                           .join('\n'),
                     ),
                   ),
+                if(verification=='approved')
+                  ListTile(title:const Text('Request vehicle change'),enabled:request?['status']!='pending',
+                    onTap:()=>_requestVehicle(row['vehicle_category_name'])),
                 if (verification == 'approved')
                   ListTile(
                     title: const Text('Edit verified details'),

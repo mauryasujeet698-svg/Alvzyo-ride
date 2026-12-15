@@ -682,7 +682,18 @@ Deno.serve(async (req: Request) => {
     if (action==="pending_changes"){
       const {data,error}=await admin.from("driver_change_requests").select("id,driver_id,original,proposed,created_at")
         .eq("status","pending").order("created_at").limit(50);
-      return error ? fail(500,"Could not load changes") : response(200,{requests:data});
+      if(error) return fail(500,"Could not load changes");
+      const requests=await Promise.all((data??[]).map(async row=>{
+        const links: Record<string,string>={};
+        for(const kind of ["vehicle_rc","insurance"]){
+          const path=row.proposed?.files?.[kind];
+          if(typeof path!=="string" || !path.startsWith(row.driver_id+"/changes/"+kind+"/")) continue;
+          const signed=await admin.storage.from("driver-documents").createSignedUrl(path,300);
+          if(signed.data) links[kind]=signed.data.signedUrl;
+        }
+        return {...row,links};
+      }));
+      return response(200,{requests});
     }
     if (action==="review_change"){
       const {error}=await admin.rpc("review_driver_change",{

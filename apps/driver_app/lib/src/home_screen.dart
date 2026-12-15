@@ -2120,7 +2120,6 @@ class _OfferCountdownState extends State<_OfferCountdown> {
   @override
   void initState() {
     super.initState();
-    _session=QuickRideBackend.isInitialized?QuickRideAuth.currentUser?.id:null;
     if (_remaining > 0) {
       _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
         setState(() {});
