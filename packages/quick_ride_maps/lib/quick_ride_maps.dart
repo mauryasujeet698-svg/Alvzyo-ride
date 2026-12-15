@@ -214,7 +214,7 @@ class QuickRideMaps {
     return session.run(key, (client) async {
       Future<List<QuickRideSearchResult>> fetch(String term) async {
         final uri = Uri.https(_placesHost, '/api/', {
-          'q':term, 'limit':'16','lang':'en',
+          'q':term, 'countrycode':'IN', 'limit':'16','lang':'en',
           if(proximity!=null)...{
             'lat':'${proximity.latitude}', 'lon':'${proximity.longitude}',
             'location_bias_scale':'0.35',
