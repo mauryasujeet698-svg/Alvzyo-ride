@@ -83,7 +83,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             ModalRoute.of(context)?.isCurrent == true &&
             !_editingLocation &&
             _booking == null &&
-            (_pickup == null || _pickup?.fixTime != null))
+            (_pickup == null || (_pickup?.fixTime!=null && QuickRideMaps.devicePoint==null)))
           unawaited(_tryCurrentLocation(fresh: true));
       },
     );
@@ -557,6 +557,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         });
       }
       final address = await _reverseGeocode(longitude, latitude);
+      assert((){debugPrint('Selected point $latitude,$longitude GPS=$fixTime label=$address');return true;}());
       if (!mounted || epoch != _pointEpoch) return;
       final pincode = RegExp(
         r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',

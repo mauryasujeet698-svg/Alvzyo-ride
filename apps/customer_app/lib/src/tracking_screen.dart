@@ -79,9 +79,14 @@ class _CustomerRideTrackingScreenState
     'in_progress',
   }.contains(_ride?['status']);
 
+  late final AppLifecycleListener _lifecycle;
+  bool _refreshAgain=false;
   @override
   void initState() {
     super.initState();
+    _lifecycle=AppLifecycleListener(onResume:(){
+      if(mounted && (_active || _ride==null)) unawaited(_refresh(silent:true));
+    });
     _ensureRideChangesSubscription();
     unawaited(_refresh());
     // Realtime is the primary update path. This slower poll repairs missed
@@ -97,6 +102,7 @@ class _CustomerRideTrackingScreenState
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _refreshTimer?.cancel();
     final rideChannel = _rideChangesChannel;
     final driverChannel = _driverLocationChannel;
@@ -166,9 +172,14 @@ class _CustomerRideTrackingScreenState
 
   Future<void> _cancelRide() async {
     if (_cancellingRide || !_active) return;
-    final started = _ride?['status'] == 'in_progress';
+    final stage=_ride?['status'];
+    final started = stage == 'in_progress';
     final reason = await chooseCancellationReason(context, started: started,stage:_ride?['status']);
     if (reason == null || !mounted) return;
+    if(stage!=_ride?['status']){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ride status changed. Review the latest details before cancelling.')));
+      return;
+    }
     setState(() {
       _cancellingRide = true;
       _error = null;
@@ -179,16 +190,20 @@ class _CustomerRideTrackingScreenState
         body: {'action': 'cancel', 'rideId': widget.rideId, 'reason': reason},
       );
       await _refresh();
-      if (mounted && !_active) {
+      if (mounted && _ride?['status']=='cancelled') {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Your ride has been cancelled.')),
         );
       }
     } catch (error) {
-      if (mounted)
-        setState(
-          () => _error = 'We could not cancel this ride. Please try again.',
-        );
+      await _refresh(silent:true);
+      if(!mounted) return;
+      final current=_ride?['status'];
+      final message=current=='cancelled'?'This ride is already cancelled.'
+         :current!=null && !_active?'Ride closed · ${_statusLabel(current)}'
+         :current!=stage?'Ride changed. Review the current status and choose a reason again.'
+         :'Unable to confirm cancellation. Check your connection and retry.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
     } finally {
       if (mounted) setState(() => _cancellingRide = false);
     }
@@ -204,7 +219,7 @@ class _CustomerRideTrackingScreenState
       }
       return;
     }
-    if (_refreshing) return;
+    if (_refreshing) { _refreshAgain=true; return; }
     _refreshing = true;
     if (!silent && mounted) {
       setState(() {
@@ -242,6 +257,10 @@ class _CustomerRideTrackingScreenState
       });
     } finally {
       _refreshing = false;
+      if(mounted && _refreshAgain){
+        _refreshAgain=false;
+        unawaited(_refresh(silent:true));
+      }
     }
   }
 

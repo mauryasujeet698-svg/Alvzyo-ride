@@ -48,7 +48,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       onResume: () {
         if (mounted &&
             ModalRoute.of(context)?.isCurrent == true &&
-            _devicePickup &&
+            _devicePickup && QuickRideMaps.devicePoint==null &&
             !_loadingLocation &&
             !_selectingPickup)
           unawaited(_detectCurrentLocation(fresh: true));
@@ -196,6 +196,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted || epoch != _pickupEpoch) return;
       setState(() {
         _loadingLocation = false;
+        if (_devicePickup) _currentPosition=null;
         _error = error is StateError
             ? error.message
             : 'Check GPS and location permission or search for pickup.';
@@ -259,7 +260,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     try {
       final results = await QuickRideMaps.searchSuggestions(
         query: query,
-        session:_places, proximity: QuickRideMaps.devicePoint ?? _currentPosition,
+        session:_places, proximity: QuickRideMaps.devicePoint ?? (_fixTime!=null && DateTime.now().difference(_fixTime!)<const Duration(minutes:1)?_currentPosition:null),
       );
       if (!mounted || epoch!=_queryEpoch || query != _searchController.text) return;
       setState(() => _suggestions = results);

@@ -208,16 +208,17 @@ class QuickRideMaps {
     required String query, LatLng? proximity, String language = defaultLanguage,
     required PlaceSearch session,
   }) async {
+    if(kDebugMode) debugPrint('Search proximity $proximity');
     final q = normalizeQuery(query);
     if(q.length < 2) return const [];
     final key = '$q:$language:${proximity?.latitude.toStringAsFixed(4)}:${proximity?.longitude.toStringAsFixed(4)}';
     return session.run(key, (client) async {
-      Future<List<QuickRideSearchResult>> fetch(String term) async {
-        final uri = Uri.https(_placesHost, '/api/', {
-          'q':term, 'countrycode':'IN', 'limit':'16','lang':'en',
+      Future<List<QuickRideSearchResult>> fetch(String term,{String? tag}) async {
+        final uri = Uri.https(_placesHost, tag==null?'/api/':'/reverse', {
+          if(tag==null)'q':term else ...{'osm_tag':tag,'radius':'50'}, 'countrycode':'IN', 'limit':'16','lang':'en',
           if(proximity!=null)...{
             'lat':'${proximity.latitude}', 'lon':'${proximity.longitude}',
-            'location_bias_scale':'0.35',
+            if(tag==null)'location_bias_scale':'0.35',
           }
         });
         final response = await client.get(uri, headers:{'User-Agent':_userAgent})
@@ -243,7 +244,7 @@ class QuickRideMaps {
         }
         int rank(QuickRideSearchResult r) {
           final name = r.name.toLowerCase();
-          return name==q ? 0 : name.startsWith(q) ? 1 : r.address.toLowerCase().contains(q) ? 2 : 3;
+          return tag!=null || name==q || name.startsWith('$q,') ? 0 : name.startsWith(q) ? 1 : r.address.toLowerCase().contains(q) ? 2 : 3;
         }
         if(proximity!=null) found.sort((a,b){
           final relevance=rank(a).compareTo(rank(b));
@@ -251,13 +252,19 @@ class QuickRideMaps {
         });
         return found.take(8).toList();
       }
+      final tag=const {'hospital':'amenity:hospital','railway station':'railway:station',
+        'bus station':'amenity:bus_station','airport':'aeroway:aerodrome','mall':'shop:mall'}[q];
+      if(tag!=null && proximity!=null){
+        final nearby=await fetch(q,tag:tag);
+        if(nearby.isNotEmpty) return nearby;
+      }
       final matches=await fetch(q);
       if(matches.isNotEmpty || q.length<5) return matches;
       return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
     });
   }
 
-  /// Nominatim search results already include their coordinates.
+  /// Search results already include their coordinates.
   static Future<QuickRidePlace> retrieveSuggestion(
     QuickRideSearchResult suggestion,
   ) async => QuickRidePlace(
@@ -274,6 +281,7 @@ class QuickRideMaps {
     'reverse:${point.latitude.toStringAsFixed(5)}:${point.longitude.toStringAsFixed(5)}:$language',
     const Duration(minutes: 2),
     () async {
+      if(kDebugMode) debugPrint('Reverse geocoding $point');
       final labels=<String>{};
       try {
         final places=await native.placemarkFromCoordinates(point.latitude,point.longitude)
@@ -516,7 +524,7 @@ class QuickRideSearchResult {
     this.postalCode,
   });
 
-  /// Nominatim place identifier.
+  /// Provider place identifier.
   final String placeId;
   final String? sessionToken;
   final LatLng point;

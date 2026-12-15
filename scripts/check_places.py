@@ -9,7 +9,10 @@ queries = ['pratapgarh','hospital','railway station','hazratganj','hazratgan',
 for query in queries:
     params = urllib.parse.urlencode(dict(q=query, lat=25.92, lon=81.99, lang='en',
                                           limit=16,location_bias_scale=0.35,countrycode='IN'))
-    request = urllib.request.Request('https://photon.komoot.io/api/?'+params,
+    tag={'hospital':'amenity:hospital','railway station':'railway:station'}.get(query)
+    if tag:
+        params=urllib.parse.urlencode(dict(lat=25.92,lon=81.99,lang='en',countrycode='IN',limit=16,radius=50,osm_tag=tag))
+    request = urllib.request.Request('https://photon.komoot.io/'+('reverse?' if tag else 'api/?')+params,
                                       headers={'User-Agent':'AlvzyoRide/0.1'})
     with urllib.request.urlopen(request,timeout=8) as response:
         rows=json.load(response)['features']

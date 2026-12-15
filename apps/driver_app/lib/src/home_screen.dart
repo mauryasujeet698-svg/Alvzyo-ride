@@ -302,6 +302,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             error.details is Map &&
             error.details['error'] is Map) {
           final cause = error.details['error'];
+          if(cause['code']=='RIDE_TRANSITION_FAILED' && cause['message'].toString().contains('Refresh the ride')){
+            setState(()=>_message='The ride status has changed. Review the latest details before cancelling.');
+            unawaited(_restoreActiveDriverRide());
+            return;
+          }
           if (cause['code'] == 'OFFER_NOT_ACCEPTED') {
             setState(
               () => _message = 'Ride already assigned or no longer available.',
@@ -992,6 +997,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             error.details is Map &&
             error.details['error'] is Map) {
           final cause = error.details['error'];
+          if(cause['code']=='RIDE_TRANSITION_FAILED' && cause['message'].toString().contains('Refresh the ride')){
+            setState(()=>_message='The ride status has changed. Review the latest details before cancelling.');
+            unawaited(_restoreActiveDriverRide());
+            return;
+          }
           if (cause['code'] == 'OFFER_NOT_ACCEPTED') {
             setState(
               () => _message = 'Ride already assigned or no longer available.',
