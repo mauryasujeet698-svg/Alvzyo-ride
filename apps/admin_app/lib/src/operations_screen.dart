@@ -22,7 +22,8 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
   final Map<String, TextEditingController> _supportReplyControllers = {};
   List<Map<String, dynamic>> _pincodeRequests = [];
   List<Map<String, dynamic>> _supportTickets = [];
-  List<Map<String, dynamic>> _safetyEvents = [];
+  List<Map<String, dynamic>> _safetyEvents = [], _stops = [];
+  List<dynamic> _changes = [];
   bool _busy = false;
   String? _error;
   StreamSubscription<dynamic>? _authSubscription;
@@ -65,10 +66,12 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
       setState(() {
         _summary = null;
         _drivers = [];
+        _changes = [];
         _registeredDrivers = [];
         _pincodeRequests = [];
         _supportTickets = [];
         _safetyEvents = [];
+        _stops = [];
       });
     }
   }
@@ -140,6 +143,11 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
       Map<String, dynamic> body = const {},
     ]) async {
       try {
+        if (action == 'admin_trip_stops') {
+          return {
+            'rows': await QuickRideBackend.client.rpc('admin_trip_stops'),
+          };
+        }
         return await _call(action, body);
       } catch (_) {
         failed.add(action);
@@ -157,10 +165,14 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
           'appRole': _supportRole,
         }),
         load('list_safety_events'),
+        load('pending_changes'),
+        load('admin_trip_stops'),
       ]);
       if (!mounted) return;
       setState(() {
         _summary = results[0];
+        _stops = List<Map<String, dynamic>>.from(results[6]?['rows'] ?? []);
+        _changes = results[5]?['requests'] ?? [];
         if (results[1] != null) {
           final applications =
               (results[1]!['applications'] as List<dynamic>? ?? [])
@@ -197,6 +209,48 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
             ? null
             : 'Some operations sections could not load: ${failed.join(', ')}. Other available sections remain usable.';
       });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reviewChange(Map change, String decision) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          decision == 'approved'
+              ? 'Apply verified changes?'
+              : 'Reject these changes?',
+        ),
+        content: Text(
+          decision == 'approved'
+              ? 'Verify the evidence first. Approval replaces the listed details and requires an offline driver.'
+              : 'The currently approved details will remain unchanged.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirm != true) return;
+    setState(() => _busy = true);
+    try {
+      await _call('review_change', {'id': change['id'], 'decision': decision});
+      await _refresh();
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _error =
+              'Review failed. Refresh the queue and check that the driver is offline and details are unchanged.',
+        );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -402,6 +456,28 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
   }
 
   Future<void> _setDriverStatus(String id, String status) async {
+    if (status == 'suspended') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Suspend driver access?'),
+          content: const Text(
+            'This driver will no longer be eligible for new rides.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Suspend'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || ok != true) return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -785,6 +861,78 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                 ),
               ],
               const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Verified detail changes',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh reviews',
+                    onPressed: _busy ? null : _refresh,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ],
+              ),
+              if (_busy) const LinearProgressIndicator(),
+              if (!_busy && _changes.isEmpty && _error == null)
+                const ListTile(
+                  leading: Icon(Icons.done_all),
+                  title: Text('No pending detail changes'),
+                ),
+              for (final change in _changes)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          change['original']['full_name'] ?? 'Driver',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          'Vehicle · ${change['original']['vehicle_registration']}',
+                        ),
+                        const Divider(),
+                        Text("Requested · ${change['created_at']}"),
+                        for(final link in (change['links'] as Map? ?? {}).entries)
+                          TextButton.icon(onPressed:()=>launchUrl(Uri.parse(link.value),mode:LaunchMode.externalApplication),
+                            icon:const Icon(Icons.description_outlined),label:Text('Review ${link.key}')),
+                        for (final entry in (change['proposed'] as Map).entries.where((e)=>e.key!='files'))
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              entry.key.toString().replaceAll('_', ' '),
+                            ),
+                            subtitle: Text(
+                              "${change['original'][entry.key] ?? '—'}  →  ${entry.value}",
+                            ),
+                          ),
+                        Wrap(
+                          spacing: 10,
+                          children: [
+                            OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _reviewChange(change, 'rejected'),
+                              child: const Text('Reject'),
+                            ),
+                            FilledButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _reviewChange(change, 'approved'),
+                              child: const Text('Approve'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 16),
               Text(
                 'Driver applications',
                 style: Theme.of(context).textTheme.titleLarge,
@@ -1128,6 +1276,27 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                   );
                 }),
               const SizedBox(height: 24),
+              if (_stops.isNotEmpty)
+                ExpansionTile(
+                  title: const Text('Cancelled during trip'),
+                  children: [
+                    for (final r in _stops)
+                      ListTile(
+                        title: Text(r['cancellation_reason'] ?? 'Cancelled'),
+                        subtitle: Text(
+                          [
+                            r['id'],
+                            r['cancelled_at'],
+                            if (r['actual_distance_m'] != null)
+                              "${r['actual_distance_m']} m",
+                            r['final_fare'] == null
+                                ? 'Fare review required'
+                                : "${r['currency']} ${r['final_fare']}",
+                          ].join(' · '),
+                        ),
+                      ),
+                  ],
+                ),
               Text(
                 'Ride safety alerts',
                 style: Theme.of(context).textTheme.titleLarge,
@@ -1331,7 +1500,11 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                                         ListTile(
                                           title: Text(
                                             entry['author_role'] == 'admin'
-                                                ? 'Alvzyo Support'
+                                                ? (entry['body']
+                                                          .toString()
+                                                          .startsWith('[AI] ')
+                                                      ? 'Alvzyo AI'
+                                                      : 'Alvzyo Support')
                                                 : customer,
                                           ),
                                           subtitle: Text(

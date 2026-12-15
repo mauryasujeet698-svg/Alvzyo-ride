@@ -6,10 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 class QuickRideCustomerPreferences {
   QuickRideCustomerPreferences._();
 
-  static final ValueNotifier<ThemeMode> themeMode =
-      ValueNotifier<ThemeMode>(ThemeMode.system);
-  static final ValueNotifier<Locale> locale =
-      ValueNotifier<Locale>(const Locale('en'));
+  static final ValueNotifier<ThemeMode> themeMode = ValueNotifier<ThemeMode>(
+    ThemeMode.system,
+  );
+  static final ValueNotifier<Locale> locale = ValueNotifier<Locale>(
+    const Locale('en'),
+  );
   static final ValueNotifier<List<Map<String, dynamic>>> recentPlaces =
       ValueNotifier<List<Map<String, dynamic>>>(const []);
   static final ValueNotifier<List<Map<String, dynamic>>> savedPlaces =
@@ -22,48 +24,66 @@ class QuickRideCustomerPreferences {
       (value) => value.name == theme,
       orElse: () => ThemeMode.system,
     );
-    locale.value = Locale(prefs.getString('customer_language_code') == 'hi' ? 'hi' : 'en');
-    savedPlaces.value = (prefs.getStringList('customer_saved_places') ?? const [])
-        .map((value) {
-          try {
-            final decoded = jsonDecode(value);
-            return decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
-          } catch (_) {
-            return <String, dynamic>{};
-          }
-        })
-        .where((place) => place['name'] is String && place['address'] is String &&
-            place['latitude'] is num && place['longitude'] is num)
-        .take(20)
-        .toList(growable: false);
-    recentPlaces.value = (prefs.getStringList('customer_recent_places') ?? const [])
-        .map((value) {
-          try {
-            final decoded = jsonDecode(value);
-            return decoded is Map
-                ? Map<String, dynamic>.from(decoded)
-                : <String, dynamic>{};
-          } catch (_) {
-            return <String, dynamic>{};
-          }
-        })
-        .where((place) =>
-            place['name'] is String &&
-            place['address'] is String &&
-            place['latitude'] is num &&
-            place['longitude'] is num)
-        .take(6)
-        .toList(growable: false);
+    locale.value = Locale(
+      prefs.getString('customer_language_code') == 'hi' ? 'hi' : 'en',
+    );
+    savedPlaces.value =
+        (prefs.getStringList('customer_saved_places') ?? const [])
+            .map((value) {
+              try {
+                final decoded = jsonDecode(value);
+                return decoded is Map
+                    ? Map<String, dynamic>.from(decoded)
+                    : <String, dynamic>{};
+              } catch (_) {
+                return <String, dynamic>{};
+              }
+            })
+            .where(
+              (place) =>
+                  place['name'] is String &&
+                  place['address'] is String &&
+                  place['latitude'] is num &&
+                  place['longitude'] is num,
+            )
+            .take(20)
+            .toList(growable: false);
+    final seen = <String>{};
+    recentPlaces.value =
+        (prefs.getStringList('customer_recent_places') ?? const [])
+            .map((value) {
+              try {
+                final decoded = jsonDecode(value);
+                return decoded is Map
+                    ? Map<String, dynamic>.from(decoded)
+                    : <String, dynamic>{};
+              } catch (_) {
+                return <String, dynamic>{};
+              }
+            })
+            .where(
+              (place) =>
+                  place['name'] is String &&
+                  place['address'] is String &&
+                  place['latitude'] is num &&
+                  place['longitude'] is num,
+            )
+            .where((place) => seen.add(_key(place)))
+            .take(3)
+            .toList(growable: false);
   }
 
+  static String _key(Map<String, dynamic> place) => [
+    'latitude',
+    'longitude',
+  ].map((axis) => (place[axis] as num).toStringAsFixed(5)).join(',');
+
   static Future<void> addRecentPlace(Map<String, dynamic> place) async {
-    final key = '${place['latitude']},${place['longitude']}';
+    final key = _key(place);
     final updated = [
       place,
-      ...recentPlaces.value.where(
-        (item) => '${item['latitude']},${item['longitude']}' != key,
-      ),
-    ].take(6).toList(growable: false);
+      ...recentPlaces.value.where((item) => _key(item) != key),
+    ].take(3).toList(growable: false);
     recentPlaces.value = updated;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(

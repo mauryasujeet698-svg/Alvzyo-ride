@@ -10,11 +10,11 @@ class CustomerTabShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        body: navigationShell,
-        bottomNavigationBar: CustomerNavigationBar(
-          navigationShell: navigationShell,
-        ),
-      );
+    body: navigationShell,
+    bottomNavigationBar: CustomerNavigationBar(
+      navigationShell: navigationShell,
+    ),
+  );
 }
 
 class CustomerNavigationBar extends StatelessWidget {
@@ -22,12 +22,29 @@ class CustomerNavigationBar extends StatelessWidget {
 
   final StatefulNavigationShell navigationShell;
 
-  static const _items = <({IconData icon, IconData selectedIcon, String label})>[
-    (icon: Icons.home_outlined, selectedIcon: Icons.home_rounded, label: 'Home'),
-    (icon: Icons.route_outlined, selectedIcon: Icons.route_rounded, label: 'My Rides'),
-    (icon: Icons.grid_view_outlined, selectedIcon: Icons.grid_view_rounded, label: 'All Services'),
-    (icon: Icons.person_outline_rounded, selectedIcon: Icons.person_rounded, label: 'Profile'),
-  ];
+  static const _items =
+      <({IconData icon, IconData selectedIcon, String label})>[
+        (
+          icon: Icons.home_outlined,
+          selectedIcon: Icons.home_rounded,
+          label: 'Home',
+        ),
+        (
+          icon: Icons.route_outlined,
+          selectedIcon: Icons.route_rounded,
+          label: 'My Rides',
+        ),
+        (
+          icon: Icons.grid_view_outlined,
+          selectedIcon: Icons.grid_view_rounded,
+          label: 'Services',
+        ),
+        (
+          icon: Icons.person_outline_rounded,
+          selectedIcon: Icons.person_rounded,
+          label: 'Profile',
+        ),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +58,9 @@ class CustomerNavigationBar extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF17251E) : colors.surfaceContainerHighest,
+          color: isDark
+              ? const Color(0xFF17251E)
+              : colors.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(25),
           boxShadow: [
             BoxShadow(
@@ -72,7 +91,10 @@ class CustomerNavigationBar extends StatelessWidget {
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
                       constraints: const BoxConstraints(minHeight: 49),
-                      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 5,
+                        horizontal: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: selected
                             ? colors.primaryContainer
@@ -97,7 +119,9 @@ class CustomerNavigationBar extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 9.5,
                               height: 1.05,
-                              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                              fontWeight: selected
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
                               color: selected
                                   ? colors.onPrimaryContainer
                                   : colors.onSurfaceVariant,

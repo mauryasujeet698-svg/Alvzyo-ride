@@ -1,3 +1,5 @@
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:flutter/foundation.dart';
 import 'package:quick_ride_core/quick_ride_core.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -29,10 +31,47 @@ class QuickRideBackend {
     return true;
   }
 
+  static Future<void>? _attestation;
+  static Future<Map<String, dynamic>> ai(Map<String, dynamic> request) async {
+    String? token;
+    try {
+      await (_attestation ??= FirebaseAppCheck.instance.activate(
+        providerAndroid: kDebugMode
+            ? const AndroidDebugProvider()
+            : const AndroidPlayIntegrityProvider(),
+      )).timeout(const Duration(seconds: 3));
+      token = await FirebaseAppCheck.instance.getToken().timeout(
+        const Duration(seconds: 3),
+      );
+    } catch (_) {
+      _attestation = null;
+    }
+    final res = await client.functions
+        .invoke(
+          'ride-ai',
+          body: request,
+          headers: {if (token != null) 'X-Firebase-AppCheck': token},
+        )
+        .timeout(const Duration(seconds: 22));
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
   static Future<FunctionResponse> invoke(
     String functionName, {
     required Map<String, dynamic> body,
   }) {
-    return client.functions.invoke(functionName, body: body);
+    const token = String.fromEnvironment('MAPBOX_ACCESS_TOKEN');
+    return client.functions.invoke(
+      functionName,
+      body: body,
+      headers:
+          token.startsWith('pk.') &&
+              ((functionName == 'ride-booking' &&
+                      ['quote', 'book'].contains(body['action'])) ||
+                  (functionName == 'driver-ride-actions' &&
+                      body['action'] == 'set_online'))
+          ? {'x-mapbox-public': token}
+          : null,
+    );
   }
 }

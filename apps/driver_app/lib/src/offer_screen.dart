@@ -1,3 +1,4 @@
+import 'pickup_distance.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -248,13 +249,18 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
                           style: Theme.of(context).textTheme.headlineMedium
                               ?.copyWith(fontWeight: FontWeight.w900),
                         ),
+                        if (_ride!['approach'] case final Map info)
+                          PickupDistance(approach: info),
                         const SizedBox(height: 6),
                         Row(
                           children: [
                             const Icon(Icons.route_outlined, size: 18),
                             const SizedBox(width: 8),
                             Text(
-                              _distanceLabel(_ride!['estimated_distance_m']),
+                              'Trip · ' +
+                                  _distanceLabel(
+                                    _ride!['estimated_distance_m'],
+                                  ),
                             ),
                             const SizedBox(width: 18),
                             const Icon(Icons.schedule_outlined, size: 18),

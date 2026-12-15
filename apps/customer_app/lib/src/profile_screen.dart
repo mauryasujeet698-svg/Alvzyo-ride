@@ -782,7 +782,12 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
             child: ListTile(
               leading: const Icon(Icons.notifications_active_outlined),
               title: Text(_t('Notification preferences', 'सूचना प्राथमिकताएं')),
-              subtitle: Text(_t('Manage notification permission in device settings', 'डिवाइस सेटिंग में सूचना अनुमति प्रबंधित करें')),
+              subtitle: ValueListenableBuilder(
+                valueListenable: QuickRideNotifications.registration,
+                builder: (_, value, _) => Text(
+                  "${_t('Manage notification permission in device settings', 'डिवाइस सेटिंग में सूचना अनुमति प्रबंधित करें')} · $value",
+                ),
+              ),
               trailing: const Icon(Icons.chevron_right),
               onTap: _manageNotifications,
             ),

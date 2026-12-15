@@ -1,3 +1,4 @@
+import 'src/driver_strings.dart';
 import 'package:quick_ride_support/quick_ride_support.dart';
 import 'dart:async';
 
@@ -114,33 +115,22 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
     }
   }
 
-  void _handleOpenedMessage(dynamic message) {
-    unawaited(QuickRideNotifications.recordMessage(message));
+  void _handleOpenedMessage(dynamic message) async {
+    if(await QuickRideNotifications.accept(message)) unawaited(QuickRideNotifications.recordMessage(message));
+    if(!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _openMessage(message));
   }
 
-  void _handleForegroundMessage(dynamic message) {
+  void _handleForegroundMessage(dynamic message) async {
+    if(!await QuickRideNotifications.accept(message) || !mounted) return;
     unawaited(QuickRideNotifications.recordMessage(message));
-    // The Realtime offer card owns the foreground alert and countdown.
-    if (message.data['type'] == 'ride_offer' &&
-        QuickRideDriverApp.router.routeInformationProvider.value.uri.path ==
-            '/')
-      return;
-    final notification = message.notification;
-    if (notification == null) return;
-    QuickRideDriverApp.messengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${notification.title ?? 'Alvzyo'}\n'
-          '${notification.body ?? 'You have an update.'}',
-        ),
-        action: SnackBarAction(
-          label: 'OPEN',
-          onPressed: () => _openMessage(message),
-        ),
-        duration: const Duration(seconds: 8),
-      ),
-    );
+    final path=QuickRideDriverApp.router.routeInformationProvider.value.uri.path;
+    if(QuickRideNotifications.alreadyVisible(message.data,path,WidgetsBinding.instance.lifecycleState)) return;
+    final notice=message.notification;
+    if(notice==null) return;
+    
+    QuickRideNotifications.banner(QuickRideDriverApp.router.routerDelegate.navigatorKey.currentState?.overlay,
+      notice.title??'Alvzyo',notice.body??'',()=>_openMessage(message),ride:message.data['ride_id']);
   }
 
   @override
@@ -184,11 +174,30 @@ class QuickRideDriverApp extends StatelessWidget {
 
   static final router = GoRouter(
     routes: [
-      GoRoute(
-        path: '/',
-        builder: (_, state) => DriverHomeScreen(
-          suppressAutoRestore: state.uri.queryParameters['rideControls'] == '1',
-        ),
+      StatefulShellRoute.indexedStack(
+        builder: (_, state, shell) => shell,
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/',
+                builder: (_, state) => DriverHomeScreen(
+                  suppressAutoRestore:
+                      state.uri.queryParameters['rideControls'] == '1',
+                ),
+              ),
+            ],
+          ),
+          for (final section in ['rides', 'earnings', 'profile'])
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/section/$section',
+                  builder: (_, state) => DriverSectionScreen(section: section),
+                ),
+              ],
+            ),
+        ],
       ),
       GoRoute(
         path: '/support/request/:ticketId',
@@ -221,8 +230,12 @@ class QuickRideDriverApp extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
     valueListenable: DriverThemeController.mode,
     builder: (context, mode, _) => MaterialApp.router(
-      builder: (_, child) =>
-          Listener(onPointerDown: (_) => _driverInteraction(), child: child),
+      builder: (_, child) => DriverLanguage(
+        child: Listener(
+          onPointerDown: (_) => _driverInteraction(),
+          child: child,
+        ),
+      ),
       scaffoldMessengerKey: messengerKey,
       title: 'Alvzyo Driver',
       theme: QuickRideTheme.light(),

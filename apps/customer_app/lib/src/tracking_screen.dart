@@ -1,3 +1,4 @@
+import 'cancel_reason.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -78,9 +79,14 @@ class _CustomerRideTrackingScreenState
     'in_progress',
   }.contains(_ride?['status']);
 
+  late final AppLifecycleListener _lifecycle;
+  bool _refreshAgain=false;
   @override
   void initState() {
     super.initState();
+    _lifecycle=AppLifecycleListener(onResume:(){
+      if(mounted && (_active || _ride==null)) unawaited(_refresh(silent:true));
+    });
     _ensureRideChangesSubscription();
     unawaited(_refresh());
     // Realtime is the primary update path. This slower poll repairs missed
@@ -96,6 +102,7 @@ class _CustomerRideTrackingScreenState
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _refreshTimer?.cancel();
     final rideChannel = _rideChangesChannel;
     final driverChannel = _driverLocationChannel;
@@ -165,58 +172,14 @@ class _CustomerRideTrackingScreenState
 
   Future<void> _cancelRide() async {
     if (_cancellingRide || !_active) return;
-    const reasons = <String>[
-      'Changed my plans',
-      'Booked by mistake',
-      'Pickup location is incorrect',
-      'Destination is incorrect',
-      'Waiting too long for a driver',
-      'Fare is higher than expected',
-      'Other reason',
-    ];
-    String selectedReason = reasons.first;
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Cancel this ride?'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Please select a reason for cancelling.'),
-              ),
-              const SizedBox(height: 8),
-              ...reasons.map(
-                (item) => RadioListTile<String>(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: item,
-                  groupValue: selectedReason,
-                  title: Text(item),
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setDialogState(() => selectedReason = value);
-                  },
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Keep ride'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(selectedReason),
-              child: const Text('Confirm cancellation'),
-            ),
-          ],
-        ),
-      ),
-    );
+    final stage=_ride?['status'];
+    final started = stage == 'in_progress';
+    final reason = await chooseCancellationReason(context, started: started,stage:_ride?['status']);
     if (reason == null || !mounted) return;
+    if(stage!=_ride?['status']){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ride status changed. Review the latest details before cancelling.')));
+      return;
+    }
     setState(() {
       _cancellingRide = true;
       _error = null;
@@ -227,16 +190,20 @@ class _CustomerRideTrackingScreenState
         body: {'action': 'cancel', 'rideId': widget.rideId, 'reason': reason},
       );
       await _refresh();
-      if (mounted && !_active) {
+      if (mounted && _ride?['status']=='cancelled') {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Your ride has been cancelled.')),
         );
       }
     } catch (error) {
-      if (mounted)
-        setState(
-          () => _error = 'We could not cancel this ride. Please try again.',
-        );
+      await _refresh(silent:true);
+      if(!mounted) return;
+      final current=_ride?['status'];
+      final message=current=='cancelled'?'This ride is already cancelled.'
+         :current!=null && !_active?'Ride closed · ${_statusLabel(current)}'
+         :current!=stage?'Ride changed. Review the current status and choose a reason again.'
+         :'Unable to confirm cancellation. Check your connection and retry.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
     } finally {
       if (mounted) setState(() => _cancellingRide = false);
     }
@@ -252,7 +219,7 @@ class _CustomerRideTrackingScreenState
       }
       return;
     }
-    if (_refreshing) return;
+    if (_refreshing) { _refreshAgain=true; return; }
     _refreshing = true;
     if (!silent && mounted) {
       setState(() {
@@ -290,6 +257,10 @@ class _CustomerRideTrackingScreenState
       });
     } finally {
       _refreshing = false;
+      if(mounted && _refreshAgain){
+        _refreshAgain=false;
+        unawaited(_refresh(silent:true));
+      }
     }
   }
 
@@ -610,13 +581,6 @@ class _CustomerRideTrackingScreenState
             onPressed: () => context.go('/'),
           ),
           title: const Text('Track your ride'),
-          actions: [
-            IconButton(
-              tooltip: 'Refresh ride status',
-              onPressed: _loading ? null : () => _refresh(),
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
         ),
         body: _loading && ride == null
             ? const Center(child: CircularProgressIndicator())
@@ -624,450 +588,282 @@ class _CustomerRideTrackingScreenState
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(_error ?? 'Ride details are unavailable.'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error ?? 'Ride details are unavailable.'),
+                      TextButton(
+                        onPressed: () => _refresh(),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 ),
               )
-            : Column(
-                children: [
-                  SizedBox(
-                    height: 290,
-                    child: Stack(
-                      children: [
-                        QuickRideMapView(
-                          key: ValueKey('ride-tracking-${widget.rideId}'),
-                          initialCenter:
-                              _position(ride['pickup']) ??
-                              const LatLng(20.5937, 78.9629),
-                          initialZoom: _position(ride['pickup']) == null
-                              ? 4.5
-                              : 14,
-                          showUserLocation: false,
-                          currentPosition: _position(location),
-                          vehicleMarker: driver != null && location != null,
-                          vehicleIcon: _vehicleIcon(
-                            ride['vehicle_category'] ??
-                                driver?['vehicle_category'],
+            : TrackingScroll(
+                onRefresh: () => _refresh(silent: true),
+                map: Stack(
+                  children: [
+                    QuickRideMapView(
+                      scrollWithPage: true,
+                      key: ValueKey('ride-tracking-${widget.rideId}'),
+                      initialCenter:
+                          _position(ride['pickup']) ??
+                          const LatLng(20.5937, 78.9629),
+                      initialZoom: _position(ride['pickup']) == null ? 4.5 : 14,
+                      showUserLocation: false,
+                      currentPosition: _position(location),
+                      vehicleMarker: driver != null && location != null,
+                      vehicleIcon: _vehicleIcon(
+                        ride['vehicle_category'] ?? driver?['vehicle_category'],
+                      ),
+                      pickup: _position(ride['pickup']),
+                      destination: _position(ride['destination']),
+                      routePoints: _routePoints,
+                      followCurrentPosition: ride['status'] == 'in_progress',
+                      fitRouteBottomInset: 70,
+                      onMapCreated: (map) {
+                        _mapController = map;
+                        unawaited(_syncMap());
+                      },
+                    ),
+                    Positioned(
+                      right: 14,
+                      bottom: 14,
+                      child: FloatingActionButton.small(
+                        heroTag: 'center-ride-map',
+                        onPressed: _centerOnDriver,
+                        child: const Icon(Icons.my_location),
+                      ),
+                    ),
+                    const Positioned(
+                      left: 14,
+                      top: 14,
+                      child: Chip(
+                        avatar: Icon(
+                          Icons.circle,
+                          color: Colors.green,
+                          size: 11,
+                        ),
+                        label: Text('Pickup'),
+                        backgroundColor: Colors.white,
+                      ),
+                    ),
+                    const Positioned(
+                      left: 105,
+                      top: 14,
+                      child: Chip(
+                        avatar: Icon(Icons.circle, color: Colors.red, size: 11),
+                        label: Text('Destination'),
+                        backgroundColor: Colors.white,
+                      ),
+                    ),
+                    if (driver != null && location != null)
+                      const Positioned(
+                        right: 14,
+                        top: 14,
+                        child: Chip(
+                          avatar: Icon(
+                            Icons.circle,
+                            color: Colors.blue,
+                            size: 11,
                           ),
-                          pickup: _position(ride['pickup']),
-                          destination: _position(ride['destination']),
-                          routePoints: _routePoints,
-                          followCurrentPosition:
-                              ride['status'] == 'in_progress',
-                          fitRouteBottomInset: 70,
-                          onMapCreated: (map) {
-                            _mapController = map;
-                            unawaited(_syncMap());
+                          label: Text('Driver'),
+                          backgroundColor: Colors.white,
+                        ),
+                      ),
+                  ],
+                ),
+                details: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _active
+                                    ? Icons.route_rounded
+                                    : Icons.check_circle_outline,
+                                color: colors.primary,
+                                size: 30,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _statusLabel(ride['status'].toString()),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                    ),
+                                    Text(
+                                      const {
+                                            'requested',
+                                            'searching',
+                                            'offered',
+                                          }.contains(ride['status'])
+                                          ? 'Looking for a nearby driver. Your search can remain active for up to 5 minutes.'
+                                          : _active
+                                          ? 'Your ride is active. Status and driver location refresh automatically.'
+                                          : 'This ride is no longer active.',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (_active)
+                                const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (ride['status'] == 'in_progress')
+                        FutureBuilder<dynamic>(
+                          future: _deliveryCode,
+                          builder: (_, snapshot) {
+                            if (snapshot.data is! String)
+                              return const SizedBox.shrink();
+                            return Card(
+                              child: ListTile(
+                                title: Text('Delivery code · ${snapshot.data}'),
+                                subtitle: const Text(
+                                  'Give this code only to the recipient. They should share it with the driver after receiving the parcel.',
+                                ),
+                              ),
+                            );
                           },
                         ),
-                        Positioned(
-                          right: 14,
-                          bottom: 14,
-                          child: FloatingActionButton.small(
-                            heroTag: 'center-ride-map',
-                            onPressed: _centerOnDriver,
-                            child: const Icon(Icons.my_location),
-                          ),
-                        ),
-                        const Positioned(
-                          left: 14,
-                          top: 14,
-                          child: Chip(
-                            avatar: Icon(
-                              Icons.circle,
-                              color: Colors.green,
-                              size: 11,
-                            ),
-                            label: Text('Pickup'),
-                            backgroundColor: Colors.white,
-                          ),
-                        ),
-                        const Positioned(
-                          left: 105,
-                          top: 14,
-                          child: Chip(
-                            avatar: Icon(
-                              Icons.circle,
-                              color: Colors.red,
-                              size: 11,
-                            ),
-                            label: Text('Destination'),
-                            backgroundColor: Colors.white,
-                          ),
-                        ),
-                        if (driver != null && location != null)
-                          const Positioned(
-                            right: 14,
-                            top: 14,
-                            child: Chip(
-                              avatar: Icon(
-                                Icons.circle,
-                                color: Colors.blue,
-                                size: 11,
-                              ),
-                              label: Text('Driver'),
-                              backgroundColor: Colors.white,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                      children: [
+                      if (ride['pickup_pin'] is String &&
+                          RegExp(
+                            r'^\d{4}$',
+                          ).hasMatch(ride['pickup_pin'].toString()) &&
+                          const {
+                            'requested',
+                            'searching',
+                            'offered',
+                            'accepted',
+                            'driver_arriving',
+                            'arrived',
+                          }.contains(ride['status'])) ...[
+                        const SizedBox(height: 12),
                         Card(
+                          color: colors.primaryContainer,
                           child: Padding(
                             padding: const EdgeInsets.all(16),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(
-                                  _active
-                                      ? Icons.route_rounded
-                                      : Icons.check_circle_outline,
-                                  color: colors.primary,
-                                  size: 30,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _statusLabel(ride['status'].toString()),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.lock_outline,
+                                      color: colors.onPrimaryContainer,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Your 4-digit pickup PIN',
                                         style: Theme.of(context)
                                             .textTheme
-                                            .titleLarge
+                                            .titleMedium
                                             ?.copyWith(
+                                              color: colors.onPrimaryContainer,
                                               fontWeight: FontWeight.w800,
                                             ),
                                       ),
-                                      Text(
-                                        const {
-                                              'requested',
-                                              'searching',
-                                              'offered',
-                                            }.contains(ride['status'])
-                                            ? 'Looking for a nearby driver. Your search can remain active for up to 5 minutes.'
-                                            : _active
-                                            ? 'Your ride is active. Status and driver location refresh automatically.'
-                                            : 'This ride is no longer active.',
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
-                                      ),
-                                    ],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Center(
+                                  child: SelectableText(
+                                    ride['pickup_pin'].toString(),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineLarge
+                                        ?.copyWith(
+                                          color: colors.onPrimaryContainer,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 8,
+                                        ),
                                   ),
                                 ),
-                                if (_active)
-                                  const SizedBox(
-                                    width: 12,
-                                    height: 12,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Share this PIN with your driver only when they are at your pickup point and you are ready to board.',
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: colors.onPrimaryContainer,
+                                      ),
+                                ),
                               ],
                             ),
                           ),
                         ),
-                        if (ride['status'] == 'in_progress')
-                          FutureBuilder<dynamic>(
-                            future: _deliveryCode,
-                            builder: (_, snapshot) {
-                              if (snapshot.data is! String)
-                                return const SizedBox.shrink();
-                              return Card(
-                                child: ListTile(
-                                  title: Text(
-                                    'Delivery code · ${snapshot.data}',
-                                  ),
-                                  subtitle: const Text(
-                                    'Give this code only to the recipient. They should share it with the driver after receiving the parcel.',
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: 8),
+                        Text(_error!, style: TextStyle(color: colors.error)),
+                      ],
+                      if (_routeDistanceMeters != null) ...[
+                        const SizedBox(height: 12),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.alt_route_rounded),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    ride['status'] == 'in_progress'
+                                        ? 'Route to destination'
+                                        : 'Route to pickup',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700),
                                   ),
                                 ),
-                              );
-                            },
-                          ),
-                        if (ride['pickup_pin'] is String &&
-                            RegExp(
-                              r'^\d{4}$',
-                            ).hasMatch(ride['pickup_pin'].toString()) &&
-                            const {
-                              'requested',
-                              'searching',
-                              'offered',
-                              'accepted',
-                              'driver_arriving',
-                              'arrived',
-                            }.contains(ride['status'])) ...[
-                          const SizedBox(height: 12),
-                          Card(
-                            color: colors.primaryContainer,
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        Icons.lock_outline,
-                                        color: colors.onPrimaryContainer,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          'Your 4-digit pickup PIN',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium
-                                              ?.copyWith(
-                                                color:
-                                                    colors.onPrimaryContainer,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
+                                Text(
+                                  _formatRouteDistance(),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  const SizedBox(height: 8),
-                                  Center(
-                                    child: SelectableText(
-                                      ride['pickup_pin'].toString(),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .headlineLarge
-                                          ?.copyWith(
-                                            color: colors.onPrimaryContainer,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: 8,
-                                          ),
-                                    ),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  _formatRouteEta(),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Share this PIN with your driver only when they are at your pickup point and you are ready to board.',
-                                    style: Theme.of(context).textTheme.bodySmall
-                                        ?.copyWith(
-                                          color: colors.onPrimaryContainer,
-                                        ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                        if (_error != null) ...[
-                          const SizedBox(height: 8),
-                          Text(_error!, style: TextStyle(color: colors.error)),
-                        ],
-                        if (_routeDistanceMeters != null) ...[
-                          const SizedBox(height: 12),
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.alt_route_rounded),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      ride['status'] == 'in_progress'
-                                          ? 'Route to destination'
-                                          : 'Route to pickup',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                  Text(
-                                    _formatRouteDistance(),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Text(
-                                    _formatRouteEta(),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (driver != null) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            'Your driver',
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(fontWeight: FontWeight.w800),
-                          ),
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      CircleAvatar(
-                                        backgroundColor:
-                                            colors.primaryContainer,
-                                        backgroundImage:
-                                            (driver['avatar_url'] is String &&
-                                                (driver['avatar_url'] as String)
-                                                    .isNotEmpty)
-                                            ? NetworkImage(
-                                                driver['avatar_url'] as String,
-                                              )
-                                            : null,
-                                        child:
-                                            (driver['avatar_url'] is! String ||
-                                                (driver['avatar_url'] as String)
-                                                    .isEmpty)
-                                            ? Icon(
-                                                Icons.person,
-                                                color:
-                                                    colors.onPrimaryContainer,
-                                              )
-                                            : null,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          driver['name']?.toString() ??
-                                              'Alvzyo Ride driver',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    [
-                                          driver['vehicle_make'],
-                                          driver['vehicle_model'],
-                                          driver['vehicle_category'],
-                                        ]
-                                        .where(
-                                          (value) =>
-                                              value != null &&
-                                              value.toString().isNotEmpty,
-                                        )
-                                        .join(' · '),
-                                  ),
-                                  if (driver['vehicle_registration'] != null)
-                                    Text(
-                                      'Vehicle number: ' +
-                                          driver['vehicle_registration']
-                                              .toString(),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  if (driver['vehicle_color'] != null)
-                                    Text(
-                                      'Colour: ' +
-                                          driver['vehicle_color'].toString(),
-                                    ),
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        location == null
-                                            ? Icons.location_searching
-                                            : Icons.location_on,
-                                        size: 18,
-                                        color: location == null
-                                            ? colors.onSurfaceVariant
-                                            : Colors.green,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          location == null
-                                              ? 'Waiting for a recent driver location update.'
-                                              : _driverLocationIsStale
-                                              ? 'Driver location is delayed. Last update: ' +
-                                                    (DateTime.tryParse(
-                                                              location['recorded_at']
-                                                                  .toString(),
-                                                            )
-                                                            ?.toLocal()
-                                                            .toString()
-                                                            .substring(0, 16) ??
-                                                        'unknown')
-                                              : 'Driver location is live · updated ' +
-                                                    (DateTime.tryParse(
-                                                              location['recorded_at']
-                                                                  .toString(),
-                                                            )
-                                                            ?.toLocal()
-                                                            .toString()
-                                                            .substring(0, 16) ??
-                                                        'recently'),
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.bodySmall,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if ((driver['phone']?.toString() ?? '')
-                              .trim()
-                              .isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            FilledButton.icon(
-                              onPressed: () async {
-                                final phone = driver['phone'].toString().trim();
-                                final opened = await launchUrl(
-                                  Uri(scheme: 'tel', path: phone),
-                                );
-                                if (!opened && context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Could not open the phone dialer.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                              icon: const Icon(Icons.call_rounded),
-                              label: const Text('Call driver'),
-                            ),
-                          ],
-                        ] else if (_active) ...[
-                          const SizedBox(height: 12),
-                          const Card(
-                            child: ListTile(
-                              leading: Icon(Icons.search_rounded),
-                              title: Text('Finding a driver'),
-                              subtitle: Text(
-                                'Driver details will appear here once a driver accepts the ride.',
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
+                      ],
+                      if (driver != null) ...[
                         const SizedBox(height: 12),
                         Text(
-                          'Trip details',
+                          'Your driver',
                           style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(fontWeight: FontWeight.w800),
                         ),
@@ -1077,26 +873,190 @@ class _CustomerRideTrackingScreenState
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                _RouteDetail(
-                                  icon: Icons.trip_origin,
-                                  color: Colors.green,
-                                  label: 'Pickup',
-                                  address: ride['pickup_address'].toString(),
-                                ),
-                                const SizedBox(height: 14),
-                                _RouteDetail(
-                                  icon: Icons.location_on,
-                                  color: Colors.red,
-                                  label: 'Destination',
-                                  address: ride['destination_address']
-                                      .toString(),
-                                ),
-                                const Divider(height: 24),
                                 Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text('Fare'),
+                                    CircleAvatar(
+                                      backgroundColor: colors.primaryContainer,
+                                      backgroundImage:
+                                          (driver['avatar_url'] is String &&
+                                              (driver['avatar_url'] as String)
+                                                  .isNotEmpty)
+                                          ? NetworkImage(
+                                              driver['avatar_url'] as String,
+                                            )
+                                          : null,
+                                      child:
+                                          (driver['avatar_url'] is! String ||
+                                              (driver['avatar_url'] as String)
+                                                  .isEmpty)
+                                          ? Icon(
+                                              Icons.person,
+                                              color: colors.onPrimaryContainer,
+                                            )
+                                          : null,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        driver['name']?.toString() ??
+                                            'Alvzyo Ride driver',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  [
+                                        driver['vehicle_make'],
+                                        driver['vehicle_model'],
+                                        driver['vehicle_category'],
+                                      ]
+                                      .where(
+                                        (value) =>
+                                            value != null &&
+                                            value.toString().isNotEmpty,
+                                      )
+                                      .join(' · '),
+                                ),
+                                if (driver['vehicle_registration'] != null)
+                                  Text(
+                                    'Vehicle number: ' +
+                                        driver['vehicle_registration']
+                                            .toString(),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                if (driver['vehicle_color'] != null)
+                                  Text(
+                                    'Colour: ' +
+                                        driver['vehicle_color'].toString(),
+                                  ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      location == null
+                                          ? Icons.location_searching
+                                          : Icons.location_on,
+                                      size: 18,
+                                      color: location == null
+                                          ? colors.onSurfaceVariant
+                                          : Colors.green,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        location == null
+                                            ? 'Waiting for a recent driver location update.'
+                                            : _driverLocationIsStale
+                                            ? 'Driver location is delayed. Last update: ' +
+                                                  (DateTime.tryParse(
+                                                            location['recorded_at']
+                                                                .toString(),
+                                                          )
+                                                          ?.toLocal()
+                                                          .toString()
+                                                          .substring(0, 16) ??
+                                                      'unknown')
+                                            : 'Driver location is live · updated ' +
+                                                  (DateTime.tryParse(
+                                                            location['recorded_at']
+                                                                .toString(),
+                                                          )
+                                                          ?.toLocal()
+                                                          .toString()
+                                                          .substring(0, 16) ??
+                                                      'recently'),
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if ((driver['phone']?.toString() ?? '')
+                            .trim()
+                            .isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          FilledButton.icon(
+                            onPressed: () async {
+                              final phone = driver['phone'].toString().trim();
+                              final opened = await launchUrl(
+                                Uri(scheme: 'tel', path: phone),
+                              );
+                              if (!opened && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Could not open the phone dialer.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.call_rounded),
+                            label: const Text('Call driver'),
+                          ),
+                        ],
+                      ] else if (_active) ...[
+                        const SizedBox(height: 12),
+                        const Card(
+                          child: ListTile(
+                            leading: Icon(Icons.search_rounded),
+                            title: Text('Finding a driver'),
+                            subtitle: Text(
+                              'Driver details will appear here once a driver accepts the ride.',
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Text(
+                        'Trip details',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _RouteDetail(
+                                icon: Icons.trip_origin,
+                                color: Colors.green,
+                                label: 'Pickup',
+                                address: ride['pickup_address'].toString(),
+                              ),
+                              const SizedBox(height: 14),
+                              _RouteDetail(
+                                icon: Icons.location_on,
+                                color: Colors.red,
+                                label: 'Destination',
+                                address: ride['destination_address'].toString(),
+                              ),
+                              const Divider(height: 24),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Fare'),
+                                  if (ride['status'] == 'cancelled' &&
+                                      ride['final_fare'] == null)
+                                    const Text('Awaiting confirmation')
+                                  else
                                     Text(
                                       (ride['final_fare'] ??
                                                   ride['estimated_fare']) ==
@@ -1114,168 +1074,191 @@ class _CustomerRideTrackingScreenState
                                             fontWeight: FontWeight.w800,
                                           ),
                                     ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                        if (_active) ...[
-                          if (const {
-                            'requested',
-                            'searching',
-                            'offered',
-                          }.contains(ride['status'])) ...[
-                            const SizedBox(height: 10),
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        const Icon(Icons.search_rounded),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            'Searching for nearby ${ride['vehicle_category'] ?? 'vehicles'}',
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.titleMedium,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 5),
-                                    const Text(
-                                      'We will keep looking for a driver for up to 5 minutes. You can return to booking or cancel at any time.',
-                                    ),
-                                    const SizedBox(height: 8),
-                                    OutlinedButton.icon(
-                                      onPressed: _cancellingRide
-                                          ? null
-                                          : _cancelRide,
-                                      icon: _cancellingRide
-                                          ? const SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(Icons.close_rounded),
-                                      label: const Text('Cancel ride'),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: colors.error,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ] else ...[
-                            const SizedBox(height: 10),
-                            OutlinedButton.icon(
-                              onPressed: _cancellingRide ? null : _cancelRide,
-                              icon: const Icon(Icons.cancel_outlined),
-                              label: const Text('Cancel ride'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: colors.error,
-                              ),
-                            ),
-                          ],
+                      ),
+                      if (_active) ...[
+                        if (const {
+                          'requested',
+                          'searching',
+                          'offered',
+                        }.contains(ride['status'])) ...[
                           const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            onPressed: _sharingRide
-                                ? null
-                                : () => _shareRide(context),
-                            icon: _sharingRide
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.search_rounded),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Searching for nearby ${ride['vehicle_category'] ?? 'vehicles'}',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.titleMedium,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 5),
+                                  const Text(
+                                    'We will keep looking for a driver for up to 5 minutes. You can return to booking or cancel at any time.',
+                                  ),
+                                  const SizedBox(height: 8),
+                                  OutlinedButton.icon(
+                                    onPressed: _cancellingRide
+                                        ? null
+                                        : _cancelRide,
+                                    icon: _cancellingRide
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.close_rounded),
+                                    label: const Text('Cancel ride'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: colors.error,
                                     ),
-                                  )
-                                : const Icon(Icons.share_outlined),
-                            label: Text(
-                              _sharingRide
-                                  ? 'Preparing share link…'
-                                  : 'Share live trip',
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          if (_shareLinkActive)
-                            TextButton.icon(
-                              onPressed: _sharingRide ? null : _stopRideSharing,
-                              icon: const Icon(Icons.link_off),
-                              label: const Text('Stop sharing link'),
-                            ),
-                          const Padding(
-                            padding: EdgeInsets.only(bottom: 6),
-                            child: Text(
-                              'The private link expires after 12 hours. Creating a new link revokes the previous one.',
-                              style: TextStyle(fontSize: 12),
+                        ] else ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _cancellingRide ? null : _cancelRide,
+                            icon: const Icon(Icons.cancel_outlined),
+                            label: const Text('Cancel ride'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: colors.error,
                             ),
                           ),
                         ],
-                        const SizedBox(height: 12),
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Emergency assistance',
-                                  style: Theme.of(context).textTheme.titleMedium
-                                      ?.copyWith(fontWeight: FontWeight.w800),
-                                ),
-                                const SizedBox(height: 5),
-                                const Text(
-                                  'For immediate danger in India, call the official emergency number 112.',
-                                ),
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: FilledButton.icon(
-                                    onPressed: _active
-                                        ? _openEmergencyDialer
-                                        : null,
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: colors.error,
-                                      foregroundColor: colors.onError,
-                                    ),
-                                    icon: const Icon(Icons.call_rounded),
-                                    label: const Text('Emergency · Call 112'),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: _sharingRide
+                              ? null
+                              : () => _shareRide(context),
+                          icon: _sharingRide
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
                                   ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Alvzyo Ride can record the SOS event when online, but it does not contact emergency responders on your behalf.',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
+                                )
+                              : const Icon(Icons.share_outlined),
+                          label: Text(
+                            _sharingRide
+                                ? 'Preparing share link…'
+                                : 'Share live trip',
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => context.push(
-                            '/support?rideId=' +
-                                Uri.encodeComponent(widget.rideId),
+                        if (_shareLinkActive)
+                          TextButton.icon(
+                            onPressed: _sharingRide ? null : _stopRideSharing,
+                            icon: const Icon(Icons.link_off),
+                            label: const Text('Stop sharing link'),
                           ),
-                          icon: const Icon(Icons.support_agent_outlined),
-                          label: const Text('Get help with this ride'),
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            'The private link expires after 12 hours. Creating a new link revokes the previous one.',
+                            style: TextStyle(fontSize: 12),
+                          ),
                         ),
                       ],
-                    ),
+                      const SizedBox(height: 12),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Emergency assistance',
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 5),
+                              const Text(
+                                'For immediate danger in India, call the official emergency number 112.',
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  onPressed: _active
+                                      ? _openEmergencyDialer
+                                      : null,
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: colors.error,
+                                    foregroundColor: colors.onError,
+                                  ),
+                                  icon: const Icon(Icons.call_rounded),
+                                  label: const Text('Emergency · Call 112'),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Alvzyo Ride can record the SOS event when online, but it does not contact emergency responders on your behalf.',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => context.push(
+                          '/support?rideId=' +
+                              Uri.encodeComponent(widget.rideId),
+                        ),
+                        icon: const Icon(Icons.support_agent_outlined),
+                        label: const Text('Get help with this ride'),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
       ),
     );
   }
+}
+
+class TrackingScroll extends StatelessWidget {
+  const TrackingScroll({
+    super.key,
+    required this.map,
+    required this.details,
+    required this.onRefresh,
+  });
+  final Widget map, details;
+  final Future<void> Function() onRefresh;
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    onRefresh: onRefresh,
+    child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: Column(
+        children: [
+          SizedBox(height: 290, child: map),
+          details,
+        ],
+      ),
+    ),
+  );
 }
 
 class _RouteDetail extends StatelessWidget {

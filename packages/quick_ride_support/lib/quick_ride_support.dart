@@ -250,6 +250,9 @@ class _SupportChatState extends State<_SupportChat> {
               child: Text(entry.key),
             ),
           const SizedBox(height: 16),
+          const Text(
+            'Send your question for AI assistance when available. Unresolved cases go to the support team. Never include passwords, PINs or card numbers.',
+          ),
           FilledButton(
             onPressed: () => widget.escalate(
               context,
@@ -258,7 +261,7 @@ class _SupportChatState extends State<_SupportChat> {
                   .map((entry) => 'Question: ${entry.$1}\nAlvzyo: ${entry.$2}')
                   .join('\n\n'),
             ),
-            child: const Text('I still need help'),
+            child: const Text('Ask a question or request a person'),
           ),
         ],
       ),
@@ -373,6 +376,13 @@ class _RequestFormState extends State<_RequestForm> {
             .select('id')
             .single();
       }
+      // The durable, owner-scoped ticket always exists before AI is attempted.
+      unawaited(
+        QuickRideBackend.ai({
+          'action': 'support',
+          'ticket': _id,
+        }).then<void>((_) {}).catchError((Object _) {}),
+      );
       if (mounted) Navigator.pop(context, _id);
     } catch (_) {
       if (mounted)
@@ -638,7 +648,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     return (ticket, messages);
   }
 
-  Future<void> _send(bool reopen) async {
+  Future<void> _send(bool reopen, {bool followUp = false}) async {
     final reply = _reply.text.trim();
     if (_busy || reply.length < 2) {
       setState(() => _error = 'Write a short message before sending.');
@@ -658,6 +668,15 @@ class _ConversationState extends State<AlvzyoSupportRequest>
           'p_reopen': reopen,
         },
       );
+      if (followUp) {
+        unawaited(
+          QuickRideBackend.ai({
+            'action': 'support',
+            'ticket': widget.id,
+            'message': _messageId,
+          }).then<void>((_) {}).catchError((Object _) {}),
+        );
+      }
       _messageId = const Uuid().v4();
       if (mounted) {
         _reply.clear();
@@ -692,22 +711,16 @@ class _ConversationState extends State<AlvzyoSupportRequest>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Support request'),
-      actions: [
-        IconButton(
-          tooltip: 'Refresh request',
-          onPressed: () => setState(() => _data = _load()),
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
+    appBar: AppBar(title: const Text('Support request')),
     body: FutureBuilder(
       future: _data,
       builder: (context, snapshot) {
         if (snapshot.hasError)
-          return const Center(
-            child: Text('Could not load this support request.'),
+          return Center(
+            child: TextButton(
+              onPressed: () => setState(reload),
+              child: const Text('Could not load this support request. Retry'),
+            ),
           );
         if (!snapshot.hasData)
           return const Center(child: CircularProgressIndicator());
@@ -722,55 +735,75 @@ class _ConversationState extends State<AlvzyoSupportRequest>
           }
         }
         final reopen = ['closed', 'resolved'].contains(ticket['status']);
-        return ListView(
-          controller: _scroll,
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              ticket['subject'].toString(),
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            Text(supportStatus(ticket['status'])),
-            Card(
-              child: ListTile(
-                title: const Text('Your request'),
-                subtitle: Text(ticket['description'].toString()),
+        return RefreshIndicator(
+          onRefresh: () async {
+            setState(reload);
+            try {
+              await _data;
+            } catch (_) {
+              /* Shown below. */
+            }
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            controller: _scroll,
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                ticket['subject'].toString(),
+                style: Theme.of(context).textTheme.headlineSmall,
               ),
-            ),
-            if (ticket['attachment_path'] case final String path)
-              TextButton(
-                onPressed: () => _viewAttachment(path),
-                child: const Text('View screenshot'),
-              ),
-            for (final message in messages)
+              Text(supportStatus(ticket['status'])),
               Card(
                 child: ListTile(
-                  title: Text(
-                    message['author_role'] == 'admin'
-                        ? 'Alvzyo Support'
-                        : 'You',
-                  ),
-                  subtitle: Text(message['body'].toString()),
+                  title: const Text('Your request'),
+                  subtitle: Text(ticket['description'].toString()),
                 ),
               ),
-            TextField(
-              controller: _reply,
-              enabled: !_busy,
-              maxLength: 4000,
-              maxLines: 5,
-              minLines: 2,
-              decoration: InputDecoration(
-                labelText: reopen
-                    ? 'Why should this request be reopened?'
-                    : 'Reply',
+              if (ticket['attachment_path'] case final String path)
+                TextButton(
+                  onPressed: () => _viewAttachment(path),
+                  child: const Text('View screenshot'),
+                ),
+              for (final message in messages)
+                Card(
+                  child: ListTile(
+                    title: Text(
+                      message['author_role'] == 'admin'
+                          ? (message['body'].toString().startsWith('[AI] ')
+                                ? 'Alvzyo AI'
+                                : 'Alvzyo Support')
+                          : 'You',
+                    ),
+                    subtitle: Text(message['body'].toString()),
+                  ),
+                ),
+              TextField(
+                controller: _reply,
+                enabled: !_busy,
+                maxLength: 4000,
+                maxLines: 5,
+                minLines: 2,
+                decoration: InputDecoration(
+                  labelText: reopen
+                      ? 'Why should this request be reopened?'
+                      : 'Reply',
+                ),
               ),
-            ),
-            if (_error != null) Text(_error!),
-            FilledButton(
-              onPressed: _busy ? null : () => _send(reopen),
-              child: Text(reopen ? 'Request reopening' : 'Send reply'),
-            ),
-          ],
+              if (_error != null) Text(_error!),
+              if (ticket['status'] == 'resolved' &&
+                  messages.length == 1 &&
+                  messages.first['body'].toString().startsWith('[AI] '))
+                OutlinedButton(
+                  onPressed: _busy ? null : () => _send(true, followUp: true),
+                  child: const Text('Ask a follow-up question'),
+                ),
+              FilledButton(
+                onPressed: _busy ? null : () => _send(reopen),
+                child: Text(reopen ? 'Reopen with a person' : 'Send reply'),
+              ),
+            ],
+          ),
         );
       },
     ),

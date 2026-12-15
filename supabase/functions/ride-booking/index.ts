@@ -22,7 +22,7 @@ function cachedRoute(url: URL) {
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-mapbox-public",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -63,17 +63,16 @@ async function getNearbyDriverAvailability(
   db: any,
   pincodeId: number,
   vehicleCategoryId: number,
-  pickup: PointInput,
+  pickup: PointInput, distance:number, parcel:boolean,
 ): Promise<{ available_count: number; checked_at: string }> {
-  const { data: config, error: configError } = await db.from("service_area_dispatch_configs")
-    .select("max_radius_m").eq("pincode_id", pincodeId).maybeSingle();
+  const {data:radius,error:configError}=await db.rpc("search_radius",{p_age:299,p_distance:distance,p_parcel:parcel});
   if (configError) throw configError;
   const { data: candidates, error } = await db.rpc("find_nearby_drivers", {
     p_ride_id: crypto.randomUUID(),
     p_pickup_ewkt: `SRID=4326;POINT(${pickup.longitude} ${pickup.latitude})`,
     p_pincode_id: pincodeId,
     p_vehicle_category_id: vehicleCategoryId,
-    p_radius_m: config?.max_radius_m ?? 15000,
+    p_radius_m: radius,
     p_limit: 100,
   });
   if (error) throw error;
@@ -114,8 +113,9 @@ async function notifyUsers(
   }
 }
 
-async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string, includeChainOffers = true) {
-  const { data: offers } = await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: false });
+async function notifyOfferedDrivers(db: any, url: string, serviceKey: string, rideId: string, includeChainOffers = true, chainOnly=false) {
+  const { data: offers } = chainOnly ? {data:[]} : await db.rpc("claim_offer_pushes", { p_ride_id: rideId, p_chain: false });
+  if (!offers?.length && !includeChainOffers) return;
   const { data: ride } = await db.from("rides")
     .select("vehicle_category_id")
     .eq("id", rideId)
@@ -206,7 +206,7 @@ Deno.serve(async (req: Request) => {
         if (dispatchError) {
           failed++;
           console.warn("Could not advance ride search", dispatchError.code);
-        } else if (outcome?.status === "offers_created") {
+        } else if (outcome?.status !== "not_needed") {
           await notifyOfferedDrivers(db, url, serviceKey, ride.id, false);
         }
       }));
@@ -237,6 +237,7 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return error(400, "INVALID_JSON", "Request body must be valid JSON"); }
 
   const action = body.action;
+  const receivedAt=Date.now();
   if (action === "dispatch_retry") {
     const rideId = String(body.rideId ?? "");
     if (!/^[0-9a-f-]{36}$/i.test(rideId)) {
@@ -333,25 +334,8 @@ Deno.serve(async (req: Request) => {
       if (trip?.status === "matching" && !trip.driver_id && trip.lead_ride_id &&
           String(trip.lead_ride_id) !== rideId) {
         const leadRideId = String(trip.lead_ride_id);
-        const { data: dispatchContext, error: dispatchContextError } = await db.rpc(
-          "get_ride_dispatch_context", { p_ride_id: leadRideId },
-        );
-        if (!dispatchContextError && dispatchContext) {
-          const settings = dispatchContext.dispatch as Record<string, number>;
-          const initial = Number(settings.initial_radius_m ?? 2000);
-          const max = Number(settings.max_radius_m ?? 15000);
-          const step = Number(settings.radius_step_m ?? 2000);
-          let radius = initial;
-          while (radius <= max) {
-            const { data: outcome, error: dispatchError } = await db.rpc("create_ride_offer_batch", {
-              p_ride_id: leadRideId,
-              p_radius_m: radius,
-            });
-            if (dispatchError || outcome?.status !== "no_drivers") break;
-            radius += step;
-          }
-          await notifyOfferedDrivers(db, url, serviceKey, leadRideId);
-        }
+        await db.rpc("advance_ride_search",{p_ride_id:leadRideId});
+        await notifyOfferedDrivers(db,url,serviceKey,leadRideId);
       }
     }
     return reply(200, { result: data });
@@ -521,7 +505,19 @@ Deno.serve(async (req: Request) => {
     routeUrl.searchParams.set("steps", "false");
     routeUrl.searchParams.set("alternatives", "false");
 
-    const routePayload = await cachedRoute(routeUrl);
+    // Only public credentials, sent solely to the fixed Mapbox endpoint.
+    // Geometry and fare inputs are always fetched by the server.
+    const token=Deno.env.get("MAPBOX_ACCESS_TOKEN") || req.headers.get("x-mapbox-public") || "";
+    let routePayload=null;
+    let provider="osrm";
+    if (/^pk\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(token) && token.length<512) {
+      const directions=new URL("https://api.mapbox.com/directions/v5/mapbox/driving/"+coords);
+      directions.search=routeUrl.search;
+      directions.searchParams.set("access_token",token);
+      routePayload=await cachedRoute(directions);
+      if(routePayload?.code==="Ok") provider="mapbox";
+    }
+    if (!routePayload || routePayload.code!=="Ok") routePayload=await cachedRoute(routeUrl);
     if (!routePayload) return error(502, "ROUTE_PROVIDER_ERROR", "The route service could not calculate this trip");
     const route = routePayload?.code === "Ok" ? routePayload?.routes?.[0] : null;
     if (!route || typeof route.distance !== "number" || typeof route.duration !== "number") {
@@ -577,7 +573,7 @@ Deno.serve(async (req: Request) => {
       estimatedFare = parcelFare;
     }
     const breakdown = {
-      provider: "osrm",
+      provider,
       ...(rideMode === "parcel" ? {parcel_description: description, flat_fare: parcelFare} : {}),
       distance_m: distanceM,
       duration_s: durationS,
@@ -605,7 +601,7 @@ Deno.serve(async (req: Request) => {
           db,
           Number(context.pincode_id),
           categoryId,
-          pickup,
+          pickup, distanceM, rideMode === "parcel",
         );
       } catch (availabilityError) {
         console.warn("Nearby driver availability could not be loaded", String(availabilityError));
@@ -666,6 +662,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const ride = bookingResult.ride as Record<string, unknown>;
+    console.info("ride_created",ride.id,Date.parse(String(body.clientTime)),receivedAt,Date.now());
     let sharedAuto: Record<string, unknown> | null = null;
     let sharedAutoJoined = false;
     if (rideMode === "shared_auto" && bookingResult.created === true) {
@@ -802,10 +799,18 @@ Deno.serve(async (req: Request) => {
     if (bookingResult.created && !sharedAutoJoined) {
       // The scheduled search recovers if this instance stops after responding.
       const start = async () => {
+        console.info("lookup_start",ride.id,Date.now());
         const { error: dispatchError } = await db.rpc("advance_ride_search", { p_ride_id: ride.id });
         if (dispatchError) console.warn("Initial dispatch failed", dispatchError.code);
-        if (rideMode !== "parcel") await db.rpc("create_ride_chain_offer_batch", { p_next_ride_id: ride.id });
-        await notifyOfferedDrivers(db, url, serviceKey, String(ride.id));
+        console.info("offers_committed",ride.id,Date.now());
+        await Promise.all([
+          notifyOfferedDrivers(db,url,serviceKey,String(ride.id),false),
+          (async()=>{
+            if(rideMode==="parcel") return;
+            await db.rpc("create_ride_chain_offer_batch",{p_next_ride_id:ride.id});
+            await notifyOfferedDrivers(db,url,serviceKey,String(ride.id),true,true);
+          })()
+        ]);
       };
       const runtime = (globalThis as any).EdgeRuntime;
       if (runtime) runtime.waitUntil(start());
@@ -829,7 +834,7 @@ Deno.serve(async (req: Request) => {
       ...(sharedAuto ? { shared_auto: sharedAuto } : {}),
     });
   } catch (cause) {
-    console.error("ride-booking failed", cause);
+    console.error("ride-booking failed", cause instanceof Error ? cause.name : "Unknown");
     return error(500, "BOOKING_INTERNAL_ERROR", "An unexpected error occurred while processing the ride");
   }
 });

@@ -33,6 +33,12 @@ class CustomerServicesScreen extends StatelessWidget {
             categoryCode: 'auto',
           ),
           (
+            title: 'Parcel',
+            description: 'Send a parcel where available',
+            icon: Icons.inventory_2_outlined,
+            categoryCode: 'parcel',
+          ),
+          (
             title: 'Bike',
             description: 'Quick rides through the city',
             icon: Icons.two_wheeler,
@@ -41,7 +47,7 @@ class CustomerServicesScreen extends StatelessWidget {
         ];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('All Services')),
+      appBar: AppBar(title: const Text('Services')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [

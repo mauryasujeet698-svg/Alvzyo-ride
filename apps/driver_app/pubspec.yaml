@@ -5,6 +5,8 @@ environment:
   sdk: ^3.12.0
 resolution: workspace
 dependencies:
+  share_plus: ^13.3.1
+  package_info_plus: ^10.2.2
   flutter:
     sdk: flutter
   flutter_riverpod: ^3.5.0

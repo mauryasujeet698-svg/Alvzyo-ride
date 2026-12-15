@@ -1,3 +1,4 @@
+import '../customer_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'dart:async';
 import 'dart:math';
@@ -15,11 +16,13 @@ class RidePoint {
     required this.latitude,
     required this.address,
     this.pincode,
+    this.fixTime,
   });
   final double longitude;
   final double latitude;
   final String address;
   final String? pincode;
+  final DateTime? fixTime;
 
   Map<String, dynamic> toJson() => {
     'longitude': longitude,
@@ -75,26 +78,89 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            !_editingLocation &&
+            _booking == null &&
+            (_pickup == null || (_pickup?.fixTime!=null && QuickRideMaps.devicePoint==null)))
+          unawaited(_tryCurrentLocation(fresh: true));
+      },
+    );
+    _recovery = NetworkRecovery(_recover);
     _pickup = widget.initialPickup;
     _destination = widget.initialDestination;
     _pin.text = widget.initialPickup?.pincode ?? '';
     _selectPickup = _pickup == null;
-    unawaited(_loadCategories());
-    if (_pickup == null) unawaited(_tryCurrentLocation());
+    if (_pickup == null) {
+      _loadingCategories = false;
+      unawaited(_tryCurrentLocation());
+    } else {
+      unawaited(_loadCategories());
+    }
     if (_pickup != null && _destination != null)
       unawaited(_refreshPreviewRoute());
   }
 
   @override
   void dispose() {
+    _places.cancel();
+    _lifecycle.dispose();
+    _recovery.dispose();
     _pin.dispose();
     _locationSearch.dispose();
     _locationSearchDebounce?.cancel();
     super.dispose();
   }
 
+  late final AppLifecycleListener _lifecycle;
+  bool _gpsInvalid = false;
+  late final NetworkRecovery _recovery;
+  bool _failedCategories = false,
+      _failedQuotes = false,
+      _failedPreview = false,
+      _locating = false;
+  String? _failedSearch;
+  LatLng? _failedFix;
+  bool get _parcelOnly => widget.initialVehicleCategoryCode == 'parcel';
+
+  void _recover() {
+    if (!mounted) return;
+    if (_busy || _locating) {
+      _recovery.failed();
+      return;
+    }
+    final fix = _failedFix;
+    if (fix != null && !_editingLocation) {
+      unawaited(
+        _setPoint(
+          longitude: fix.longitude,
+          latitude: fix.latitude,
+          pickup: true,
+          moveCamera: true,
+        ),
+      );
+      return;
+    }
+    if (_failedSearch == _locationSearch.text && _editingLocation) {
+      unawaited(_loadLocationSuggestions(_locationSearch.text, ++_searchEpoch));
+    }
+    if (_failedPreview) unawaited(_refreshPreviewRoute());
+    if (_failedCategories) {
+      unawaited(_loadCategories());
+    } else if (_failedQuotes &&
+        QuickRideAuth.currentUser != null &&
+        _quote == null &&
+        _booking == null) {
+      unawaited(_getQuote());
+    }
+  }
+
   int _categoryEpoch = 0;
   Future<void> _loadCategories({bool autoQuote = true}) async {
+    _failedCategories = _failedQuotes = false;
+    if (mounted) setState(() => _loadingCategories = true);
     final epoch = ++_categoryEpoch;
     try {
       final pickupPincode = _pin.text.trim().isNotEmpty
@@ -225,6 +291,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           _categories = [];
           _serviceQuotes = [];
           _loadingCategories = false;
+          _failedCategories = true;
+          _recovery.failed();
           _error =
               'Vehicle options are temporarily unavailable. Please try again.';
         });
@@ -232,7 +300,20 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   }
 
   void _editLocation(bool pickup) {
+    if (_busy) return;
+    ++_pointEpoch;
+    ++_searchEpoch;
+    _places.cancel();
+    _locationSearchDebounce?.cancel();
+    _failedSearch=null;
+    _searchingLocation=false;
+    _locating = false;
+    _failedFix = null;
     setState(() {
+      ++_previewEpoch;
+      _previewRoutePoints = [];
+      _loadingPreviewRoute = false;
+      _mapRecenterSignal++;
       _selectPickup = pickup;
       _editingLocation = true;
       _locationSearch.clear();
@@ -241,9 +322,17 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
   }
 
+  final _places=PlaceSearch();
   int _searchEpoch = 0;
   void _onLocationSearchChanged(String value) {
     final epoch = ++_searchEpoch;
+    _places.cancel();
+    _failedSearch=null;
+    setState((){
+      _locationSuggestions=const [];
+      _searchingLocation=value.trim().length>=2;
+      _error=null;
+    });
     _locationSearchDebounce?.cancel();
     if (value.trim().length < 2) {
       setState(() {
@@ -260,21 +349,29 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
 
   Future<void> _loadLocationSuggestions(String value, int epoch) async {
     if (!mounted) return;
-    setState(() => _searchingLocation = true);
+    _failedSearch = null;
+    setState(() {
+      _searchingLocation = true;
+      _error = null;
+    });
     try {
       final proximity = _pickup == null
           ? null
           : LatLng(_pickup!.latitude, _pickup!.longitude);
       final results = await QuickRideMaps.searchSuggestions(
         query: value,
-        proximity: proximity,
+        session:_places, proximity: QuickRideMaps.devicePoint ?? (_pickup?.fixTime!=null ? proximity : null),
       );
       if (!mounted || epoch != _searchEpoch || _locationSearch.text != value)
         return;
       setState(() => _locationSuggestions = results);
     } catch (_) {
       if (mounted && epoch == _searchEpoch) {
-        setState(() => _error = 'Location search is temporarily unavailable.');
+        setState(() {
+          _failedSearch = value;
+          _recovery.failed();
+          _error = 'Location search is temporarily unavailable.';
+        });
       }
     } finally {
       if (mounted && epoch == _searchEpoch)
@@ -314,6 +411,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         _editingLocation = false;
         _locationSearch.clear();
         _locationSuggestions = const [];
+        ++_previewEpoch;
+        _previewRoutePoints = [];
+        _mapRecenterSignal++;
         _quote = null;
         _serviceQuotes = [];
         _booking = null;
@@ -342,6 +442,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
 
   int _previewEpoch = 0;
   Future<void> _refreshPreviewRoute() async {
+    _failedPreview = false;
     final epoch = ++_previewEpoch;
     final pickup = _pickup;
     final destination = _destination;
@@ -351,7 +452,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
     if (mounted && epoch == _previewEpoch)
-      setState(() => _loadingPreviewRoute = true);
+      setState(() {
+        _previewRoutePoints = [];
+        _loadingPreviewRoute = true;
+      });
     try {
       final route = await QuickRideMaps.drivingRoute(
         origin: LatLng(pickup.latitude, pickup.longitude),
@@ -360,6 +464,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       if (mounted && epoch == _previewEpoch)
         setState(() => _previewRoutePoints = route.points);
     } catch (error) {
+      if (mounted && epoch == _previewEpoch) {
+        _failedPreview = true;
+        _recovery.failed();
+      }
       // A route-preview failure should not block quote/fare retrieval.
       debugPrint(
         'Alvzyo Ride route preview unavailable (' +
@@ -374,19 +482,40 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
   }
 
-  Future<void> _tryCurrentLocation() async {
+  Future<void> _tryCurrentLocation({bool fresh = false}) async {
+    if (_locating || _busy) return;
+    final epoch = ++_pointEpoch;
+    _locationSearchDebounce?.cancel();
+    ++_searchEpoch;
+    setState(() {
+      _locating = true;
+      _gpsInvalid = _pickup?.fixTime != null;
+      _editingLocation = false;
+      _failedFix = null;
+      _error = null;
+    });
     try {
-      final epoch = _pointEpoch;
-      final position = await QuickRideMaps.currentPosition();
-      if (!mounted || epoch != _pointEpoch || _editingLocation) return;
+      final position = await QuickRideMaps.currentPosition(
+        forceRefresh: fresh,
+        pickup: true,
+      );
+      if (!mounted || epoch != _pointEpoch) return;
       await _setPoint(
         longitude: position.longitude,
         latitude: position.latitude,
+        fixTime: position.timestamp,
         pickup: true,
         moveCamera: true,
       );
-    } catch (_) {
-      // Location is optional; map selection remains available.
+    } catch (error) {
+      if (mounted && epoch == _pointEpoch)
+        setState(() {
+          _error = error is StateError
+              ? error.message
+              : 'Check GPS and location permission or search for pickup.';
+        });
+    } finally {
+      if (mounted) setState(() => _locating = false);
     }
   }
 
@@ -399,6 +528,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     required double latitude,
     required bool pickup,
     bool moveCamera = false,
+    DateTime? fixTime,
   }) async {
     if (longitude < 68 || longitude > 98 || latitude < 6 || latitude > 38) {
       setState(() => _error = 'Choose a location inside India.');
@@ -410,7 +540,31 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
     try {
       final epoch = ++_pointEpoch;
+      _failedFix = null;
+      if (pickup && moveCamera) {
+        ++_categoryEpoch;
+        _mapController?.moveTo(LatLng(latitude, longitude), zoom: 15);
+        setState(() {
+          _gpsInvalid = false;
+          _pickup = RidePoint(
+            fixTime: fixTime ?? _pickup?.fixTime,
+            longitude: longitude,
+            latitude: latitude,
+            address: 'Current location',
+          );
+          _pin.clear();
+          ++_previewEpoch;
+          _loadingPreviewRoute = false;
+          _failedQuotes = _failedPreview = _failedCategories = false;
+          _categories = [];
+          _quote = null;
+          _serviceQuotes = [];
+          _previewRoutePoints = [];
+          _mapRecenterSignal++;
+        });
+      }
       final address = await _reverseGeocode(longitude, latitude);
+      assert((){debugPrint('Selected point $latitude,$longitude GPS=$fixTime label=$address');return true;}());
       if (!mounted || epoch != _pointEpoch) return;
       final pincode = RegExp(
         r'(?<![0-9])[1-9][0-9]{5}(?![0-9])',
@@ -419,16 +573,20 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         longitude: longitude,
         latitude: latitude,
         address: address,
+        fixTime: moveCamera ? fixTime ?? _pickup?.fixTime : null,
         pincode: pincode,
       );
       setState(() {
         if (pickup) {
           _pickup = point;
-          _mapRecenterSignal += 1;
+          if (!moveCamera) _mapRecenterSignal += 1;
           _pin.text = pincode ?? '';
         } else {
           _destination = point;
         }
+        ++_previewEpoch;
+        _previewRoutePoints = [];
+        _mapRecenterSignal++;
         _quote = null;
         _serviceQuotes = [];
         _booking = null;
@@ -436,10 +594,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       if (pickup) unawaited(_loadCategories());
       if (_pickup != null && _destination != null)
         unawaited(_refreshPreviewRoute());
-      if (moveCamera) {
-        _mapController?.moveTo(LatLng(latitude, longitude), zoom: 15);
-      }
     } catch (error) {
+      if (mounted && pickup && moveCamera) {
+        _failedFix = LatLng(latitude, longitude);
+        _recovery.failed();
+      }
       if (mounted)
         setState(
           () => _error =
@@ -451,6 +610,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   }
 
   List<LatLng> get _quoteRoutePoints {
+    if (_editingLocation || _locating) return const [];
     final geometryValue = _quote?['route_geometry'];
     if (geometryValue is! Map) return _previewRoutePoints;
     final geometry = Map<String, dynamic>.from(geometryValue);
@@ -474,6 +634,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     int? passengerCount,
   }) => {
     'action': action,
+    'clientTime':DateTime.now().toUtc().toIso8601String(),
     if ((rideMode ?? _rideMode) == 'parcel') ...{
       'parcelDescription': _parcelDescription.trim(),
       'confirmedFare': _quote?['estimated_fare'],
@@ -551,6 +712,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
 
     await _run(() async {
+      _failedQuotes = false;
       final results = <Map<String, dynamic>>[];
       final failures = <String>[];
       final epoch = _pointEpoch;
@@ -593,7 +755,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
               'quote_status': 'quoted',
             });
           }
-          if (code == 'auto' || code == 'autorickshaw') {
+          if (!_parcelOnly && (code == 'auto' || code == 'autorickshaw')) {
             try {
               final sharedResponse = await QuickRideBackend.invoke(
                 'ride-booking',
@@ -659,7 +821,17 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             .compareTo(modes.indexOf(b['ride_mode']));
       });
       setState(() {
-        _serviceQuotes = results.where((item) => item['quote'] is Map).toList();
+        _serviceQuotes = results
+            .where(
+              (item) =>
+                  item['quote'] is Map &&
+                  (!_parcelOnly || item['ride_mode'] == 'parcel'),
+            )
+            .toList();
+        if (_serviceQuotes.isEmpty && failures.isNotEmpty) {
+          _failedQuotes = true;
+          _recovery.failed();
+        }
         final selected =
             _serviceQuotes
                 .where(
@@ -680,7 +852,9 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
             : Map<String, dynamic>.from(selected['quote'] as Map);
         _booking = null;
         _sharedAuto = null;
-        _error = results.every((item) => item['quote'] == null)
+        _error = _parcelOnly && _serviceQuotes.isEmpty && failures.isEmpty
+            ? 'Parcel is unavailable for this pickup. Try a different pickup or choose another service.'
+            : _serviceQuotes.isEmpty
             ? (failures.isEmpty
                   ? 'Vehicle types are listed, but fares are not configured yet.'
                   : 'Vehicle types are listed, but fares could not be loaded. Please try again.')
@@ -725,6 +899,19 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
     if (_rideMode == 'parcel' && _parcelDescription.trim().length < 2) {
       setState(() => _error = 'Describe the parcel before booking.');
+      return;
+    }
+    if (_locating || _busy) return;
+    final fixTime = _pickup?.fixTime;
+    if (fixTime != null &&
+        _pendingBookingKey == null &&
+        (_gpsInvalid ||
+            DateTime.now().difference(fixTime) > const Duration(minutes: 1))) {
+      await _tryCurrentLocation(fresh: true);
+      if (mounted && !_gpsInvalid && _error == null)
+        setState(
+          () => _error = 'Pickup refreshed. Review your fare before booking.',
+        );
       return;
     }
     if (_quote == null) {
@@ -809,7 +996,27 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              Icon(icon, size: 18),
+              if (icon == Icons.trip_origin_rounded)
+                IconButton(
+                  tooltip: 'Use current location',
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _busy || _locating
+                      ? null
+                      : () => _tryCurrentLocation(fresh: true),
+                  icon: _locating
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(
+                          Icons.my_location_rounded,
+                          color: Color(0xFF159B65),
+                          size: 20,
+                        ),
+                )
+              else
+                Icon(icon, size: 18),
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
@@ -849,7 +1056,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
         if (!didPop) context.go('/');
       },
       child: Scaffold(
-        bottomNavigationBar: _quote == null || _editingLocation
+        bottomNavigationBar: _quote == null || _editingLocation || _locating
             ? null
             : SafeArea(
                 top: false,
@@ -912,7 +1119,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                           ? null
                           : LatLng(_pickup!.latitude, _pickup!.longitude),
                       recenterSignal: _mapRecenterSignal,
-                      currentPosition: _pickup == null
+                      currentPosition: _gpsInvalid || _pickup?.fixTime == null
                           ? null
                           : LatLng(_pickup!.latitude, _pickup!.longitude),
                       pickup: _pickup == null
@@ -1024,6 +1231,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               )
                             : IconButton(
                                 onPressed: () => setState(() {
+                                  ++_searchEpoch;
+                                  _places.cancel();
+                                  _locationSearchDebounce?.cancel();
+                                  _searchingLocation=false;
                                   _editingLocation = false;
                                   _locationSuggestions = const [];
                                   _locationSearch.clear();
@@ -1032,6 +1243,26 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               ),
                       ),
                     ),
+                    if(_locationSearch.text.trim().isEmpty)...[
+                      if(_selectPickup) ListTile(leading:const Icon(Icons.my_location),
+                        title:const Text('Use current location'),onTap:()=>_tryCurrentLocation(fresh:true)),
+                      Wrap(spacing:8,children:[
+                        for(final term in ['Hospital','Railway station','Bus station'])
+                          ActionChip(label:Text(term),onPressed:(){
+                            _locationSearch.text=term;
+                            _onLocationSearchChanged(term);
+                          }),
+                      ]),
+                      for(final place in [
+                        ...QuickRideCustomerPreferences.recentPlaces.value.take(3),
+                        ...QuickRideCustomerPreferences.savedPlaces.value.where((saved)=>!QuickRideCustomerPreferences.recentPlaces.value.any((r)=>r['latitude']==saved['latitude'] && r['longitude']==saved['longitude'])).take(3),
+                      ]) ListTile(dense:true,title:Text(place['name']),subtitle:Text(place['address']),
+                         onTap:()=>_chooseLocationSuggestion(QuickRideSearchResult(
+                           name:place['name'],address:place['address'],placeId:place['address'],resultType:'local',
+                           point:LatLng((place['latitude'] as num).toDouble(),(place['longitude'] as num).toDouble())))),
+                    ],
+                    if (!_searchingLocation && _locationSearch.text.trim().length>=2 && _locationSuggestions.isEmpty && _error==null)
+                      const ListTile(title: Text('No matching places found')),
                     if (_locationSuggestions.isNotEmpty)
                       ..._locationSuggestions.map(
                         (suggestion) => ListTile(
@@ -1043,7 +1274,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            suggestion.address,
+                            suggestion.description(QuickRideMaps.devicePoint),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),

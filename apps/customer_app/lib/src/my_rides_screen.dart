@@ -1,3 +1,4 @@
+import 'cancel_reason.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -150,15 +151,12 @@ class _RideCard extends StatelessWidget {
       'arrived',
       'in_progress',
     ].contains(status);
-    final canCancel = [
-      'requested',
-      'searching',
-      'offered',
-      'accepted',
-      'driver_arriving',
-      'arrived',
-    ].contains(status);
-    final fare = ride['final_fare'] ?? ride['estimated_fare'];
+    final canCancel = active;
+    final fare =
+        ride['final_fare'] ??
+        (status == 'cancelled' && ride['started_at'] != null
+            ? null
+            : ride['estimated_fare']);
     final created = DateTime.tryParse(ride['created_at'].toString());
     final dateLabel = created == null
         ? ''
@@ -288,6 +286,12 @@ class _RideCard extends StatelessWidget {
   }
 
   Future<void> _cancel(BuildContext context, String id) async {
+    if (ride['status'] == 'in_progress') {
+      final reason = await chooseCancellationReason(context, started: true);
+      if (reason != null && context.mounted)
+        await _submitCancellation(context, id, reason);
+      return;
+    }
     const reasons = <String, String>{
       'customer_changed_mind': 'I changed my mind',
       'driver_taking_too_long': 'The driver is taking too long',
@@ -323,7 +327,15 @@ class _RideCard extends StatelessWidget {
         ),
       ),
     );
-    if (reason == null) return;
+    if (reason == null || !context.mounted) return;
+    await _submitCancellation(context, id, reason);
+  }
+
+  Future<void> _submitCancellation(
+    BuildContext context,
+    String id,
+    String reason,
+  ) async {
     try {
       await QuickRideBackend.invoke(
         'ride-booking',

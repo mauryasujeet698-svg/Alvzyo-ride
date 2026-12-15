@@ -13,14 +13,14 @@ class AdminNavigationDrawer extends StatelessWidget {
     String label,
     String route,
   ) => ListTile(
-        leading: Icon(icon),
-        title: Text(label),
-        onTap: () {
-          final router = GoRouter.of(context);
-          Navigator.of(context).pop();
-          router.push(route);
-        },
-      );
+    leading: Icon(icon),
+    title: Text(label),
+    onTap: () {
+      final router = GoRouter.of(context);
+      Navigator.of(context).pop();
+      router.push(route);
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -45,9 +45,33 @@ class AdminNavigationDrawer extends StatelessWidget {
               ),
             ),
             const Divider(),
-            _entry(context, Icons.admin_panel_settings_outlined, 'Control centre', '/info/profile'),
-            _entry(context, Icons.settings_outlined, 'Settings', '/info/settings'),
-            _entry(context, Icons.support_agent_outlined, 'Help & support', '/info/support'),
+            _entry(
+              context,
+              Icons.admin_panel_settings_outlined,
+              'Control centre',
+              '/info/profile',
+            ),
+            if (user != null) ...[
+              _entry(
+                context,
+                Icons.auto_awesome_outlined,
+                'AI Assistant',
+                '/assistant',
+              ),
+              _entry(context, Icons.tune, 'AI Controls', '/ai-controls'),
+            ],
+            _entry(
+              context,
+              Icons.settings_outlined,
+              'Settings',
+              '/info/settings',
+            ),
+            _entry(
+              context,
+              Icons.support_agent_outlined,
+              'Help & support',
+              '/info/support',
+            ),
             const Divider(),
             if (user == null)
               ListTile(
@@ -67,7 +91,11 @@ class AdminNavigationDrawer extends StatelessWidget {
                                 ? details.substring(0, 140)
                                 : details;
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Admin sign-in failed: $safeDetails')),
+                              SnackBar(
+                                content: Text(
+                                  'Admin sign-in failed: $safeDetails',
+                                ),
+                              ),
                             );
                           }
                         }
@@ -99,7 +127,8 @@ class AdminInfoScreen extends StatelessWidget {
     final pages = <String, ({String title, String intro, List<String> points})>{
       'profile': (
         title: 'Admin profile',
-        intro: 'Administrator access is limited to approved accounts and verified server-side roles.',
+        intro:
+            'Administrator access is limited to approved accounts and verified server-side roles.',
         points: [
           'Signed-in account: ${QuickRideAuth.currentUser?.email ?? 'Not signed in'}',
           'Only authorized administrator accounts can perform live management actions.',
@@ -117,7 +146,8 @@ class AdminInfoScreen extends StatelessWidget {
       ),
       'support': (
         title: 'Help & support',
-        intro: 'Use the Operations Centre to review support tickets and operational issues.',
+        intro:
+            'Use the Operations Centre to review support tickets and operational issues.',
         points: [
           'Customer and driver support requests are linked to their ride where available.',
           'Safety events must be reviewed carefully; recording a review does not contact emergency services.',
@@ -126,7 +156,8 @@ class AdminInfoScreen extends StatelessWidget {
       ),
       'privacy': (
         title: 'Privacy policy',
-        intro: 'Alvzyo uses information needed to provide and protect ride services.',
+        intro:
+            'Alvzyo uses information needed to provide and protect ride services.',
         points: [
           'Account details are used for sign-in, account security and service communication.',
           'Location is used to set pickup points, calculate routes and support active-trip tracking.',
@@ -140,7 +171,8 @@ class AdminInfoScreen extends StatelessWidget {
       ),
       'about': (
         title: 'About Alvzyo Admin',
-        intro: 'Alvzyo is a ride-booking platform connecting customers with independent driver partners.',
+        intro:
+            'Alvzyo is a ride-booking platform connecting customers with independent driver partners.',
         points: [
           'Customer, Driver and Admin apps share the same protected ride and service infrastructure.',
           'Service availability and vehicle categories depend on the configured operating area.',
@@ -150,29 +182,32 @@ class AdminInfoScreen extends StatelessWidget {
     };
     final page = pages[section] ?? pages['about']!;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(page.title),
-      ),
+      appBar: AppBar(title: Text(page.title)),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
           Text(page.intro, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 16),
-          ...page.points.map((point) => Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.check_circle_outline_rounded, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(point)),
-                  ],
-                ),
-              )),
-          if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null)
+          ...page.points.map(
+            (point) => Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.check_circle_outline_rounded, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(point)),
+                ],
+              ),
+            ),
+          ),
+          if (!QuickRideBackend.isInitialized ||
+              QuickRideAuth.currentUser == null)
             const Padding(
               padding: EdgeInsets.only(top: 12),
-              child: Text('Preview mode · Live administrative information and actions require an authorized sign-in.'),
+              child: Text(
+                'Preview mode · Live administrative information and actions require an authorized sign-in.',
+              ),
             ),
         ],
       ),
@@ -184,7 +219,8 @@ class AdminControlCenterScreen extends StatefulWidget {
   const AdminControlCenterScreen({super.key});
 
   @override
-  State<AdminControlCenterScreen> createState() => _AdminControlCenterScreenState();
+  State<AdminControlCenterScreen> createState() =>
+      _AdminControlCenterScreenState();
 }
 
 class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
@@ -207,7 +243,11 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
       if (mounted) {
         final details = error.toString().replaceFirst('Bad state: ', '');
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(details.length > 180 ? details.substring(0, 180) : details)),
+          SnackBar(
+            content: Text(
+              details.length > 180 ? details.substring(0, 180) : details,
+            ),
+          ),
         );
       }
     } finally {
@@ -215,16 +255,21 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
     }
   }
 
-  Widget _shortcut(BuildContext context, IconData icon, String title,
-      String subtitle, String route) => Card(
-        child: ListTile(
-          leading: CircleAvatar(child: Icon(icon)),
-          title: Text(title),
-          subtitle: Text(subtitle),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.go(route),
-        ),
-      );
+  Widget _shortcut(
+    BuildContext context,
+    IconData icon,
+    String title,
+    String subtitle,
+    String route,
+  ) => Card(
+    child: ListTile(
+      leading: CircleAvatar(child: Icon(icon)),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => context.go(route),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -236,7 +281,8 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
         actions: [
           IconButton(
             tooltip: 'Recheck administrator access',
-            onPressed: () => setState(() => _authorization = AdminAccess.verify()),
+            onPressed: () =>
+                setState(() => _authorization = AdminAccess.verify()),
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -253,28 +299,43 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                   padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      const CircleAvatar(radius: 28, child: Icon(Icons.admin_panel_settings_outlined, size: 30)),
+                      const CircleAvatar(
+                        radius: 28,
+                        child: Icon(
+                          Icons.admin_panel_settings_outlined,
+                          size: 30,
+                        ),
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Platform administrator', style: Theme.of(context).textTheme.titleMedium),
+                            Text(
+                              'Platform administrator',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
                             const SizedBox(height: 4),
-                            Text(user?.email ?? 'No administrator account signed in'),
+                            Text(
+                              user?.email ??
+                                  'No administrator account signed in',
+                            ),
                             const SizedBox(height: 6),
                             Text(
-                              snapshot.connectionState == ConnectionState.waiting
+                              snapshot.connectionState ==
+                                      ConnectionState.waiting
                                   ? 'Checking server authorization…'
                                   : authorized
-                                      ? 'Authorized administrator'
-                                      : snapshot.hasError
-                                          ? 'Unable to verify Admin access. Check your connection and retry.'
-                                          : user == null
-                                              ? 'Sign in with the approved administrator account'
-                                              : 'This account is not authorized for Admin operations',
+                                  ? 'Authorized administrator'
+                                  : snapshot.hasError
+                                  ? 'Unable to verify Admin access. Check your connection and retry.'
+                                  : user == null
+                                  ? 'Sign in with the approved administrator account'
+                                  : 'This account is not authorized for Admin operations',
                               style: TextStyle(
-                                color: authorized ? Colors.green : Theme.of(context).colorScheme.error,
+                                color: authorized
+                                    ? Colors.green
+                                    : Theme.of(context).colorScheme.error,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -286,7 +347,10 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                 ),
               ),
               const SizedBox(height: 18),
-              Text('Security and account', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                'Security and account',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 8),
               Card(
                 child: Column(
@@ -294,7 +358,9 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                     const ListTile(
                       leading: Icon(Icons.verified_user_outlined),
                       title: Text('Server-side role enforcement'),
-                      subtitle: Text('Admin actions require an active Admin role in Supabase. Google sign-in alone does not grant access.'),
+                      subtitle: Text(
+                        'Admin actions require an active Admin role in Supabase. Google sign-in alone does not grant access.',
+                      ),
                     ),
                     const Divider(height: 1),
                     ListTile(
@@ -305,12 +371,20 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                     if (!authorized)
                       ListTile(
                         leading: const Icon(Icons.login_rounded),
-                        title: Text(_signingIn ? 'Verifying account…' : snapshot.hasError ? 'Retry authorization check' : 'Sign in with approved Admin account'),
+                        title: Text(
+                          _signingIn
+                              ? 'Verifying account…'
+                              : snapshot.hasError
+                              ? 'Retry authorization check'
+                              : 'Sign in with approved Admin account',
+                        ),
                         onTap: _signingIn
                             ? null
                             : snapshot.hasError
-                                ? () => setState(() => _authorization = AdminAccess.verify())
-                                : _signIn,
+                            ? () => setState(
+                                () => _authorization = AdminAccess.verify(),
+                              )
+                            : _signIn,
                       )
                     else
                       ListTile(
@@ -318,16 +392,28 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                         title: const Text('Sign out'),
                         onTap: () async {
                           await QuickRideAuth.signOut();
-                          if (mounted) setState(() => _authorization = AdminAccess.verify());
+                          if (mounted)
+                            setState(
+                              () => _authorization = AdminAccess.verify(),
+                            );
                         },
                       ),
                   ],
                 ),
               ),
               const SizedBox(height: 18),
-              Text('Admin assistance', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                'Admin assistance',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 8),
-              _shortcut(context, Icons.support_agent_outlined, 'Help and support', 'Unresolved customer and driver cases, replies and status updates', '/info/support'),
+              _shortcut(
+                context,
+                Icons.support_agent_outlined,
+                'Help and support',
+                'Unresolved customer and driver cases, replies and status updates',
+                '/info/support',
+              ),
             ],
           );
         },

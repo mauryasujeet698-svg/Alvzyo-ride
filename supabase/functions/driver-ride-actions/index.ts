@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-mapbox-public",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 type Json = Record<string, unknown>;
@@ -135,18 +135,22 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return fail(400, "INVALID_JSON", "Request body must be valid JSON"); }
   const action = body.action;
 
+  if (action === "onboarding_state") {
+    return respond(200,{registered:driver!==null});
+  }
   if (action === "get_my_driver_details") {
-    const [{ data: details, error: detailsError }, { data: areas, error: areasError }] = await Promise.all([
-      db.from("driver_profiles").select("verification_status,vehicle_make,vehicle_model,vehicle_registration,vehicle_color,vehicle_categories(name)").eq("user_id", user.id).maybeSingle(),
-      db.from("driver_service_pincodes").select("service_area_pincodes(pincode,service_areas(name))").eq("driver_id", user.id).eq("status", "active"),
-    ]);
-    if (detailsError || areasError) return fail(500, "DRIVER_DETAILS_FAILED", "Driver details are temporarily unavailable");
+    const {data:details,error}=await db.from("driver_profiles").select("verification_status,vehicle_make,vehicle_model,vehicle_registration,vehicle_color,vehicle_categories(name)").eq("user_id",user.id).maybeSingle();
+    if (error) return fail(500,"DRIVER_DETAILS_FAILED","Driver details are temporarily unavailable");
     const category = details?.vehicle_categories as unknown as { name?: string } | null;
-    const serviceAreas = (areas ?? []).flatMap((row) => {
-      const pin = row.service_area_pincodes as unknown as { pincode?: string; service_areas?: { name?: string } } | null;
-      return pin?.pincode ? [[pin.service_areas?.name, pin.pincode].filter(Boolean).join(" · ")] : [];
-    });
-    return respond(200, { driver: details ? { ...details, vehicle_category_name: category?.name } : null, service_areas: serviceAreas });
+    return respond(200, { driver: details ? { ...details, vehicle_category_name: category?.name } : null });
+  }
+  if(action==="view_my_document"){
+    const {data:doc,error}=await db.from("driver_documents").select("object_path,storage_bucket")
+      .eq("driver_id",user.id).eq("id",String(body.documentId)).maybeSingle();
+    if(error || !doc || !doc.object_path.startsWith(user.id+"/") || doc.storage_bucket!=="driver-documents") return fail(404,"NOT_FOUND","Document unavailable");
+    const {data:link,error:signError}=await db.storage.from("driver-documents").createSignedUrl(doc.object_path,60);
+    if(signError || !link) return fail(503,"DOCUMENT_ERROR","Unable to open document");
+    return respond(200,{url:link.signedUrl});
   }
 
   if (action === "safety_event") {
@@ -283,7 +287,8 @@ Deno.serve(async (req: Request) => {
     const { data: category } = await db.from("vehicle_categories").select("id").eq("id", categoryId).eq("is_active", true).maybeSingle();
     if (!category) return fail(400, "INVALID_VEHICLE_CATEGORY", "Choose an active vehicle category");
     if (driver?.verification_status === "approved") return fail(409, "ALREADY_APPROVED", "This account already has an approved driver profile");
-    const { data, error } = await db.from("driver_profiles").upsert({
+    if (driver && driver.verification_status!=="rejected") return fail(409,"EXISTING_APPLICATION","Application already submitted");
+    const application = {
       user_id: user.id,
       vehicle_category_id: categoryId,
       vehicle_registration: registration,
@@ -292,9 +297,12 @@ Deno.serve(async (req: Request) => {
       vehicle_color: color || null,
       verification_status: "pending",
       availability_status: "offline",
-    }, { onConflict: "user_id" }).select("user_id,verification_status,vehicle_category_id,vehicle_registration,vehicle_make,vehicle_model,vehicle_color").single();
+    };
+    const change=driver ? db.from("driver_profiles").update(application).eq("user_id",user.id).eq("verification_status","rejected")
+      : db.from("driver_profiles").insert(application);
+    const {data,error}=await change.select("user_id,verification_status,vehicle_category_id,vehicle_registration,vehicle_make,vehicle_model,vehicle_color").single();
     if (error) return fail(400, "APPLICATION_FAILED", error.message);
-    return respond(201, { driver_application: data, next_step: "request_service_pincode" });
+    return respond(201, { driver_application: data, next_step: "upload_documents" });
   }
 
   if (action === "list_documents") {
@@ -397,6 +405,7 @@ Deno.serve(async (req: Request) => {
         .eq("id", offer.ride_id)
         .maybeSingle();
       if (rideError || !ride) return fail(404, "RIDE_NOT_FOUND", "Ride details are no longer available");
+      const { data: approach } = await db.rpc("offer_pickup",{p_offer:offerId,p_driver:user.id});
       const { data: category } = await db.from("vehicle_categories")
         .select("name,code")
         .eq("id", ride.vehicle_category_id)
@@ -405,7 +414,7 @@ Deno.serve(async (req: Request) => {
         offer,
         offline: driver?.availability_status === "offline",
         ride: {
-          ...ride,
+          ...ride, approach,
           vehicle_category_name: category?.name ?? "Ride",
           vehicle_category_code: category?.code ?? null,
         },
@@ -423,13 +432,32 @@ Deno.serve(async (req: Request) => {
       if (typeof accuracy !== "number" || !Number.isFinite(accuracy)) {
         return fail(400, "LOCATION_ACCURACY_REQUIRED", "GPS accuracy could not be verified. Try again in an open area");
       }
-      const { data, error } = await db.rpc("start_driver_session", {
-        p_driver_id: user.id,
-        p_longitude: longitude,
-        p_latitude: latitude,
-        p_accuracy_m: accuracy,
-        p_postcode: isPincode(body.pincode) ? body.pincode : null,
+      const start=(p_postcode:string|null)=>db.rpc("start_driver_session",{
+        p_driver_id:user.id,p_longitude:longitude,p_latitude:latitude,p_accuracy_m:accuracy,p_postcode,
       });
+      let {data,error}=await start(null);
+      if(!error && data?.serviceable===false){
+        // No polygon matched. Only trust a provider lookup, never a typed pincode.
+        const key=Deno.env.get("MAPBOX_ACCESS_TOKEN") || req.headers.get("x-mapbox-public") || "";
+        let pin:string|undefined;
+        if(/^pk\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(key) && key.length<512){
+          try {
+            const geocode=new URL("https://api.mapbox.com/search/geocode/v6/reverse");
+            geocode.search=new URLSearchParams({longitude:String(longitude),latitude:String(latitude),
+              country:"in",types:"postcode",access_token:key}).toString();
+            const result=await fetch(geocode,{signal:AbortSignal.timeout(5000)});
+            if(result.ok)pin=(await result.json())?.features?.[0]?.properties?.name;
+          }catch{ /* Legacy deployments can still use the existing geocoder. */ }
+        }
+        if(!isPincode(pin)){
+          try{
+            const geo=await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat="+latitude+"&lon="+longitude,
+              {headers:{"User-Agent":"AlvzyoRide/1.0"},signal:AbortSignal.timeout(6000)});
+            if(geo.ok) pin=(await geo.json())?.address?.postcode;
+          }catch{ return fail(503,"LOCATION_LOOKUP","Could not verify the current area. Please retry."); }
+        }
+        if(isPincode(pin))({data,error}=await start(pin));
+      }
       if (error) return fail(409, "AVAILABILITY_UPDATE_FAILED", error.message);
       return respond(200, { availability: data });
     }
@@ -472,8 +500,8 @@ Deno.serve(async (req: Request) => {
         p_longitude: longitude,
         p_latitude: latitude,
         p_accuracy_m: accuracy,
-        p_speed_mps: speed,
-        p_heading_degrees: heading,
+        p_speed_mps: typeof speed==="number" && speed>=0 ? speed:null,
+        p_heading_degrees: typeof heading==="number" && heading>=0 && heading<360 ? heading:null,
         p_recorded_at: recordedAt,
       });
       if (error) return fail(400, "LOCATION_REJECTED", error.message);
@@ -591,7 +619,9 @@ Deno.serve(async (req: Request) => {
       }
       const { data: rideBefore } = await db.from("rides").select("customer_id")
         .eq("id", rideId).eq("driver_id", user.id).maybeSingle();
-      const { data, error } = await db.rpc("driver_ride_transition", {
+      const { data, error } = action==="cancel" ? await db.rpc("cancel_driver_with_reason",{
+        p_ride:rideId,p_driver:user.id,p_reason:body.reason??"Driver cancelled"
+      }) : await db.rpc("driver_ride_transition", {
         p_ride_id: rideId,
         p_driver_id: user.id,
         p_action: action,
@@ -632,13 +662,16 @@ Deno.serve(async (req: Request) => {
         .select("customer_id,shared_auto_trip_id,parcel_description")
         .eq("id", rideId).eq("driver_id", user.id).maybeSingle();
       if (!rideBefore) return fail(404, "RIDE_NOT_FOUND", "This ride is not assigned to you");
-      const { data, error } = await db.rpc(rideBefore.parcel_description ? "finish_delivery" : "finish_ride_from_track", {
+      const early = !rideBefore.parcel_description && typeof body.earlyReason === "string";
+      const { data, error } = await db.rpc(rideBefore.parcel_description ? "finish_delivery" : early ? "confirm_short_trip" : "finish_ride_from_track", {
+        ...(early ? {p_reason:body.earlyReason} : {}),
         ...(rideBefore.parcel_description ? {p_code: String(body.deliveryCode ?? "")} : {}),
         p_ride_id: rideId,
         p_driver_id: user.id,
       });
       if (data?.error) return fail(409,"DELIVERY_PIN",data.error === "locked" ? "Retry in ten minutes" : "Check the six-digit delivery code");
       if (error) return fail(409, "RIDE_COMPLETION_FAILED", error.message);
+      if (data?.duplicate) return respond(200,{result:data});
       if (rideBefore.customer_id) await notifyUsers(
         url, serviceKey, [String(rideBefore.customer_id)], "customer",
         "Your ride is complete",
