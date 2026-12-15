@@ -308,8 +308,8 @@ class QuickRideNotifications {
             final user = state.session?.user;
             if (state.event == AuthChangeEvent.signedOut) {
               dismiss();
-    _seen.clear();
-    _signingOut = true;
+              _seen.clear();
+              _signingOut = true;
               _savedUser = null;
               _currentFcmToken = null;
               _loadedKey = null;
@@ -325,6 +325,7 @@ class QuickRideNotifications {
             }
           });
       _lifecycleListener ??= AppLifecycleListener(
+        onHide: dismiss,
         onResume: () => unawaited(_registerToken()),
       );
       _initialized = true;

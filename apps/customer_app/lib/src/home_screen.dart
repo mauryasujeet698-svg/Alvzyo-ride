@@ -67,7 +67,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     if (QuickRideBackend.isInitialized) {
       _bindActiveRides();
       _authSubscription = QuickRideAuth.authStateChanges.listen((_) {
-        if (mounted) setState(_bindActiveRides);
+        if (mounted && _rideStreamUser!=QuickRideAuth.currentUser?.id) setState(_bindActiveRides);
       });
     }
     // The first launch requests foreground location. If declined, users can
@@ -114,6 +114,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               .eq('customer_id', userId)
               .order('created_at', ascending: false)
               .limit(15).map((rows){
+                final ids=rows.map((r)=>r['id'].toString()).toSet();
+                _lastStates.removeWhere((id,_)=>!ids.contains(id));
                 for(final r in rows){
                   final id=r['id'].toString(), status=r['status'].toString();
                   final before=_lastStates[id];

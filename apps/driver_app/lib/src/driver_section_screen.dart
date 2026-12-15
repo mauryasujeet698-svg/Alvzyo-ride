@@ -336,7 +336,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Account deletion could not be completed: ${details.length > 150 ? details.substring(0, 150) : details}',
+              details.contains('ACTIVE_RIDE_EXISTS') ? 'Finish or cancel your pending ride before deleting your account.' : 'Unable to close this account. Check your connection or contact support.',
             ),
           ),
         );

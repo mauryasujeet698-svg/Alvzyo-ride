@@ -193,6 +193,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       for (final row in fresh) {
         final offerId = row['id'].toString();
         if (_seenOfferIds.add(offerId)) {
+          debugPrint('offer fallback $offerId db=${row["offered_at"]} at=${DateTime.now().toUtc()}');
           unawaited(SystemSound.play(SystemSoundType.alert));
         }
       }
@@ -1307,7 +1308,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                           if (ride['shared_auto_trip_id'] == null)
                             ride['id'].toString(): ride['status'].toString(),
                       };
-                      if (active.isEmpty) return const SizedBox.shrink();
+                      if(active.isEmpty){
+                        final completed=rideSnapshot.data!.where((r)=>r['status']=='completed' && r['final_fare'] is num && DateTime.tryParse(r['completed_at']?.toString()??'')?.isAfter(DateTime.now().subtract(const Duration(minutes:10)))==true).firstOrNull;
+                        return completed==null ? const SizedBox.shrink():ListTile(
+                          leading:const Icon(Icons.check_circle_outline),
+                          title:Text(completionMessage(completed['final_fare'])));
+                      }
                       final sharedTripIds = active
                           .where((row) => row['shared_auto_trip_id'] != null)
                           .map((row) => row['shared_auto_trip_id'].toString())

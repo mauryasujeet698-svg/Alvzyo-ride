@@ -1,3 +1,4 @@
+import '../customer_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'dart:async';
 import 'dart:math';
@@ -301,6 +302,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   void _editLocation(bool pickup) {
     if (_busy) return;
     ++_pointEpoch;
+    ++_searchEpoch;
+    _places.cancel();
+    _locationSearchDebounce?.cancel();
+    _failedSearch=null;
+    _searchingLocation=false;
     _locating = false;
     _failedFix = null;
     setState(() {
@@ -321,6 +327,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   void _onLocationSearchChanged(String value) {
     final epoch = ++_searchEpoch;
     _places.cancel();
+    _failedSearch=null;
     setState((){
       _locationSuggestions=const [];
       _searchingLocation=value.trim().length>=2;
@@ -1224,6 +1231,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               )
                             : IconButton(
                                 onPressed: () => setState(() {
+                                  ++_searchEpoch;
+                                  _places.cancel();
+                                  _locationSearchDebounce?.cancel();
+                                  _searchingLocation=false;
                                   _editingLocation = false;
                                   _locationSuggestions = const [];
                                   _locationSearch.clear();
@@ -1232,6 +1243,24 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               ),
                       ),
                     ),
+                    if(_locationSearch.text.trim().isEmpty)...[
+                      if(_selectPickup) ListTile(leading:const Icon(Icons.my_location),
+                        title:const Text('Use current location'),onTap:()=>_tryCurrentLocation(fresh:true)),
+                      Wrap(spacing:8,children:[
+                        for(final term in ['Hospital','Railway station','Bus station'])
+                          ActionChip(label:Text(term),onPressed:(){
+                            _locationSearch.text=term;
+                            _onLocationSearchChanged(term);
+                          }),
+                      ]),
+                      for(final place in [
+                        ...QuickRideCustomerPreferences.recentPlaces.value.take(3),
+                        ...QuickRideCustomerPreferences.savedPlaces.value.where((saved)=>!QuickRideCustomerPreferences.recentPlaces.value.any((r)=>r['latitude']==saved['latitude'] && r['longitude']==saved['longitude'])).take(3),
+                      ]) ListTile(dense:true,title:Text(place['name']),subtitle:Text(place['address']),
+                         onTap:()=>_chooseLocationSuggestion(QuickRideSearchResult(
+                           name:place['name'],address:place['address'],placeId:place['address'],resultType:'local',
+                           point:LatLng((place['latitude'] as num).toDouble(),(place['longitude'] as num).toDouble())))),
+                    ],
                     if (!_searchingLocation && _locationSearch.text.trim().length>=2 && _locationSuggestions.isEmpty && _error==null)
                       const ListTile(title: Text('No matching places found')),
                     if (_locationSuggestions.isNotEmpty)
