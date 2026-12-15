@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/mapbox-three-app-redesign]
+    branches: [main, feature/mapbox-three-app-redesign, feature/operations-110]
   workflow_dispatch:
 permissions:
   contents: read

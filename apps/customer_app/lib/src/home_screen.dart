@@ -32,6 +32,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   QuickRideRoute? _route;
   String? _error;
   bool _loadingLocation = true;
+  final _places=PlaceSearch();
+  int _queryEpoch=0;
   bool _searching = false;
   bool _listening = false;
   bool _selectingPickup = false;
@@ -74,6 +76,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   @override
   void dispose() {
+    _places.cancel();
     _searchDebounce?.cancel();
     _lifecycle.dispose();
     _authSubscription?.cancel();
@@ -127,7 +130,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   Future<void> _detectCurrentLocation({bool fresh = false}) async {
     final epoch = ++_pickupEpoch;
     setState(() {
-      if (_devicePickup) {
+      if (_devicePickup && !fresh) {
         _fixTime = null;
         _pickup = null;
         _currentPosition = null;
@@ -165,6 +168,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         );
         _error = null;
       });
+      if(_searchController.text.trim().length>=2) _onSearchChanged(_searchController.text);
       unawaited(_refreshRoute());
       await _resolvePickup(point, epoch);
     } catch (error) {
@@ -207,6 +211,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     if (!_selectingPickup && _destination != null) setState(_clearDestination);
     _failedQuery = null;
     _searchDebounce?.cancel();
+    ++_queryEpoch;
+    _places.cancel();
+    setState((){
+      _suggestions=const [];
+      _searching=value.trim().length>=2;
+      _error=null;
+    });
     if (value.trim().length < 2) {
       setState(() => _suggestions = const []);
       return;
@@ -218,6 +229,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   Future<void> _loadSuggestions(String query) async {
+    final epoch=++_queryEpoch;
     _failedQuery = null;
     setState(() {
       _searching = true;
@@ -226,19 +238,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     try {
       final results = await QuickRideMaps.searchSuggestions(
         query: query,
-        proximity: _currentPosition,
+        session:_places, proximity: QuickRideMaps.devicePoint ?? _currentPosition,
       );
-      if (!mounted || query != _searchController.text) return;
+      if (!mounted || epoch!=_queryEpoch || query != _searchController.text) return;
       setState(() => _suggestions = results);
     } catch (error) {
-      if (!mounted || query != _searchController.text) return;
+      if (!mounted || epoch!=_queryEpoch || query != _searchController.text) return;
       _failedQuery = query;
       _recovery.failed();
       setState(
         () => _error = 'Search is temporarily unavailable. Please try again.',
       );
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted && epoch==_queryEpoch) setState(() => _searching = false);
     }
   }
 
@@ -539,12 +551,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 8),
               const LinearProgressIndicator(minHeight: 2),
             ],
+            if (!_searching && _searchController.text.trim().length>=2 && _suggestions.isEmpty && _error==null)
+              const ListTile(title: Text('No matching places found')),
             if (_suggestions.isNotEmpty)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),
                 child: ListView.separated(
                   shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
+
                   itemCount: _suggestions.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (context, index) {
@@ -558,7 +572,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        result.address,
+                        result.description(_currentPosition),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -623,7 +637,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     },
                   ),
                 bookingCard,
-                if (recentPlaces.isNotEmpty) ...[
+                if(_searchController.text.isEmpty && _currentPosition!=null)
+                  Wrap(spacing:8,children:[
+                    for(final term in ['Hospital','Railway station','Bus station'])
+                      ActionChip(label:Text(term), onPressed:(){
+                        _searchController.text=term;
+                        _onSearchChanged(term);
+                      }),
+                  ]),
+                if(_searchController.text.isEmpty && recentPlaces.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -739,6 +761,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       },
                     );
                   }),
+                ],
+                if(_searchController.text.isEmpty && QuickRideCustomerPreferences.savedPlaces.value.isNotEmpty)...[
+                  const Text('Saved places'),
+                  for(final entry in QuickRideCustomerPreferences.savedPlaces.value.where((e)=>!recentPlaces.any((r)=>r['latitude']==e['latitude'] && r['longitude']==e['longitude'])).take(3))
+                    ListTile(leading:const Icon(Icons.bookmark_outline),title:Text(entry['name']),subtitle:Text(entry['address']),
+                      onTap:()=>_chooseSuggestion(QuickRideSearchResult(placeId:entry['address'],point:LatLng((entry['latitude'] as num).toDouble(),(entry['longitude'] as num).toDouble()),name:entry['name'],address:entry['address'],resultType:'saved'))),
                 ],
               ]),
             ),

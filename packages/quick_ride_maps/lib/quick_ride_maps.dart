@@ -1,3 +1,4 @@
+import 'package:geocoding/geocoding.dart' as native;
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -80,12 +81,22 @@ class QuickRideMaps {
   static String? _postal(String value) =>
       RegExp(r'(?<![0-9])[1-9][0-9]{5}(?![0-9])').firstMatch(value)?.group(0);
 
-  // Coalesce simultaneous callers, never retain a completed location.
+  static geo.Position? _fix;
+  static LatLng? get devicePoint {
+    final fix = _fix;
+    return fix != null && validFix(fix)
+        ? LatLng(fix.latitude, fix.longitude) : null;
+  }
+
   static Future<geo.Position>? _acquiring;
   static Future<geo.Position> currentPosition({
     bool forceRefresh = false,
     bool pickup = false,
-  }) => _acquiring ??= _freshFix(pickup).whenComplete(() => _acquiring = null);
+  }) => _acquiring ??= _freshFix(pickup).then((fix) {
+    _fix = fix;
+    if (kDebugMode) debugPrint('GPS ${fix.timestamp} ±${fix.accuracy} m ${fix.latitude},${fix.longitude}');
+    return fix;
+  }).whenComplete(() => _acquiring = null);
 
   static bool validFix(geo.Position fix, {double maxAccuracy = 25}) {
     final age = DateTime.now().difference(fix.timestamp);
@@ -181,76 +192,69 @@ class QuickRideMaps {
         ),
       ).where((fix) => validFix(fix, maxAccuracy: 50));
 
+  static String normalizeQuery(String text) => text.trim().toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceFirst(RegExp(r'^nearby '), '')
+      .replaceAll(RegExp(r'\bjn\b'), 'junction')
+      .replaceAll(RegExp(r'\bmol\b'), 'mall')
+      .replaceAll('hajratganj','hazratganj')
+      .replaceAll(RegExp(r'\bcharbag\b'),'charbagh');
+
+  // Photon returns OSM places, including businesses in India. Use an owned
+  // instance for production traffic. No bounding box or city filter.
+  static const _placesHost = String.fromEnvironment('PHOTON_HOST',
+      defaultValue: 'photon.komoot.io');
   static Future<List<QuickRideSearchResult>> searchSuggestions({
-    required String query,
-    LatLng? proximity,
-    String language = defaultLanguage,
+    required String query, LatLng? proximity, String language = defaultLanguage,
+    required PlaceSearch session,
   }) async {
-    final q = query.trim();
-    if (q.length < 2) return const [];
-    return _remember(
-      'search:${q.toLowerCase()}:$language:${proximity?.latitude.toStringAsFixed(2)}:${proximity?.longitude.toStringAsFixed(2)}',
-      const Duration(minutes: 10),
-      () async {
-        await _nominatimSlot();
-        final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
-          'q': q,
-          'format': 'jsonv2',
-          'addressdetails': '1',
-          'limit': '8',
-          'countrycodes': 'in',
-          'accept-language': language,
-          if (proximity != null)
-            'viewbox':
-                '${proximity.longitude - 0.25},${proximity.latitude + 0.25},${proximity.longitude + 0.25},${proximity.latitude - 0.25}',
+    final q = normalizeQuery(query);
+    if(q.length < 2) return const [];
+    final key = '$q:$language:${proximity?.latitude.toStringAsFixed(4)}:${proximity?.longitude.toStringAsFixed(4)}';
+    return session.run(key, (client) async {
+      Future<List<QuickRideSearchResult>> fetch(String term) async {
+        final uri = Uri.https(_placesHost, '/api/', {
+          'q':term, 'limit':'16','lang':'en',
+          if(proximity!=null)...{
+            'lat':'${proximity.latitude}', 'lon':'${proximity.longitude}',
+            'location_bias_scale':'0.35',
+          }
         });
-        final response = await _http
-            .get(
-              uri,
-              headers: const {
-                'Accept': 'application/json',
-                'User-Agent': _userAgent,
-              },
-            )
-            .timeout(const Duration(seconds: 15));
-        if (response.statusCode != 200)
-          throw StateError(
-            'OpenStreetMap place search failed (${response.statusCode}).',
-          );
-        final rows = jsonDecode(response.body) as List<dynamic>;
-        return rows
-            .whereType<Map>()
-            .map((raw) {
-              final item = Map<String, dynamic>.from(raw);
-              final address = _map(item['address']);
-              final display =
-                  (item['display_name'] ?? item['name'] ?? 'Location')
-                      .toString();
-              final name =
-                  (item['name'] ??
-                          address['road'] ??
-                          address['suburb'] ??
-                          address['city'] ??
-                          address['town'] ??
-                          display.split(',').first)
-                      .toString();
-              final lat = double.tryParse(item['lat']?.toString() ?? '') ?? 0;
-              final lon = double.tryParse(item['lon']?.toString() ?? '') ?? 0;
-              return QuickRideSearchResult(
-                placeId: (item['place_id'] ?? '${lat}_${lon}').toString(),
-                point: LatLng(lat, lon),
-                name: name,
-                address: display,
-                resultType: (item['type'] ?? item['class'] ?? '').toString(),
-                postalCode: address['postcode']?.toString() ?? _postal(display),
-              );
-            })
-            .where(
-              (item) => item.point.latitude != 0 || item.point.longitude != 0,
-            )
-            .toList(growable: false);
-      },
-    );
+        final response = await client.get(uri, headers:{'User-Agent':_userAgent})
+            .timeout(const Duration(seconds:6));
+        if(response.statusCode!=200) throw StateError('Places unavailable');
+        final features = jsonDecode(utf8.decode(response.bodyBytes))['features'] as List;
+        final found = <QuickRideSearchResult>[];
+        for(final f in features){
+          final props = _map(f['properties']);
+          if(props['countrycode']?.toString().toUpperCase()!='IN') continue;
+          final coords = f['geometry']?['coordinates'];
+          if(coords is! List || coords.length<2) continue;
+          final point = LatLng((coords[1] as num).toDouble(),(coords[0] as num).toDouble());
+          final parts = {for(final field in ['name','housenumber','street','district','locality','city','county','state','postcode'])
+            if((props[field]??'').toString().trim().isNotEmpty) props[field].toString()};
+          if(parts.isEmpty) continue;
+          final id = "${props['osm_type']}${props['osm_id']}";
+          if(found.any((r)=>r.placeId==id || (r.name.toLowerCase()==parts.first.toLowerCase() &&
+            const Distance()(point,r.point)<85))) continue;
+          found.add(QuickRideSearchResult(placeId:id,point:point,name:parts.first,
+            address:parts.join(', '),resultType:props['osm_value']?.toString()??'',
+            postalCode:props['postcode']?.toString()));
+        }
+        int rank(QuickRideSearchResult r) {
+          final name = r.name.toLowerCase();
+          return name==q ? 0 : name.startsWith(q) ? 1 : r.address.toLowerCase().contains(q) ? 2 : 3;
+        }
+        if(proximity!=null) found.sort((a,b){
+          final relevance=rank(a).compareTo(rank(b));
+          return relevance!=0 ? relevance : const Distance()(proximity,a.point).compareTo(const Distance()(proximity,b.point));
+        });
+        return found.take(8).toList();
+      }
+      final matches=await fetch(q);
+      if(matches.isNotEmpty || q.length<5) return matches;
+      return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
+    });
   }
 
   /// Nominatim search results already include their coordinates.
@@ -268,8 +272,37 @@ class QuickRideMaps {
     String language = defaultLanguage,
   }) => _remember(
     'reverse:${point.latitude.toStringAsFixed(5)}:${point.longitude.toStringAsFixed(5)}:$language',
-    const Duration(hours: 12),
+    const Duration(minutes: 2),
     () async {
+      final labels=<String>{};
+      try {
+        final places=await native.placemarkFromCoordinates(point.latitude,point.longitude)
+          .timeout(const Duration(seconds:3));
+        for(final place in places.take(3)){
+          final parts=[place.subThoroughfare,place.thoroughfare,place.subLocality]
+            .whereType<String>().where((x)=>x.trim().isNotEmpty && x!=place.locality);
+          if(parts.isEmpty) continue;
+          labels.addAll([...parts,place.locality,place.administrativeArea,place.postalCode]
+            .whereType<String>().where((x)=>x.trim().isNotEmpty));
+          if(_postal(labels.join(', '))!=null) return labels.join(', ');
+          break;
+        }
+      }catch(_){ /* Online fallback below. */ }
+      if(useMapbox){
+        try{
+          final response=await _http.get(Uri.https('api.mapbox.com','/search/geocode/v6/reverse',{
+            'latitude':point.latitude.toString(),'longitude':point.longitude.toString(),
+            'language':language,'access_token':_key,
+          })).timeout(const Duration(seconds:4));
+          final features=jsonDecode(utf8.decode(response.bodyBytes))['features'] as List;
+          for(final f in features){
+            final props=_map(f['properties']);
+            if(!const ['address','street','neighborhood','locality'].contains(props['feature_type'])) continue;
+            final line=props['full_address']?.toString()??'';
+            if(line.isNotEmpty && _postal(line)!=null) return line;
+          }
+        }catch(_){ /* Preserve the fix even without network coverage. */ }
+      }
       await _nominatimSlot();
       final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
         'lat': point.latitude.toString(),
@@ -292,9 +325,14 @@ class QuickRideMaps {
           'OpenStreetMap address lookup failed (${response.statusCode}).',
         );
       final payload = _map(jsonDecode(response.body));
-      return (payload['display_name'] ??
-              'Selected location (${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)})')
-          .toString();
+      final addr=_map(payload['address']);
+      for(final k in ['house_number','road','neighbourhood','suburb','village']){
+        if(addr[k] is String) labels.add(addr[k]);
+      }
+      if(labels.isEmpty) labels.add('GPS (${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)})');
+      labels.addAll((payload['display_name']??'').toString().split(', ').where((x)=>x.isNotEmpty));
+      return labels.join(', ');
+
     },
   );
 
@@ -437,7 +475,37 @@ class QuickRideMapController {
   }
 }
 
+class PlaceSearch {
+  http.Client? _client;
+  String? _key;
+  Future<List<QuickRideSearchResult>>? _request;
+  DateTime? _until;
+  void cancel(){
+    _client?.close();
+    _client=null;
+    _key=null;
+    _request=null;
+  }
+  Future<List<QuickRideSearchResult>> run(String key,Future<List<QuickRideSearchResult>> Function(http.Client) load){
+    if(key==_key && _until!.isAfter(DateTime.now())) return _request!;
+    cancel();
+    final client=_client=http.Client();
+    _key=key;
+    _until=DateTime.now().add(const Duration(seconds:30));
+    return _request=load(client).catchError((Object e){
+      if(identical(client,_client)) cancel();
+      throw e;
+    }).whenComplete(client.close);
+  }
+}
+
 class QuickRideSearchResult {
+  String description(LatLng? from){
+    if(from==null) return address;
+    final km=const Distance()(from,point)/1000;
+    return '${km.toStringAsFixed(1)} km · $address';
+  }
+
   const QuickRideSearchResult({
     required this.placeId,
     required this.point,
@@ -732,6 +800,7 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
                   child: Padding(
                     padding: const EdgeInsets.all(6),
                     child: Wrap(
+                      spacing: 2,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         GestureDetector(
@@ -758,14 +827,15 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
                         ])
                           GestureDetector(
                             onTap: () => launchUrl(Uri.parse(url)),
-                            child: ColoredBox(
-                              color: Colors.white,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4)),
+                              child: Padding(padding: const EdgeInsets.symmetric(vertical: 4),
                               child: Text(
                                 ' $label ',
                                 style: const TextStyle(
                                   color: Colors.black,
-                                  fontSize: 10,
-                                ),
+                                  fontSize: 10, decoration: TextDecoration.underline,
+                                )),
                               ),
                             ),
                           ),

@@ -104,6 +104,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
 
   @override
   void dispose() {
+    _places.cancel();
     _lifecycle.dispose();
     _recovery.dispose();
     _pin.dispose();
@@ -315,9 +316,16 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     });
   }
 
+  final _places=PlaceSearch();
   int _searchEpoch = 0;
   void _onLocationSearchChanged(String value) {
     final epoch = ++_searchEpoch;
+    _places.cancel();
+    setState((){
+      _locationSuggestions=const [];
+      _searchingLocation=value.trim().length>=2;
+      _error=null;
+    });
     _locationSearchDebounce?.cancel();
     if (value.trim().length < 2) {
       setState(() {
@@ -345,7 +353,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           : LatLng(_pickup!.latitude, _pickup!.longitude);
       final results = await QuickRideMaps.searchSuggestions(
         query: value,
-        proximity: proximity,
+        session:_places, proximity: QuickRideMaps.devicePoint ?? (_pickup?.fixTime!=null ? proximity : null),
       );
       if (!mounted || epoch != _searchEpoch || _locationSearch.text != value)
         return;
@@ -618,6 +626,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     int? passengerCount,
   }) => {
     'action': action,
+    'clientTime':DateTime.now().toUtc().toIso8601String(),
     if ((rideMode ?? _rideMode) == 'parcel') ...{
       'parcelDescription': _parcelDescription.trim(),
       'confirmedFare': _quote?['estimated_fare'],
@@ -1222,6 +1231,8 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                               ),
                       ),
                     ),
+                    if (!_searchingLocation && _locationSearch.text.trim().length>=2 && _locationSuggestions.isEmpty && _error==null)
+                      const ListTile(title: Text('No matching places found')),
                     if (_locationSuggestions.isNotEmpty)
                       ..._locationSuggestions.map(
                         (suggestion) => ListTile(
@@ -1233,7 +1244,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            suggestion.address,
+                            suggestion.description(QuickRideMaps.devicePoint),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
