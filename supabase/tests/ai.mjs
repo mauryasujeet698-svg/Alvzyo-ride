@@ -6,6 +6,7 @@ try{
 await db.exec(`create role anon;create role authenticated;create role service_role;
 create schema cron;create function cron.schedule(text,text,text) returns void language sql as 'select';
 create table profiles(id uuid,account_status text);create table user_roles(user_id uuid,role text);
+create table driver_profiles(user_id uuid,active_pincode_id bigint,verification_status text,availability_status text);
 create table rides(currency text,status text,pincode_id bigint,accepted_at timestamptz,created_at timestamptz,started_at timestamptz,estimated_fare numeric,final_fare numeric,driver_id uuid,customer_id uuid,id uuid);
 create table ride_support_tickets(id uuid,submitted_by uuid,status text,assigned_to uuid,admin_responded_at timestamptz,app_role text,category text,subject text,description text,attachment_path text,ride_id uuid,created_at timestamptz,updated_at timestamptz,admin_unread boolean,priority text);
 create table ride_support_messages(id uuid default gen_random_uuid(), ticket_id uuid,author_role text,body text);
@@ -31,6 +32,14 @@ const toggle=(key,value=true)=>call('toggle',{key,value})
 for(const key of ['master','assistant','customer','service','pincode'])await toggle(key)
 const plan=async(tool,params={})=>call('plan',{id:(await call('ask',{request:tool})).id,tool,params})
 const fare={pincode:'230001',vehicle:'bike',rate:9}
+assert((await plan('get_ride_summary')).error)
+await toggle('operations')
+assert.equal((await plan('get_matching_performance')).summarize,true)
+assert.equal((await plan('get_driver_availability')).result[0].online_approved,0)
+assert((await plan('get_security_health')).error)
+await toggle('security')
+assert((await plan('get_security_health')).result.failed_ai_operations>=1)
+assert((await plan('get_ai_activity')).result.length>0)
 assert.equal((await plan('get_ride_summary')).result.requests,1)
 assert.deepEqual((await plan('get_support_cases')).result,[])
 assert.equal((await plan('get_failed_searches')).result[0].failed,1)

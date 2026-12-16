@@ -92,20 +92,21 @@ class QuickRideCustomerPreferences {
     );
   }
 
-  static Future<void> addSavedPlace(Map<String, dynamic> place) async {
+  static Future<void> addSavedPlace(Map<String, dynamic> place, {Map<String, dynamic>? replacing}) async {
     final key = '${place['latitude']},${place['longitude']}';
     final updated = [
       place,
       ...savedPlaces.value.where(
-        (item) => '${item['latitude']},${item['longitude']}' != key,
+        (item) => item != replacing && '${item['latitude']},${item['longitude']}' != key,
       ),
     ].take(20).toList(growable: false);
-    savedPlaces.value = updated;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
+    final stored = await prefs.setStringList(
       'customer_saved_places',
       updated.map(jsonEncode).toList(growable: false),
     );
+    if (!stored) throw StateError('Storage unavailable');
+    savedPlaces.value = updated;
   }
 
   static Future<void> removeSavedPlace(Map<String, dynamic> place) async {

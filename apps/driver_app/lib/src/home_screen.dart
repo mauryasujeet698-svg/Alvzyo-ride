@@ -32,6 +32,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   final _otp = TextEditingController();
   bool _busy = false;
   bool _online = false;
+  bool _changingAvailability = false;
   LatLng? _currentPosition;
   int _mapRecenterSignal = 0;
   bool _syncingAvailability = false;
@@ -47,8 +48,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Timer? _retryTimer;
   int _retries = 0;
   void _scheduleRetry() {
-    if (_retryTimer != null || _retries >= 5) return;
-    _retryTimer = Timer(Duration(seconds: 1 << _retries++), () {
+    if (_retryTimer != null) return;
+    _retryTimer = Timer(Duration(seconds: _retries >= 5 ? 30 : 1 << _retries++), () {
       _retryTimer = null;
       if (mounted && QuickRideAuth.currentUser != null) _retryProfile();
     });
@@ -107,7 +108,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         if(_locationSubscription==null) unawaited(_detectCurrentPosition());
       },
     );
-    _offerPollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _offerPollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (_online &&
           _offerRealtimeFailed &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -328,18 +329,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             .toString()
             .replaceFirst('Exception: ', '')
             .replaceFirst('StateError: ', '');
-        final safeDetails = details.length > 180
-            ? details.substring(0, 180)
-            : details;
+        debugPrint('Driver action failed: ${error.runtimeType}');
         final friendlyMessage =
             details.contains('OTP_INVALID') ||
                 details.toLowerCase().contains('wrong pickup pin')
             ? 'Wrong PIN. Please check the customer PIN and try again.'
             : (details.contains('OTP_RATE_LIMIT')
                   ? 'Too many incorrect PIN attempts. Please contact support.'
-                  : (safeDetails.isEmpty
-                        ? 'The requested action could not be completed. Please try again.'
-                        : safeDetails));
+                  : 'The requested action could not be completed. Please try again.');
         setState(() => _message = friendlyMessage);
       }
     } finally {
@@ -613,61 +610,62 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Future<void> _setOnline(bool online) async {
-    await _run(() async {
+    final uid = _session;
+    if (_busy || _changingAvailability || _online == online || uid == null) return;
+    setState(() {
+      _changingAvailability = true;
+      _message = null;
+    });
+    try {
+      final fix = <String, dynamic>{};
       if (online) {
-        final position = await QuickRideMaps.currentPosition(
-          forceRefresh: true,
-        );
-        if (mounted)
-          setState(() {
-            _showPosition(LatLng(position.latitude, position.longitude));
-            _mapRecenterSignal++;
-          });
-        final fix = <String, dynamic>{
+        final position = await QuickRideMaps.currentPosition(forceRefresh: true);
+        if (!mounted || uid != _session) return;
+        setState(() {
+          _showPosition(LatLng(position.latitude, position.longitude));
+          _mapRecenterSignal++;
+        });
+        fix.addAll({
           'longitude': position.longitude,
           'latitude': position.latitude,
           'accuracyM': position.accuracy,
-        };
-        final result = await _invoke('set_online', fix);
-        final availability = Map<String, dynamic>.from(
-          result['availability'] as Map? ?? const {},
-        );
-        final accepted = availability['online'] == true;
+        });
+      }
+      final result = await _invoke(online ? 'set_online' : 'set_offline', fix)
+          .timeout(const Duration(seconds: 16));
+      if (!mounted || uid != _session) return;
+      final accepted = online ? result['availability']?['online'] : false;
+      if (accepted is! bool) throw StateError('Missing availability');
+      setState(() {
         _online = accepted;
-
-        if (!accepted) {
-          if (mounted) {
-            setState(
-              () => _message =
-                  availability['message']?.toString() ??
-                  'Alvzyo is not serviceable at your current location.',
-            );
-          }
-          return;
-        }
+        _message = accepted ? 'You are online and ready to receive rides.'
+            : online ? 'Service is unavailable at your current location.' : 'You are offline.';
+      });
+      if (accepted) {
         _startLocationUpdates();
-        if (mounted) {
-          setState(
-            () => _message =
-                availability['message']?.toString() ??
-                'You are online and ready to receive rides.',
-          );
-        }
+        unawaited(_pollPendingOffers());
       } else {
-        await _invoke('set_offline');
-        _online = false;
-
         await _locationSubscription?.cancel();
         _locationSubscription = null;
-        if (mounted) {
-          setState(() => _message = 'You are offline.');
-          unawaited(_detectCurrentPosition());
-        }
+        if (mounted && uid == _session) unawaited(_detectCurrentPosition());
       }
-    });
+    } catch (error) {
+      debugPrint('Driver availability failed: ${error.runtimeType}');
+      if (mounted && uid == _session) {
+        setState(() => _message = online
+            ? 'Unable to go online. Check GPS and your connection, then retry.'
+            : 'Unable to confirm offline status. Check your connection and retry.');
+        // A timeout may follow a successful commit. Re-read before retrying.
+        _availabilitySyncKey = null;
+        _retryProfile();
+      }
+    } finally {
+      if (mounted) setState(() => _changingAvailability = false);
+    }
   }
 
   Future<void> _syncAvailabilityFromProfile(Map<String, dynamic> driver) async {
+    if (_changingAvailability) return;
     final status = driver['availability_status']?.toString() ?? 'offline';
     final pincodeId = driver['active_pincode_id'];
     final manual = DateTime.tryParse(driver['last_manual_activity'].toString());
@@ -1114,7 +1112,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             final fresh = snapshot.data?.isNotEmpty == true
                 ? snapshot.data!.first
                 : null;
-            if (snapshot.hasError) _scheduleRetry();
+            if (snapshot.hasError || snapshot.connectionState == ConnectionState.done) _scheduleRetry();
             if (fresh != null &&
                 fresh['user_id'] == user.id &&
                 !snapshot.hasError &&
@@ -1125,8 +1123,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               _retryTimer = null;
             }
             final recovering =
-                snapshot.hasError ||
-                snapshot.connectionState == ConnectionState.waiting;
+                snapshot.hasError || snapshot.connectionState != ConnectionState.active;
             final driver = recovering ? _verifiedProfile : fresh;
             if (snapshot.connectionState == ConnectionState.waiting &&
                 driver == null) {
@@ -1173,9 +1170,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   StreamBuilder<List<Map<String, dynamic>>>(
                     stream: _offerStream,
                     builder: (context, offerSnapshot) {
-                      _offerRealtimeFailed = offerSnapshot.hasError;
+                      _offerRealtimeFailed = offerSnapshot.hasError || offerSnapshot.connectionState != ConnectionState.active;
                       final sourceRows =
-                          offerSnapshot.hasData && !offerSnapshot.hasError
+                          offerSnapshot.hasData && !_offerRealtimeFailed
                           ? offerSnapshot.data!
                           : _polledOffers;
                       final rows = sourceRows
@@ -1229,7 +1226,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   if (recovering)
                     const ListTile(
                       leading: Icon(Icons.cloud_off),
-                      title: Text('Reconnecting… Pull down to retry.'),
+                      title: Text('Reconnecting automatically…'),
                     )
                   else
                     _availabilityCard(),
@@ -1447,7 +1444,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            context.tr(_online ? 'You are online' : 'You are offline'),
+            _changingAvailability ? (_online ? 'Going offline…' : 'Connecting…') : context.tr(_online ? 'You are online' : 'You are offline'),
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
@@ -1455,11 +1452,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             spacing: 8,
             children: [
               FilledButton(
-                onPressed: _busy || _online ? null : () => _setOnline(true),
+                onPressed: _busy || _changingAvailability || _online ? null : () => _setOnline(true),
                 child: Text(context.tr('Go online')),
               ),
               OutlinedButton(
-                onPressed: _busy || !_online ? null : () => _setOnline(false),
+                onPressed: _busy || _changingAvailability || !_online ? null : () => _setOnline(false),
                 child: Text(context.tr('Go offline')),
               ),
             ],

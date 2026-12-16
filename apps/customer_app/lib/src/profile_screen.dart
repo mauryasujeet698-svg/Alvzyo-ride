@@ -1,3 +1,4 @@
+import 'address_editor.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -1053,6 +1054,10 @@ class CustomerSavedAddressesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Saved addresses')),
+      floatingActionButton: FloatingActionButton.extended(
+        icon: const Icon(Icons.add), label: const Text('Add address'),
+        onPressed: () => Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const AddressEditor())),
+      ),
       body: ValueListenableBuilder<List<Map<String, dynamic>>>(
         valueListenable: QuickRideCustomerPreferences.savedPlaces,
         builder: (context, places, _) {
@@ -1080,7 +1085,7 @@ class CustomerSavedAddressesScreen extends StatelessWidget {
             );
           }
           return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
             itemCount: places.length,
             separatorBuilder: (_, __) => const Divider(height: 1),
             itemBuilder: (context, index) {
@@ -1092,12 +1097,17 @@ class CustomerSavedAddressesScreen extends StatelessWidget {
                 ),
                 title: Text(place['name']?.toString() ?? 'Saved place'),
                 subtitle: Text(place['address']?.toString() ?? ''),
-                trailing: IconButton(
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    tooltip: 'Edit saved address', icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => Navigator.push<void>(context, MaterialPageRoute(builder: (_) => AddressEditor(original: place))),
+                  ),
+                  IconButton(
                   tooltip: 'Remove saved address',
                   icon: const Icon(Icons.delete_outline_rounded),
                   onPressed: () =>
                       QuickRideCustomerPreferences.removeSavedPlace(place),
-                ),
+                ),]),
                 onTap: () {
                   context.go('/book', extra: {
                     'pickup': {
@@ -1125,7 +1135,7 @@ class CustomerPaymentsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Payments')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
         children: [
           Text(
             'Payment methods',

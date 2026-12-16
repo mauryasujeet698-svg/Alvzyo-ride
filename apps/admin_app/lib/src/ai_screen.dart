@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
 import 'dart:async';
+import 'operations_summary.dart';
 
 const capabilities = {
   'master': 'Master AI',
   'customer': 'Customer support AI',
   'driver': 'Driver support AI',
+  'operations': 'Operations analysis',
+  'security': 'AI security and health analysis',
+  'voice': 'Voice support permission (audio unavailable in this build)',
   'monitor': '24-hour ride monitoring',
   'alerts': 'Operations alerts',
   'assistant': 'Admin AI Assistant',
@@ -118,10 +122,17 @@ class _AiScreenState extends State<AiScreen> {
             'Confirmed · ${done['result']}',
           ));
         } else {
-          history.insert(0, (
-            params['request'],
-            response['result'] ?? 'No results',
-          ));
+          final result = response['result'];
+          Object display = result ?? 'No results';
+          if (response['summarize'] == true && result is Map) {
+            final explanation = await explainOperations(result);
+            if (!mounted || account != QuickRideAuth.currentUser?.id) return;
+            display = {
+              'Gemini summary': explanation ?? 'Summary unavailable. See the counts below.',
+              'Ride counts': result,
+            };
+          }
+          history.insert(0, (params['request'], display));
         }
         if (history.length > 10) history.removeLast();
         prompt.clear();
@@ -230,7 +241,7 @@ class _AiScreenState extends State<AiScreen> {
                   'Master AI overrides every switch. Every write needs confirmation. Bulk operations are unavailable here.',
                 ),
                 ExpansionTile(
-                  title: const Text('Recent AI audit'),
+                  title: const Text('AI Activity · recent commands and results'),
                   children: [_value(panel['audit'] ?? [])],
                 ),
               ] else ...[

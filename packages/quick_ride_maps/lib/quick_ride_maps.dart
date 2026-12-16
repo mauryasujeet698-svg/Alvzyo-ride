@@ -204,20 +204,32 @@ class QuickRideMaps {
   // instance for production traffic. No bounding box or city filter.
   static const _placesHost = String.fromEnvironment('PHOTON_HOST',
       defaultValue: 'photon.komoot.io');
+  // Distance breaks close lexical matches without hiding intentional distant destinations.
+  static double placeScore(String query, QuickRideSearchResult row, double metres) {
+    String compact(String value) => value.toLowerCase().replaceAll(RegExp(r'[\s.,-]+'), '');
+    final name = compact(row.name);
+    final term = compact(query);
+    final relevance = name == term ? 0 : name.startsWith(term) ? 2 :
+        name.contains(term) ? 4 : compact(row.address).contains(term) ? 12 : 16;
+    final km = metres / 1000;
+    final distance = 10 * km / (km + 35);
+    return relevance + distance + (row.resultType.isEmpty ? 0.5 : 0);
+  }
+
   static Future<List<QuickRideSearchResult>> searchSuggestions({
     required String query, LatLng? proximity, String language = defaultLanguage,
     required PlaceSearch session,
   }) async {
-    if(kDebugMode) debugPrint('Search proximity $proximity');
+    final origin = proximity ?? devicePoint;
     final q = normalizeQuery(query);
     if(q.length < 2) return const [];
-    final key = '$q:$language:${proximity?.latitude.toStringAsFixed(4)}:${proximity?.longitude.toStringAsFixed(4)}';
+    final key = '$q:$language:${origin?.latitude.toStringAsFixed(4)}:${origin?.longitude.toStringAsFixed(4)}';
     return session.run(key, (client) async {
       Future<List<QuickRideSearchResult>> fetch(String term,{String? tag}) async {
         final uri = Uri.https(_placesHost, tag==null?'/api/':'/reverse', {
           if(tag==null)'q':term else ...{'osm_tag':tag,'radius':'50'}, if(tag==null)'countrycode':'IN', 'limit':tag==null?'16':'8','lang':'en',
-          if(proximity!=null)...{
-            'lat':'${proximity.latitude}', 'lon':'${proximity.longitude}',
+          if(origin!=null)...{
+            'lat':'${origin.latitude}', 'lon':'${origin.longitude}',
             if(tag==null)'location_bias_scale':'0.35',
           }
         });
@@ -242,23 +254,23 @@ class QuickRideMaps {
             address:parts.join(', '),resultType:props['osm_value']?.toString()??'',
             postalCode:props['postcode']?.toString()));
         }
-        int rank(QuickRideSearchResult r) {
-          final name = r.name.toLowerCase();
-          return tag!=null || name==q || name.startsWith('$q,') ? 0 : name.startsWith(q) ? 1 : r.address.toLowerCase().contains(q) ? 2 : 3;
+        if (origin != null) {
+          double score(QuickRideSearchResult row) {
+            final metres = const Distance()(origin, row.point);
+            return tag != null ? metres : placeScore(q, row, metres);
+          }
+          found.sort((a,b) => score(a).compareTo(score(b)));
         }
-        if(proximity!=null) found.sort((a,b){
-          final relevance=rank(a).compareTo(rank(b));
-          return relevance!=0 ? relevance : const Distance()(proximity,a.point).compareTo(const Distance()(proximity,b.point));
-        });
         return found.take(8).toList();
       }
       final tag=const {'hospital':'amenity:hospital','railway station':'railway:station',
         'bus station':'amenity:bus_station','airport':'aeroway:aerodrome','mall':'shop:mall'}[q];
-      if(tag!=null && proximity!=null){
+      if(tag!=null && origin!=null){
         try{
           final nearby=await fetch(q,tag:tag);
           if(nearby.isNotEmpty) return nearby;
         }on StateError{ /* Continue with the unrestricted name query. */ }
+        on TimeoutException { /* Retry with the same geographic bias. */ }
       }
       final matches=await fetch(q);
       if(matches.isNotEmpty || q.length<5) return matches;

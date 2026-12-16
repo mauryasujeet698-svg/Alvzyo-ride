@@ -1,5 +1,5 @@
 export const reads = [
-  "get_ride_summary",
+  "get_ride_summary", "get_driver_availability", "get_matching_performance", "get_security_health", "get_ai_activity",
   "get_support_cases",
   "get_failed_searches",
   "get_cancellations",
@@ -30,7 +30,7 @@ export function validate(
   ) throw Error("Specify one supported operation.");
   const params: Input = {};
   if (
-    ["get_ride_summary","get_support_cases", "get_failed_searches", "get_cancellations"].includes(
+    ["get_ride_summary", "get_driver_availability", "get_matching_performance", "get_security_health", "get_ai_activity","get_support_cases", "get_failed_searches", "get_cancellations"].includes(
       tool,
     )
   ) {
