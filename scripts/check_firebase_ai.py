@@ -1,0 +1,29 @@
+"""Explicit CI smoke test with synthetic prompts and no database access."""
+import json
+import os
+from urllib import request, error
+
+project = os.environ["FIREBASE_PROJECT_ID"]
+assert project == "alvzyo-ride", "Check Firebase project"
+endpoint = f"https://firebasevertexai.googleapis.com/v1beta/projects/{project}/models/gemini-3.1-flash-lite:generateContent"
+for role in ["ADMIN", "CUSTOMER", "DRIVER"]:
+    app = os.environ["FIREBASE_APP_ID_" + role]
+    assert app.startswith("1:178250171089:android:"), "Unexpected Android project"
+    prompt = {
+        "ADMIN": "I asked about Bike fares in 230001. Now: what is the fare there? Return JSON with name get_fares, pincode and vehicle.",
+        "CUSTOMER": "Where can I see my pickup PIN? Pick a topic from pin, offers, unknown. Return JSON with topic.",
+        "DRIVER": "Where can I see my ride requests? Pick a topic from pin, offers, unknown. Return JSON with topic."
+    }[role]
+    body = {"contents":[{"role":"user","parts":[{"text":prompt}]}],
+            "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":768,"temperature":0}}
+    headers = {"X-Goog-Api-Key":os.environ["FIREBASE_API_KEY"],"X-Firebase-AppId":app,"Content-Type":"application/json"}
+    try:
+        with request.urlopen(request.Request(endpoint,json.dumps(body).encode(),headers),timeout=20) as response:
+            candidate = json.load(response)["candidates"][0]
+            answer = json.loads(candidate["content"]["parts"][-1]["text"])
+            valid = (answer.get("name")=="get_fares" and str(answer.get("pincode"))=="230001") if role=="ADMIN" else answer.get("topic")==("pin" if role=="CUSTOMER" else "offers")
+            print("Firebase probe",role,response.status,"expected classification",valid)
+    except error.HTTPError as exc:
+        print("Firebase probe",role,exc.code)
+    except Exception as exc:
+        print("Firebase probe",role,type(exc).__name__)

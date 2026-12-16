@@ -54,3 +54,18 @@ for query in ['Teleperformance','Teleperformance Lucknow','Teleperformance Noida
         if error.code in (401,403,429): break
     except Exception:
         print('SearchBox',query,'unavailable')
+
+# Repeat the app's supplemental regional query when nationwide recall is poor.
+params.update(q="Teleperformance",bbox="79.79,24.12,84.19,27.72",session_token=str(uuid.uuid4()))
+try:
+    with urllib.request.urlopen('https://api.mapbox.com/search/searchbox/v1/suggest?'+urlencode(params),timeout=8) as response:
+        nearby=json.load(response)['suggestions']
+        print('Regional matches',[(r.get('name'),r.get('place_formatted'),r.get('distance')) for r in nearby])
+        if nearby:
+            selected=nearby[0]['mapbox_id']
+            token_params=urlencode(dict(session_token=params['session_token'],access_token=token))
+            with urllib.request.urlopen('https://api.mapbox.com/search/searchbox/v1/retrieve/'+urllib.parse.quote(selected,safe='')+'?'+token_params,timeout=8) as details:
+                lon,lat=json.load(details)['features'][0]['geometry']['coordinates'][:2]
+                print('Regional retrieve in bounds',79.79<=lon<=84.19 and 24.12<=lat<=27.72)
+except Exception as exc:
+    print('Regional check unavailable',type(exc).__name__)
