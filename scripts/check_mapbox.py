@@ -37,3 +37,20 @@ tiles = check("styles/v1/mapbox/streets-v12/tiles/256/12/2967/1730?", "tiles")
 directions = check("directions/v5/mapbox/driving/80.946,26.846;81.004,26.856?overview=full&geometries=geojson&", "directions")
 if not (tiles and directions):
     raise SystemExit(1)
+
+# Public synthetic location. Never log request URLs, session IDs or tokens.
+import time
+import uuid
+from urllib.parse import urlencode
+for query in ['Teleperformance','Teleperformance Lucknow','Teleperformance Noida','V Mart','V-Mart','Chilbila','railway station','hospital','bus station','India Gate']:
+    params=dict(q=query,country='IN',language='en',proximity='81.99,25.92',limit=10,session_token=str(uuid.uuid4()),access_token=token)
+    start=time.monotonic()
+    try:
+        with urllib.request.urlopen('https://api.mapbox.com/search/searchbox/v1/suggest?'+urlencode(params),timeout=6) as response:
+            rows=json.load(response)['suggestions']
+            print('SearchBox',query,round(1000*(time.monotonic()-start)),[(r.get('name'),r.get('place_formatted'),r.get('distance')) for r in rows])
+    except urllib.error.HTTPError as error:
+        print('SearchBox',query,error.code)
+        if error.code in (401,403,429): break
+    except Exception:
+        print('SearchBox',query,'unavailable')
