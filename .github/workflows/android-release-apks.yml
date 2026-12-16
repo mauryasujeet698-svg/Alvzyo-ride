@@ -87,7 +87,7 @@ jobs:
           )
           text, kotlin_count = re.subn(
               r'id\("org\.jetbrains\.kotlin\.android"\) version "[^"]+" apply false',
-              'id("org.jetbrains.kotlin.android") version "2.2.20" apply false', text
+              'id("org.jetbrains.kotlin.android") version "2.4.10" apply false', text
           )
           if agp_count != 1 or kotlin_count != 1:
               raise SystemExit(f"Could not pin compatible AGP/Kotlin plugins in {path}: AGP={agp_count}, Kotlin={kotlin_count}")
