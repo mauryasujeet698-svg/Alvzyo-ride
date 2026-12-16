@@ -29,6 +29,7 @@ void main() {
     );
     final distant = score('Market Square', 850000);
     expect(score('Market-Square Central', 3000), lessThan(distant));
+    expect(score('Market Square, Central District', 155000), lessThan(distant));
     expect(score('Square Lane', 100), greaterThan(distant));
   });
 }

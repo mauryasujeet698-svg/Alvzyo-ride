@@ -209,20 +209,41 @@ class QuickRideMaps {
     String compact(String value) => value.toLowerCase().replaceAll(RegExp(r'[\s.,-]+'), '');
     final name = compact(row.name);
     final term = compact(query);
-    final relevance = name == term ? 0 : name.startsWith(term) ? 2 :
+    final exact = name == term || compact(row.name.split(',').first) == term;
+    final relevance = exact ? 0 : name.startsWith(term) ? 2 :
         name.contains(term) ? 4 : compact(row.address).contains(term) ? 12 : 16;
     final km = metres / 1000;
     final distance = 10 * km / (km + 35);
     return relevance + distance + (row.resultType.isEmpty ? 0.5 : 0);
   }
 
+  static Future<LatLng?> _searchOrigin(LatLng? fallback) async {
+    final current = devicePoint;
+    if (current != null || _fix == null) return current ?? fallback;
+    // Refresh a previously granted fix in parallel with typing. Never use
+    // a geocoded city centre as the device position.
+    try {
+      final permission = await geo.Geolocator.checkPermission();
+      if (permission == geo.LocationPermission.always ||
+          permission == geo.LocationPermission.whileInUse) {
+        final fix = await currentPosition().timeout(const Duration(milliseconds: 850));
+        return LatLng(fix.latitude, fix.longitude);
+      }
+    } catch (_) {
+      // Keep search usable with degraded GPS.
+    }
+    return fallback;
+  }
+
   static Future<List<QuickRideSearchResult>> searchSuggestions({
     required String query, LatLng? proximity, String language = defaultLanguage,
     required PlaceSearch session,
   }) async {
-    final origin = proximity ?? devicePoint;
     final q = normalizeQuery(query);
     if(q.length < 2) return const [];
+    final generation = ++session._generation;
+    final origin = await _searchOrigin(proximity);
+    if (generation != session._generation) return const [];
     final key = '$q:$language:${origin?.latitude.toStringAsFixed(4)}:${origin?.longitude.toStringAsFixed(4)}';
     return session.run(key, (client) async {
       Future<List<QuickRideSearchResult>> fetch(String term,{String? tag}) async {
@@ -498,11 +519,13 @@ class QuickRideMapController {
 }
 
 class PlaceSearch {
+  int _generation = 0;
   http.Client? _client;
   String? _key;
   Future<List<QuickRideSearchResult>>? _request;
   DateTime? _until;
   void cancel(){
+    _generation++;
     _client?.close();
     _client=null;
     _key=null;

@@ -360,7 +360,10 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
           : LatLng(_pickup!.latitude, _pickup!.longitude);
       final results = await QuickRideMaps.searchSuggestions(
         query: value,
-        session:_places, proximity: QuickRideMaps.devicePoint ?? (_pickup?.fixTime!=null ? proximity : null),
+        session: _places,
+        proximity: _pickup?.fixTime != null &&
+            DateTime.now().difference(_pickup!.fixTime!) < const Duration(minutes: 1)
+            ? proximity : null,
       );
       if (!mounted || epoch != _searchEpoch || _locationSearch.text != value)
         return;
