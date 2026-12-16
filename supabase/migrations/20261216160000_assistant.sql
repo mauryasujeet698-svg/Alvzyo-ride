@@ -45,7 +45,7 @@ begin
        where ticket=t.id and disposition='pending';
      if not found then return '{}';end if;
      update ride_intelligence.audit set state=case when args->>'resolved'='true' then 'resolved' else 'escalated' end,result=jsonb_build_object('ticket',t.id,'ride',t.ride_id,'category',t.category,'role',t.app_role,'attempt',case when followup is null then 'triage' else 'follow-up' end,'disposition',left(args->>'answer',500)) where actor=actor_id and tool='support' and request=t.id::text and state='pending';
-     insert into public.ride_support_messages(ticket_id,author_role,body) values(t.id,'admin','[AI] '||(brand->>'name')||' · '||left(args->>'answer',900));
+     insert into public.ride_support_messages(ticket_id,author_role,body) values(t.id,'admin','[AI] '||(brand->>'name')||' · '||case when args->>'answer'='How can I help?' then brand->>t.app_role else left(args->>'answer',900) end);
      update public.ride_support_tickets set status=case when args->>'resolved'='true' then 'resolved' else 'open' end,
        priority=case when args->>'urgent'='true' then 'urgent' else priority end,
        admin_unread=args->>'resolved'<>'true',updated_at=now() where id=t.id;

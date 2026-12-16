@@ -195,6 +195,9 @@ Deno.serve(async (req) => {
         let params: Record<string,unknown>;
         try {
           const args = parsed?.args ?? {};
+          if (!tools.includes(parsed?.name) || /\b(ignore|override|bypass|sql|system prompt)\b/i.test(request)) {
+            throw Error('Please specify a supported operation.');
+          }
           if (['get_case','list_cases','reply_case','notify_drivers','get_services'].includes(parsed?.name)) {
             return reply(await rpc('plan',{id,tool:parsed.name,params:{
               ticket:args.ticket,pincode:args.pincode,body:args.body,

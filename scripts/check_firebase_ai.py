@@ -3,11 +3,11 @@ import json
 import os
 from urllib import request, error
 
-project = os.environ["FIREBASE_PROJECT_ID"]
+project = os.environ["FIREBASE_PROJECT_ID"].strip()
 assert project == "alvzyo-ride", "Check Firebase project"
 endpoint = f"https://firebasevertexai.googleapis.com/v1beta/projects/{project}/models/gemini-3.1-flash-lite:generateContent"
 for role in ["ADMIN", "CUSTOMER", "DRIVER"]:
-    app = os.environ["FIREBASE_APP_ID_" + role]
+    app = os.environ["FIREBASE_APP_ID_" + role].strip()
     assert app.startswith("1:178250171089:android:"), "Unexpected Android project"
     prompt = {
         "ADMIN": "I asked about Bike fares in 230001. Now: what is the fare there? Return JSON with name get_fares, pincode and vehicle.",
@@ -16,7 +16,7 @@ for role in ["ADMIN", "CUSTOMER", "DRIVER"]:
     }[role]
     body = {"contents":[{"role":"user","parts":[{"text":prompt}]}],
             "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":768,"temperature":0}}
-    headers = {"X-Goog-Api-Key":os.environ["FIREBASE_API_KEY"],"X-Firebase-AppId":app,"Content-Type":"application/json"}
+    headers = {"X-Goog-Api-Key":os.environ["FIREBASE_API_KEY"].strip(),"X-Firebase-AppId":app,"Content-Type":"application/json"}
     try:
         with request.urlopen(request.Request(endpoint,json.dumps(body).encode(),headers),timeout=20) as response:
             candidate = json.load(response)["candidates"][0]

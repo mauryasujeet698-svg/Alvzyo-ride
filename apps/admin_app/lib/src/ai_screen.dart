@@ -36,6 +36,7 @@ class _AiScreenState extends State<AiScreen> {
 
   String? problem;
   bool busy = false;
+  int _generation = 0;
   StreamSubscription<dynamic>? auth;
   String? account;
   @override
@@ -63,13 +64,14 @@ class _AiScreenState extends State<AiScreen> {
     Map<String, dynamic> params = const {},
   ]) async {
     if (busy) return;
+    final generation = ++_generation;
     setState(() {
       busy = true;
       problem = null;
     });
     try {
       final response = await QuickRideBackend.ai({'action': action, ...params});
-      if (!mounted || account != QuickRideAuth.currentUser?.id) return;
+      if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
       if (response['error'] != null) {
         setState(() => problem = response['error'].toString());
         return;
@@ -114,7 +116,7 @@ class _AiScreenState extends State<AiScreen> {
             'action': 'confirm',
             'id': id,
           });
-          if (!mounted || account != QuickRideAuth.currentUser?.id) return;
+          if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
           if (done['error'] != null) {
             setState(() => problem = done['error']);
             return;
@@ -128,7 +130,7 @@ class _AiScreenState extends State<AiScreen> {
           Object display = result ?? 'No results';
           if (response['summarize'] == true && result is Map) {
             final explanation = await explainOperations(result);
-            if (!mounted || account != QuickRideAuth.currentUser?.id) return;
+            if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
             display = {
               'Gemini summary': explanation ?? 'Summary unavailable. See the counts below.',
               'Ride counts': result,
@@ -142,7 +144,7 @@ class _AiScreenState extends State<AiScreen> {
       final next = action == 'panel'
           ? response
           : await QuickRideBackend.ai({'action': 'panel'});
-      if (!mounted || account != QuickRideAuth.currentUser?.id) return;
+      if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
       setState(() => panel = next);
       if (action == 'toggle' || action == 'branding') {
         final verified = response['saved'] == true && (action == 'toggle'
@@ -155,13 +157,13 @@ class _AiScreenState extends State<AiScreen> {
         }
       }
     } catch (_) {
-      if (mounted)
+      if (mounted && generation == _generation)
         setState(
           () => problem =
               'AI unavailable. Check Admin access and network. Verify any pending action in the audit history before retrying.',
         );
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && generation == _generation) setState(() => busy = false);
     }
   }
 
@@ -215,11 +217,14 @@ class _AiScreenState extends State<AiScreen> {
     if(accepted==true && mounted) await _call('branding',{'branding':fields});
   }
 
+  String _redact(String text) => text.replaceAll(
+    RegExp(r'\b\S+@\S+|\d{7,}|\b\d{4}\b|https?://\S+'), '[removed]');
+
   void _send() {
     if(busy || prompt.text.trim().isEmpty) return;
     _call('ask',{'request':prompt.text.trim(),'history':[
       for(final row in history.take(4).toList().reversed)
-        [row.$1,row.$2.toString().characters.take(800).toString()],
+        [_redact(row.$1),_redact(row.$2.toString().characters.take(800).toString())],
     ]});
   }
 
@@ -234,7 +239,8 @@ class _AiScreenState extends State<AiScreen> {
         if(busy) const LinearProgressIndicator(),
         Expanded(child:ListView(reverse:true,padding:const EdgeInsets.all(16),children:[
           if(problem!=null) ListTile(title:Text(problem!),trailing:TextButton(onPressed:busy?null:(){if(prompt.text.isEmpty){_call('panel');}else{_send();}},child:const Text('Retry'))),
-          if(busy && prompt.text.isNotEmpty) Align(alignment:Alignment.centerRight,child:Text(prompt.text)),
+          if(busy && prompt.text.isNotEmpty) ListTile(title:Text(prompt.text),
+            trailing:TextButton(onPressed:()=>setState((){_generation++; busy=false;}),child:const Text('Stop waiting'))),
           for(final row in history) Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Align(alignment:Alignment.centerRight,child:Card(color:Theme.of(context).colorScheme.primaryContainer,
               child:Padding(padding:const EdgeInsets.all(14),child:Text(row.$1)))),

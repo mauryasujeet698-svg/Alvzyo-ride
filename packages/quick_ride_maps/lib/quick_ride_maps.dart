@@ -212,7 +212,7 @@ class QuickRideMaps {
     final term = compact(query);
     final exact = name == term || compact(row.name.split(',').first) == term;
     final words=query.toLowerCase().split(RegExp(r'[\s-]+')).where((v)=>v.isNotEmpty);
-    final address=compact(row.address);
+    final address=name+compact(row.address);
     final qualified=words.length>1 && name.contains(words.first) && words.every(address.contains);
     final relevance = qualified ? 0 : exact ? 0 : name.startsWith(term) ? 2 :
         name.contains(term) ? 0.8 : compact(row.address).contains(term) ? 12 : 16;
@@ -250,7 +250,7 @@ class QuickRideMaps {
     required PlaceSearch session,
   }) async {
     final q = normalizeQuery(query);
-    if(q.length < 2) return const [];
+    if(q.isEmpty) return const [];
 
     final origin = devicePoint ?? proximity ?? _recentSearchPoint;
     if (devicePoint == null && _fix != null && _acquiring == null) {
@@ -591,6 +591,7 @@ class QuickRideMapController {
 }
 
 class PlaceSearch {
+  final _recent = <String,(DateTime,List<QuickRideSearchResult>)>{};
   String? _token;
   DateTime _expires=DateTime.now();
   String get token {
@@ -602,6 +603,7 @@ class PlaceSearch {
   }
   void finish(String value) {
     if (_token==value) {
+      _recent.clear();
       _token=null;
       cancel();
     }
@@ -619,12 +621,22 @@ class PlaceSearch {
     _request=null;
   }
   Future<List<QuickRideSearchResult>> run(String key,Future<List<QuickRideSearchResult>> Function(http.Client) load){
+    final cached = _recent[key];
+    if(cached!=null && DateTime.now().isBefore(cached.$1)) {
+      return Future.value(cached.$2);
+    }
     if(key==_key && _until!.isAfter(DateTime.now())) return _request!;
     cancel();
     final client=_client=http.Client();
     _key=key;
     _until=DateTime.now().add(const Duration(seconds:30));
-    return _request=load(client).catchError((Object e){
+    return _request=load(client).then((rows){
+      if (identical(client,_client) && rows.isNotEmpty) {
+        if (_recent.length >= 8) _recent.remove(_recent.keys.first);
+        _recent[key]=(DateTime.now().add(const Duration(seconds:30)),rows);
+      }
+      return rows;
+    }).catchError((Object e){
       if(identical(client,_client)) cancel();
       throw e;
     }).whenComplete(client.close);

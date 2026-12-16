@@ -240,15 +240,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _places.cancel();
     setState((){
       _suggestions=const [];
-      _searching=value.trim().length>=2;
+      _searching=value.trim().isNotEmpty;
       _error=null;
     });
-    if (value.trim().length < 2) {
+    if (value.trim().isEmpty) {
       setState(() => _suggestions = const []);
       return;
     }
     _searchDebounce = Timer(
-      const Duration(milliseconds: 210),
+      Duration(milliseconds: value.trim().length == 1 ? 320 : 210),
       () => _loadSuggestions(value),
     );
   }

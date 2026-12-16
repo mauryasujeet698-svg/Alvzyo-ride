@@ -335,11 +335,11 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     _failedSearch=null;
     setState((){
       _locationSuggestions=const [];
-      _searchingLocation=value.trim().length>=2;
+      _searchingLocation=value.trim().isNotEmpty;
       _error=null;
     });
     _locationSearchDebounce?.cancel();
-    if (value.trim().length < 2) {
+    if (value.trim().isEmpty) {
       setState(() {
         _searchingLocation = false;
         _locationSuggestions = const [];
@@ -347,7 +347,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
     _locationSearchDebounce = Timer(
-      const Duration(milliseconds: 210),
+      Duration(milliseconds: value.trim().length == 1 ? 320 : 210),
       () => _loadLocationSuggestions(value, epoch),
     );
   }

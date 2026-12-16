@@ -32,4 +32,13 @@ void main() {
     expect(score('Market Square, Central District', 155000), lessThan(distant));
     expect(score('Square Lane', 100), greaterThan(distant));
   });
+  test('regional result outranks a distant exact name and respects an explicit city', () {
+    double score(String query, String name, String city, double metres) =>
+      QuickRideMaps.placeScore(query, QuickRideSearchResult(
+        placeId: city, point: null, name: name, address:city, resultType:'poi'),metres);
+    expect(score('call centre','R and V Call Centre','Central',144784),
+      lessThan(score('call centre','Call Centre','North',563525)));
+    expect(score('call centre north','Call Centre','North',563525),
+      lessThan(score('call centre north','R and V Call Centre','Central',144784)));
+  });
 }
