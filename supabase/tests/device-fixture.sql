@@ -8,3 +8,4 @@ create function public.driver_ride_transition(uuid,uuid,text,text) returns jsonb
  insert into public.ride_events(ride_id,actor_user_id,event_type,details) values($1,$2,'driver_cancelled','{}');
  select '{"ok":true}'::jsonb;
 $$;
+alter table driver_documents add column id uuid default gen_random_uuid();

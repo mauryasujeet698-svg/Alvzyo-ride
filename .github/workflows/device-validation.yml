@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: npm install --no-save --ignore-scripts @electric-sql/pglite@0.6.3 @electric-sql/pglite-postgis@0.3.3
       - run: |
-          node supabase/tests/dispatch.mjs supabase/migrations/20261212120000* supabase/migrations/20261212120100* supabase/migrations/20261212120200* supabase/migrations/20261212130000* supabase/migrations/20261213* supabase/tests/device-fixture.sql supabase/migrations/20261215000100* supabase/tests/device-assertions.sql
+          node supabase/tests/dispatch.mjs supabase/migrations/20261212120000* supabase/migrations/20261212120100* supabase/migrations/20261212120200* supabase/migrations/20261212130000* supabase/migrations/20261213* supabase/tests/device-fixture.sql supabase/migrations/20261215000100* supabase/migrations/20261216000100* supabase/tests/device-assertions.sql
   places:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[places]')
     runs-on: ubuntu-latest

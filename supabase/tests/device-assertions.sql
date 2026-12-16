@@ -13,9 +13,32 @@ begin
  end loop;
  req:=public.request_vehicle_change(81,'UP00AB1234','Test','Auto','Blue',paths,current_date+30);
  assert (select vehicle_category_id=1 from driver_profiles where user_id=d);
+ assert not has_function_privilege('anon','public.set_driver_contact(text)','execute');
+ foreach doc in array array['123456789','12345678900','12345a7890',' 123456789',null] loop
+   begin
+     perform public.set_driver_contact(doc);
+     raise exception 'Invalid contact accepted';
+   exception when invalid_parameter_value then null; end;
+ end loop;
+ perform set_config('test.uid',c::text,true);
+ begin
+   perform public.set_driver_contact('9876543210');
+   raise exception 'Non-driver accepted';
+ exception when insufficient_privilege then null; end;
+ perform set_config('test.uid',d::text,true);
+ perform public.set_driver_contact('9876543210');
+ perform public.set_driver_contact('9876543211');
+ assert (select phone_e164='+919876543211' from profiles where id=d);
+ assert (select phone_e164 is null from profiles where id=c);
+ assert (select status='pending' from driver_change_requests where id=req);
  perform public.review_driver_change(a,req,'approved');
  assert (select vehicle_category_id=81 from driver_profiles where user_id=d);
  assert (select count(*)=2 from driver_documents where driver_id=d and verification_status='approved');
+ select id into req from driver_documents where driver_id=d and document_type='insurance';
+ assert public.my_driver_document_path(req)=paths->>'insurance';
+ perform set_config('test.uid',c::text,true);
+ assert public.my_driver_document_path(req) is null;
+ perform set_config('test.uid',d::text,true);
  assert not has_function_privilege('authenticated','public.close_ride_account(uuid)','execute');
  assert not has_function_privilege('authenticated','public.cancel_driver_with_reason(uuid,uuid,text)','execute');
  foreach reason in array array['Changed my plans','Booked by mistake','Pickup location is incorrect','Destination is incorrect','Waiting too long for a driver','Fare is higher than expected','Other reason','Cannot locate driver'] loop

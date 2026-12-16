@@ -2,7 +2,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import 'driver_strings.dart';
 import 'ride_details.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'document_preview.dart';
+import 'driver_phone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'driver_history.dart';
@@ -234,6 +235,30 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
 
   Future<void> _openAppSettings() async {
     await Geolocator.openAppSettings();
+  }
+
+  Future<void> _editPhone(String phone) async {
+    final uid = _account;
+    if (uid == null) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => DriverPhoneDialog(
+        current: phone,
+        save: (digits) async {
+          if (uid != QuickRideAuth.currentUser?.id) throw StateError('Signed out');
+          await QuickRideBackend.client.rpc(
+            'set_driver_contact', params: {'p_digits': digits},
+          ).timeout(const Duration(seconds: 15));
+        },
+      ),
+    );
+    if (mounted && uid == _account && saved == true) {
+      setState(() => _data = _load(force: true));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Contact phone saved')),
+      );
+    }
   }
 
   Future<void> _requestVehicle(String? current) async {
@@ -568,6 +593,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             .replaceAll('_', ' ');
         if (widget.section == 'details') {
           final request = data['request'] as Map?;
+          final phone = profile['phone_e164']?.toString() ?? '';
           final fields = <String, String>{
             'full_name': profile['full_name'] ?? '',
             for (final k in [
@@ -581,6 +607,14 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           return Card(
             child: Column(
               children: [
+                if (row.isNotEmpty && verification != 'suspended')
+                  ListTile(
+                    leading: const Icon(Icons.phone_outlined),
+                    title: Text(phone.isEmpty ? 'Add phone number' : 'Change phone number'),
+                    subtitle: Text(phone.isEmpty ? 'No Admin approval needed' : phone),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: () => _editPhone(phone),
+                  ),
                 ListTile(
                   title: const Text('Preferred name on this device'),
                   subtitle: Text(data['nickname'] ?? name),
@@ -589,6 +623,11 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     'nickname': data['nickname'] ?? name,
                   }, local: true),
                 ),
+                if (verification != 'approved')
+                  const ListTile(
+                    title: Text('Name and vehicle changes'),
+                    subtitle: Text('Change requests become available after driver approval.'),
+                  ),
                 if (request != null)
                   ListTile(
                     leading: const Icon(Icons.fact_check_outlined),
@@ -603,11 +642,14 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                     ),
                   ),
                 if(verification=='approved')
-                  ListTile(title:const Text('Request vehicle change'),enabled:request?['status']!='pending',
+                  ListTile(title:const Text('Request vehicle or category change'),
+                    subtitle: const Text('Submit registration and insurance for Admin review.'),
+                    trailing: const Icon(Icons.directions_car_outlined),
+                    enabled:request?['status']!='pending',
                     onTap:()=>_requestVehicle(row['vehicle_category_name'])),
                 if (verification == 'approved')
                   ListTile(
-                    title: const Text('Edit verified details'),
+                    title: const Text('Request name or vehicle detail edits'),
                     subtitle: const Text(
                       'Changes require Admin review. Your existing details stay active until approval.',
                     ),
@@ -617,7 +659,6 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                   ),
                 for (final (label, detail) in <(String, Object?)>[
                   ('Full name', name),
-                  ('Registered phone', profile['phone_e164']),
                   ('Email', user?.email),
                   ('Verification status', verification),
                   ('Vehicle category', row['vehicle_category_name']),
@@ -758,34 +799,13 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                       row['review_note'].toString(),
                   ].join('\n'),
                 ),
-                trailing: const Icon(Icons.open_in_new),
-                onTap: () async {
-                  try {
-                    final result = await QuickRideBackend.invoke(
-                      'driver-ride-actions',
-                      body: {
-                        'action': 'view_my_document',
-                        'documentId': row['id'],
-                      },
-                    );
-                    final uri = Uri.parse(result.data['url']);
-                    if (uri.scheme != 'https' ||
-                        !await launchUrl(
-                          uri,
-                          mode: LaunchMode.externalApplication,
-                        ))
-                      throw StateError('Open failed');
-                  } catch (_) {
-                    if (mounted)
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Unable to open the file. Check your connection and pull down to retry.',
-                          ),
-                        ),
-                      );
-                  }
-                },
+                trailing: const Icon(Icons.visibility_outlined),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => DocumentPreview(
+                    title: row['document_type'].toString().replaceAll('_', ' '),
+                    load: () => downloadDriverDocument(row['id'].toString()),
+                  )),
+                ),
               ),
             );
           }).toList(),
