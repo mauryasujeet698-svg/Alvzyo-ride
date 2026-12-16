@@ -30,6 +30,12 @@ await assert.rejects(call('panel',{},user),/Administrator required/)
 assert((await call('ask')).error)
 const toggle=(key,value=true)=>call('toggle',{key,value})
 for(const key of ['master','assistant','customer','service','pincode'])await toggle(key)
+const turn=(await call("ask",{request:"Show performance"})).id
+const consume=async(actor)=> (await db.query("select consume_ai_turn($1,$2,'ask') result",[actor,turn])).rows[0].result
+assert.deepEqual(await consume(user),{})
+assert.equal((await consume(admin)).request,"Show performance")
+assert.deepEqual(await consume(admin),{})
+await call("failed",{id:turn,message:"Timeout"})
 const plan=async(tool,params={})=>call('plan',{id:(await call('ask',{request:tool})).id,tool,params})
 const fare={pincode:'230001',vehicle:'bike',rate:9}
 assert((await plan('get_ride_summary')).error)

@@ -213,9 +213,11 @@ class _AiScreenState extends State<AiScreen> {
             if (panel.isNotEmpty) ...[
               Text(
                 panel['configured'] == true
-                    ? 'Vertex AI · ${panel['model']}'
+                    ? 'Firebase AI Logic · gemini-3.1-flash-lite'
                     : 'Gemini identity missing. Manual operations remain available.',
               ),
+              if (panel['monitoringConfigured'] == false)
+                const Text('Scheduled reports require a separate server identity.'),
               if (panel['attested'] != true)
                 const Text(
                   'App Check enforcement pending Android registration.',
@@ -228,6 +230,7 @@ class _AiScreenState extends State<AiScreen> {
                     value: flags[entry.key] == true,
                     onChanged:
                         busy ||
+                            (entry.key == 'monitor' && panel['monitoringConfigured'] == false && flags['monitor'] != true) ||
                             (flags[entry.key] != true &&
                                 (panel['configured'] != true ||
                                     panel['attested'] != true))

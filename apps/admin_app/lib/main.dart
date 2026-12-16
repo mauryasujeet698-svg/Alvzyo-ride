@@ -143,7 +143,7 @@ class _QuickRideAdminBootstrapState extends State<QuickRideAdminBootstrap> {
       ) {
         unawaited(QuickRideNotifications.recordMessage(message));
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          QuickRideAdminApp.router.go('/operations');
+          QuickRideAdminApp.router.go(message.data['type'] == 'support_escalation' ? '/info/support' : '/operations');
         });
       });
       await _foregroundSubscription?.cancel();
@@ -160,7 +160,7 @@ class _QuickRideAdminBootstrapState extends State<QuickRideAdminBootstrap> {
                 ),
                 action: SnackBarAction(
                   label: 'OPEN',
-                  onPressed: () => QuickRideAdminApp.router.go('/operations'),
+                  onPressed: () => QuickRideAdminApp.router.go(message.data['type'] == 'support_escalation' ? '/info/support' : '/operations'),
                 ),
               ),
             );
@@ -170,7 +170,7 @@ class _QuickRideAdminBootstrapState extends State<QuickRideAdminBootstrap> {
       if (initial != null) {
         unawaited(QuickRideNotifications.recordMessage(initial));
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          QuickRideAdminApp.router.go('/operations');
+          QuickRideAdminApp.router.go(initial.data['type'] == 'support_escalation' ? '/info/support' : '/operations');
         });
       }
     } catch (error) {

@@ -634,7 +634,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       final result = await _invoke(online ? 'set_online' : 'set_offline', fix)
           .timeout(const Duration(seconds: 16));
       if (!mounted || uid != _session) return;
-      final accepted = online ? result['availability']?['online'] : false;
+      final accepted = online ? (result['availability']?['online']) : false;
       if (accepted is! bool) throw StateError('Missing availability');
       setState(() {
         _online = accepted;

@@ -1,3 +1,4 @@
+import 'firebase_turn.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
 import 'package:quick_ride_core/quick_ride_core.dart';
@@ -46,14 +47,29 @@ class QuickRideBackend {
     } catch (_) {
       _attestation = null;
     }
-    final res = await client.functions
-        .invoke(
-          'ride-ai',
-          body: request,
-          headers: {if (token != null) 'X-Firebase-AppCheck': token},
-        )
-        .timeout(const Duration(seconds: 22));
-    return Map<String, dynamic>.from(res.data as Map);
+    final account = client.auth.currentUser?.id;
+    Future<Map<String, dynamic>> send(Map<String, dynamic> body) async {
+      if (account == null || account != client.auth.currentUser?.id) {
+        throw StateError('Session changed');
+      }
+      final res = await client.functions.invoke(
+        'ride-ai',
+        body: {...body, 'provider': 'firebase'},
+        headers: {if (token != null) 'X-Firebase-AppCheck': token},
+      ).timeout(const Duration(seconds: 22));
+      return Map<String, dynamic>.from(res.data as Map);
+    }
+
+    final first = await send(request);
+    if (first['turn'] == null) return first;
+    if (account != client.auth.currentUser?.id) throw StateError('Session changed');
+    final decision = await classifyTurn(first);
+    return send({
+      'action': request['action'],
+      'area': request['area'],
+      'turn': first['turn'],
+      'classification': decision,
+    });
   }
 
   static Future<FunctionResponse> invoke(
