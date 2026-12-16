@@ -87,14 +87,23 @@ class _AddressEditorState extends State<AddressEditor> {
         for (final row in results)
           ListTile(
             title: Text(row.name), subtitle: Text(row.description(QuickRideMaps.devicePoint)),
-            onTap: () => setState(() {
-              place = {
-                'address': row.address, 'latitude': row.point.latitude,
-                'longitude': row.point.longitude, 'postalCode': row.postalCode,
+            onTap: busy ? null : () async {
+              setState(()=>busy=true);
+              try {
+                final selected=await QuickRideMaps.retrieveSuggestion(row);
+                if(!mounted) return;
+                place = {
+                'address': selected.address, 'latitude': selected.point.latitude,
+                'longitude': selected.point.longitude, 'postalCode': selected.postalCode,
                 'placeId': row.placeId,
               };
-              message = null;
-            }),
+                message = null;
+              } catch (_) {
+                message='Unable to load this location. Tap to retry.';
+              } finally {
+                if(mounted) setState(()=>busy=false);
+              }
+            },
           ),
       ] else ...[
         ListTile(

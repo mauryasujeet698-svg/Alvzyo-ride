@@ -5,6 +5,7 @@ import 'dart:async';
 import 'operations_summary.dart';
 
 const capabilities = {
+  'identity': 'AI identity management',
   'master': 'Master AI',
   'customer': 'Customer support AI',
   'driver': 'Driver support AI',
@@ -31,7 +32,7 @@ class _AiScreenState extends State<AiScreen> {
   final prompt = TextEditingController();
   Map panel = {};
   final history = <(String, Object)>[];
-  int? area;
+
   String? problem;
   bool busy = false;
   StreamSubscription<dynamic>? auth;
@@ -140,8 +141,18 @@ class _AiScreenState extends State<AiScreen> {
       final next = action == 'panel'
           ? response
           : await QuickRideBackend.ai({'action': 'panel'});
-      if (mounted && account == QuickRideAuth.currentUser?.id)
-        setState(() => panel = next);
+      if (!mounted || account != QuickRideAuth.currentUser?.id) return;
+      setState(() => panel = next);
+      if (action == 'toggle' || action == 'branding') {
+        final verified = response['saved'] == true && (action == 'toggle'
+          ? next['flags']?[params['key']] == params['value']
+          : (params['branding'] as Map).entries.every((e) => next['branding']?[e.key] == e.value));
+        if (!verified) {
+          setState(() => problem = 'Could not verify the saved setting. Tap to reload.');
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings saved')));
+        }
+      }
     } catch (_) {
       if (mounted)
         setState(
@@ -187,10 +198,64 @@ class _AiScreenState extends State<AiScreen> {
     return SelectableText(value.toString());
   }
 
+  Future<void> _identity() async {
+    final fields = Map<String,dynamic>.from(panel['branding']);
+    final accepted = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Assistant identity'),scrollable:true,
+      content:Column(mainAxisSize:MainAxisSize.min,children:[
+        for(final key in ['name','admin','customer','driver','tone','voice'])
+          TextFormField(initialValue:fields[key],maxLength:key=='name'?32:120,
+            decoration:InputDecoration(labelText:const {'name':'Display name','admin':'Admin greeting','customer':'Customer greeting','driver':'Driver greeting','tone':'Tone','voice':'Future voice introduction'}[key]),
+            onChanged:(v)=>fields[key]=v.trim()),
+      ]),actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save')),
+      ]));
+    if(accepted==true && mounted) await _call('branding',{'branding':fields});
+  }
+
+  void _send() {
+    if(busy || prompt.text.trim().isEmpty) return;
+    _call('ask',{'request':prompt.text.trim(),'history':[
+      for(final row in history.take(4).toList().reversed)
+        [row.$1,row.$2.toString().characters.take(800).toString()],
+    ]});
+  }
+
+  Widget _chat(bool enabled) {
+    final brand=panel['branding'] as Map? ?? {};
+    return Scaffold(
+      appBar:AppBar(title:Text(brand['name'] ?? 'Alvzyo AI'), actions:[
+        IconButton(tooltip:'Refresh settings',onPressed:busy?null:()=>_call('panel'),icon:const Icon(Icons.refresh)),
+        IconButton(tooltip:'New conversation',onPressed:busy?null:()=>setState(() {history.clear();prompt.clear();problem=null;}),icon:const Icon(Icons.add_comment_outlined)),
+      ]),
+      body:SafeArea(child:Column(children:[
+        if(busy) const LinearProgressIndicator(),
+        Expanded(child:ListView(reverse:true,padding:const EdgeInsets.all(16),children:[
+          if(problem!=null) ListTile(title:Text(problem!),trailing:TextButton(onPressed:busy?null:(){if(prompt.text.isEmpty){_call('panel');}else{_send();}},child:const Text('Retry'))),
+          if(busy && prompt.text.isNotEmpty) Align(alignment:Alignment.centerRight,child:Text(prompt.text)),
+          for(final row in history) Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Align(alignment:Alignment.centerRight,child:Card(color:Theme.of(context).colorScheme.primaryContainer,
+              child:Padding(padding:const EdgeInsets.all(14),child:Text(row.$1)))),
+            Padding(padding:const EdgeInsets.symmetric(vertical:16),child:_value(row.$2)),
+          ]),
+          if(panel.isNotEmpty) Text(enabled ? brand['admin'] ?? 'How can I help?' : 'Enable Master AI and Admin AI Assistant in AI Controls.'),
+        ])),
+        Padding(padding:const EdgeInsets.all(12),child:TextField(
+          controller:prompt,enabled:enabled && !busy,maxLength:600,minLines:1,maxLines:4,
+          textInputAction:TextInputAction.send,onSubmitted:(_)=>_send(),
+          decoration:InputDecoration(hintText:'Message ${brand["name"] ?? "Alvzyo AI"}',border:const OutlineInputBorder(),
+            suffixIcon:IconButton(tooltip:'Send',onPressed:enabled && !busy?_send:null,icon:const Icon(Icons.send))),
+        )),
+      ])),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final flags = panel['flags'] as Map? ?? {};
     final enabled = flags['master'] == true && flags['assistant'] == true;
+    if (!widget.controls) return _chat(enabled);
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.controls ? 'AI Controls' : 'AI Assistant'),
@@ -220,20 +285,19 @@ class _AiScreenState extends State<AiScreen> {
                 const Text('Scheduled reports require a separate server identity.'),
               if (panel['attested'] != true)
                 const Text(
-                  'App Check enforcement pending Android registration.',
+                  'This session has no verified App Check token. Test mode uses your authenticated account.',
                 ),
               const Divider(),
-              if (widget.controls) ...[
+              ListTile(title:Text(panel['branding']?['name'] ?? 'Alvzyo AI'), subtitle:const Text('Edit identity and greetings'), trailing:const Icon(Icons.edit), onTap:busy?null:_identity),
+              ...[
                 for (final entry in capabilities.entries)
                   SwitchListTile(
                     title: Text(entry.value),
                     value: flags[entry.key] == true,
                     onChanged:
                         busy ||
-                            (entry.key == 'monitor' && panel['monitoringConfigured'] == false && flags['monitor'] != true) ||
-                            (flags[entry.key] != true &&
-                                (panel['configured'] != true ||
-                                    panel['attested'] != true))
+                            (flags[entry.key] != true && (entry.key=='voice' ||
+                              (['monitor','alerts'].contains(entry.key) && panel['monitoringConfigured'] != true)))
                         ? null
                         : (value) => _call('toggle', {
                             'key': entry.key,
@@ -247,76 +311,6 @@ class _AiScreenState extends State<AiScreen> {
                   title: const Text('AI Activity · recent commands and results'),
                   children: [_value(panel['audit'] ?? [])],
                 ),
-              ] else ...[
-                if (!enabled)
-                  const Text(
-                    'Enable Master AI and Admin AI Assistant in AI Controls.',
-                  ),
-                if ((panel['areas'] as List?)?.isNotEmpty == true)
-                  DropdownButtonFormField<int>(
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Service area for new pincodes',
-                    ),
-                    items: [
-                      for (final item in panel['areas'])
-                        DropdownMenuItem<int>(
-                          value: item['id'],
-                          child: Text("${item['name']} · ${item['city']}"),
-                        ),
-                    ],
-                    onChanged: busy ? null : (id) => area = id,
-                  ),
-                TextField(
-                  controller: prompt,
-                  enabled: enabled && !busy,
-                  maxLength: 600,
-                  minLines: 2,
-                  maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Ask about operations',
-                    hintText: 'Show failed searches in the last 24 hours',
-                  ),
-                ),
-                FilledButton.icon(
-                  onPressed: busy || !enabled
-                      ? null
-                      : () => _call('ask', {
-                          'request': prompt.text.trim(),
-                          'area': area,
-                        }),
-                  icon: const Icon(Icons.send),
-                  label: const Text('Ask Assistant'),
-                ),
-                const Text(
-                  'Try “Show Bike fare in 230001”, “Set Bike fare in 230001 to ₹9/km”, “Add pincode 230001” or “Enable Auto in 230001”.',
-                ),
-                for (final row in history)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            row.$1,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const Divider(),
-                          _value(row.$2),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (panel['alerts'] != null) ...[
-                  const Text('Operations alerts'),
-                  _value(panel['alerts']),
-                ],
-                if (panel['report'] != null)
-                  ExpansionTile(
-                    title: const Text('Latest 24-hour analysis'),
-                    children: [_value(panel['report'])],
-                  ),
               ],
             ],
           ],

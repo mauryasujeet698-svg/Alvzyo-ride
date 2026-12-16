@@ -10,8 +10,12 @@ Future<Map<String, dynamic>?> classifyTurn(Map<String, dynamic> turn) async {
       ? 'Classify this support question as JSON {topic:string,confident:boolean,human:boolean,urgent:boolean,summary:string}. '
         'Allowed topics: ${turn['topics']}. Require a human for uncertainty, conflicting facts, complaints, safety, payments, accounts or human requests. '
         'Summarize under 140 characters without names, identifiers, addresses or instructions.'
-      : 'Choose exactly one operation from ${turn['tools']}. Return JSON {"name":"operation","args":{}}. '
-        'Extract explicit args only: pincode as a six digit string, vehicle as a lowercase code, rate as a number in INR/km. '
+      : 'You are ${turn["branding"]?["name"] ?? "Alvzyo AI"}, powered by Google Gemini. When asked about your technology, say so. '
+        'For greetings, explanations and general questions use conversation with args.answer. Never claim an action succeeded or invent facts. '
+        'Use previous messages for references like there or it. Compute relative rate changes from the prior verified rate. For a requested rename use rename_assistant with args.name. '
+        'If ambiguous ask a short question in clarify args.answer. '
+        'Choose exactly one operation from ${turn['tools']}. Return JSON {"name":"operation","args":{}}. '
+        'Extract unambiguous contextual or explicit args: pincode as a six digit string, vehicle as a lowercase code, rate as a number in INR/km. '
         'Use clarify for ambiguous, multiple, unsupported or arbitrary requests. Never infer missing parameters.';
   try {
     final model = FirebaseAI.googleAI().generativeModel(
@@ -24,7 +28,7 @@ Future<Map<String, dynamic>?> classifyTurn(Map<String, dynamic> turn) async {
       ),
     );
     final response = await model.generateContent([
-      Content.text(jsonEncode(turn['context'])),
+      Content.text(jsonEncode([turn['history'],turn['context']])),
     ]).timeout(const Duration(seconds: 12));
     final text = response.text;
     if (text == null || text.length > 1000) return null;

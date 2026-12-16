@@ -60,10 +60,12 @@ class QuickRideBackend {
       return Map<String, dynamic>.from(res.data as Map);
     }
 
-    final first = await send(request);
+    final payload = Map<String,dynamic>.of(request);
+    final history = payload.remove('history');
+    final first = await send(payload);
     if (first['turn'] == null) return first;
     if (account != client.auth.currentUser?.id) throw StateError('Session changed');
-    final decision = await classifyTurn(first);
+    final decision = await classifyTurn({...first,'history':history});
     return send({
       'action': request['action'],
       'area': request['area'],

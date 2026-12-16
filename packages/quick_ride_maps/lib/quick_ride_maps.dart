@@ -1,3 +1,4 @@
+import 'package:uuid/uuid.dart';
 import 'package:geocoding/geocoding.dart' as native;
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
@@ -210,11 +211,20 @@ class QuickRideMaps {
     final name = compact(row.name);
     final term = compact(query);
     final exact = name == term || compact(row.name.split(',').first) == term;
-    final relevance = exact ? 0 : name.startsWith(term) ? 2 :
-        name.contains(term) ? 4 : compact(row.address).contains(term) ? 12 : 16;
+    final words=query.toLowerCase().split(RegExp(r'[\s-]+')).where((v)=>v.isNotEmpty);
+    final address=compact(row.address);
+    final qualified=words.length>1 && name.contains(words.first) && words.every(address.contains);
+    final relevance = qualified ? 0 : exact ? 0 : name.startsWith(term) ? 2 :
+        name.contains(term) ? 0.8 : compact(row.address).contains(term) ? 12 : 16;
     final km = metres / 1000;
-    final distance = 10 * km / (km + 35);
+    final distance = 10 * km / (km + 100);
     return relevance + distance + (row.resultType.isEmpty ? 0.5 : 0);
+  }
+
+  static LatLng? get _recentSearchPoint {
+    final fix = _fix;
+    if (fix == null || DateTime.now().difference(fix.timestamp)>const Duration(minutes:2)) return null;
+    return LatLng(fix.latitude,fix.longitude);
   }
 
   static Future<LatLng?> _searchOrigin(LatLng? fallback) async {
@@ -241,9 +251,12 @@ class QuickRideMaps {
   }) async {
     final q = normalizeQuery(query);
     if(q.length < 2) return const [];
-    final generation = ++session._generation;
-    final origin = await _searchOrigin(proximity);
-    if (generation != session._generation) return const [];
+
+    final origin = devicePoint ?? proximity ?? _recentSearchPoint;
+    if (devicePoint == null && _fix != null && _acquiring == null) {
+      unawaited(_searchOrigin(origin));
+    }
+
     final key = '$q:$language:${origin?.latitude.toStringAsFixed(4)}:${origin?.longitude.toStringAsFixed(4)}';
     return session.run(key, (client) async {
       Future<List<QuickRideSearchResult>> fetch(String term,{String? tag}) async {
@@ -293,21 +306,80 @@ class QuickRideMaps {
         }on StateError{ /* Continue with the unrestricted name query. */ }
         on TimeoutException { /* Retry with the same geographic bias. */ }
       }
+      if (useMapbox && tag == null) {
+        try {
+          final token = session.token;
+          Future<List<QuickRideSearchResult>> suggest(String term,{bool local=false}) async {
+            final uri=Uri.https('api.mapbox.com','/search/searchbox/v1/suggest',{
+              'access_token':_key,'session_token':token,'q':term,
+              'country':'IN','limit':'10','language':RegExp(r'[ऀ-ॿ]').hasMatch(term)?'hi':'en',
+              if(origin!=null) 'proximity':'${origin.longitude},${origin.latitude}',
+              if(local && origin!=null) 'bbox':'${origin.longitude-2.2},${origin.latitude-1.8},${origin.longitude+2.2},${origin.latitude+1.8}',
+            });
+            final response=await client.get(uri).timeout(const Duration(seconds:3));
+            if(response.statusCode!=200) throw StateError('Search unavailable');
+            final suggestions=jsonDecode(utf8.decode(response.bodyBytes))['suggestions'] as List;
+            return [
+              for(final item in suggestions)
+                if(item['mapbox_id'] is String && item['name'] is String &&
+                    !['category','query'].contains(item['feature_type']))
+                  QuickRideSearchResult(placeId:item['mapbox_id'],point:null,
+                    sessionToken:token,searchSession:session,
+                    distanceMetres:(item['distance'] as num?)?.toDouble(),
+                    name:item['name'],resultType:item['feature_type']??'',
+                    address:item['full_address'] ?? [item['name'],item['place_formatted']].whereType<String>().join(', ')),
+            ];
+          }
+          final rows=await suggest(q);
+          if(origin!=null && q.length>=4 && rows.every((r)=>(r.distanceMetres??0)>75000)){
+            try {
+              rows.addAll(await suggest(q,local:true));
+            } catch (_) { /* Nationwide matches are still usable. */ }
+          }
+          if(rows.isEmpty && q.contains(RegExp(r'[ -]'))) {
+            rows.addAll(await suggest(q.replaceAll(RegExp(r'[ -]'),'')));
+          }
+          if(rows.isNotEmpty) {
+            final unique={for(final row in rows) row.placeId:row}.values.toList();
+            if(origin!=null) {
+              double score(QuickRideSearchResult r)=>placeScore(q,r,r.distanceMetres??2000000);
+              unique.sort((a,b)=>score(a).compareTo(score(b)));
+            }
+            return unique.take(10).toList();
+          }
+        } catch (_) { /* Continue with Photon when unavailable. */ }
+      }
       final matches=await fetch(q);
       if(matches.isNotEmpty || q.length<5) return matches;
       return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
     });
   }
 
-  /// Search results already include their coordinates.
+
   static Future<QuickRidePlace> retrieveSuggestion(
     QuickRideSearchResult suggestion,
-  ) async => QuickRidePlace(
+  ) async {
+    if(suggestion.sessionToken!=null) {
+      final response=await _http.get(Uri.https('api.mapbox.com',
+        '/search/searchbox/v1/retrieve/${suggestion.placeId}',{
+        'session_token':suggestion.sessionToken!, 'access_token':_key,
+      })).timeout(const Duration(seconds:6));
+      if(response.statusCode!=200) throw StateError('Place unavailable');
+      final feature=jsonDecode(utf8.decode(response.bodyBytes))['features'].first;
+      final coords=feature['geometry']['coordinates'];
+      final address=feature['properties']['full_address'] ?? suggestion.address;
+      suggestion.searchSession?.finish(suggestion.sessionToken!);
+      return QuickRidePlace(point:LatLng((coords[1] as num).toDouble(),(coords[0] as num).toDouble()),
+        name:suggestion.name,address:address,postalCode:_postal(address));
+    }
+    return QuickRidePlace(
     point: suggestion.point,
     name: suggestion.name,
     address: suggestion.address,
     postalCode: suggestion.postalCode ?? _postal(suggestion.address),
   );
+
+  }
 
   static Future<String> reverseGeocode(
     LatLng point, {
@@ -519,13 +591,28 @@ class QuickRideMapController {
 }
 
 class PlaceSearch {
-  int _generation = 0;
+  String? _token;
+  DateTime _expires=DateTime.now();
+  String get token {
+    if (_token==null || DateTime.now().isAfter(_expires)) {
+      _token=const Uuid().v4();
+    }
+    _expires=DateTime.now().add(const Duration(seconds:150));
+    return _token!;
+  }
+  void finish(String value) {
+    if (_token==value) {
+      _token=null;
+      cancel();
+    }
+  }
+
   http.Client? _client;
   String? _key;
   Future<List<QuickRideSearchResult>>? _request;
   DateTime? _until;
   void cancel(){
-    _generation++;
+
     _client?.close();
     _client=null;
     _key=null;
@@ -546,25 +633,30 @@ class PlaceSearch {
 
 class QuickRideSearchResult {
   String description(LatLng? from){
-    if(from==null) return address;
+    if(distanceMetres!=null) return '${(distanceMetres!/1000).toStringAsFixed(1)} km · $address';
+    if(_point==null || from==null) return address;
     final km=const Distance()(from,point)/1000;
     return '${km.toStringAsFixed(1)} km · $address';
   }
 
   const QuickRideSearchResult({
     required this.placeId,
-    required this.point,
+    required LatLng? point,
+    this.distanceMetres, this.searchSession,
     required this.name,
     required this.address,
     required this.resultType,
     this.sessionToken,
     this.postalCode,
-  });
+  }): _point=point;
 
   /// Provider place identifier.
   final String placeId;
   final String? sessionToken;
-  final LatLng point;
+  final LatLng? _point;
+  LatLng get point => _point!;
+  final double? distanceMetres;
+  final PlaceSearch? searchSession;
   final String name;
   final String address;
   final String resultType;
@@ -654,7 +746,9 @@ class QuickRideMapView extends StatefulWidget {
   State<QuickRideMapView> createState() => _QuickRideMapViewState();
 }
 
-class _QuickRideMapViewState extends State<QuickRideMapView> {
+class _QuickRideMapViewState extends State<QuickRideMapView> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   late final fm.MapController _mapController;
   QuickRideMapController? _controller;
   bool _mapReady = false;
@@ -791,6 +885,7 @@ class _QuickRideMapViewState extends State<QuickRideMapView> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final override = QuickRideMaps.mapWidgetOverride;
     if (override != null) return override(context, widget);
     return Stack(

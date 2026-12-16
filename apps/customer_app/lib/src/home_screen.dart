@@ -51,7 +51,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             _devicePickup && QuickRideMaps.devicePoint==null &&
             !_loadingLocation &&
             !_selectingPickup)
-          unawaited(_detectCurrentLocation(fresh: true));
+          unawaited(_detectCurrentLocation(fresh: true, silent:true));
       },
     );
     QuickRideCustomerPreferences.recentPlaces.addListener(_recentsChanged);
@@ -150,7 +150,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _failedAddress = _loadingLocation = false;
   }
 
-  Future<void> _detectCurrentLocation({bool fresh = false}) async {
+  Future<void> _detectCurrentLocation({bool fresh = false, bool silent = false}) async {
     final epoch = ++_pickupEpoch;
     setState(() {
       if (_devicePickup && !fresh) {
@@ -182,11 +182,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         _devicePickup = true;
         _fixTime = position.timestamp;
         _currentPosition = point;
-        _mapRecenterSignal++;
+        if (!silent || _pickup == null) _mapRecenterSignal++;
         _pickup = QuickRidePlace(
           point: point,
           name: 'Current location',
-          address: 'Current location',
+          address: silent ? _pickup?.address ?? 'Current location' : 'Current location',
           postalCode: null,
         );
         _error = null;
@@ -198,6 +198,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted || epoch != _pickupEpoch) return;
       setState(() {
         _loadingLocation = false;
+        if (silent && _currentPosition != null) return;
         if (_devicePickup) _currentPosition=null;
         _error = error is StateError
             ? error.message
@@ -247,7 +248,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       return;
     }
     _searchDebounce = Timer(
-      const Duration(milliseconds: 350),
+      const Duration(milliseconds: 210),
       () => _loadSuggestions(value),
     );
   }
@@ -447,7 +448,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           !_loadingLocation &&
           _destination == null &&
           ModalRoute.of(context)?.isCurrent == true)
-        unawaited(_detectCurrentLocation(fresh: true));
+        unawaited(_detectCurrentLocation(fresh: true, silent:true));
     });
   }
 

@@ -299,8 +299,13 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
     }
   }
 
+  int? _quotingEpoch;
   void _editLocation(bool pickup) {
-    if (_busy) return;
+    if (_busy && _quotingEpoch == null) return;
+    if (_quotingEpoch != null) {
+      _busy = false;
+      _quotingEpoch = null;
+    }
     ++_pointEpoch;
     ++_searchEpoch;
     _places.cancel();
@@ -342,7 +347,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
     _locationSearchDebounce = Timer(
-      const Duration(milliseconds: 350),
+      const Duration(milliseconds: 210),
       () => _loadLocationSuggestions(value, epoch),
     );
   }
@@ -714,6 +719,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       return;
     }
 
+    _quotingEpoch = _pointEpoch;
     await _run(() async {
       _failedQuotes = false;
       final results = <Map<String, dynamic>>[];
@@ -964,6 +970,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
   }
 
   Future<void> _run(Future<void> Function() action) async {
+    final quoteEpoch = _quotingEpoch;
     setState(() {
       _busy = true;
       _error = null;
@@ -996,7 +1003,12 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
               'Check your connection and My rides before trying again.',
         );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && (quoteEpoch == null || quoteEpoch == _quotingEpoch)) {
+        setState(() {
+          _quotingEpoch = null;
+          _busy = false;
+        });
+      }
     }
   }
 

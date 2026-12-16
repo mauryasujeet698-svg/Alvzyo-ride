@@ -76,6 +76,14 @@ for(const [tool,params] of [['set_vehicle_fare',fare],['add_service_pincode',{ar
 }
 assert.equal((await plan('get_fares',fare)).result.per_km_rate,9)
 assert.equal((await plan('get_pincode',{pincode:'230002'})).result.active,false)
+await call("branding",{name:"Alvzyo AI"})
+assert((await plan("rename_assistant",{name:"Aira"})).error)
+await toggle("identity")
+const rename=await plan("rename_assistant",{name:"Aira"})
+assert.equal((await call("panel")).branding.name,"Alvzyo AI")
+await call("confirm",{id:rename.confirmation})
+assert.equal((await call("panel")).branding.name,"Aira")
+assert((await call("confirm",{id:rename.confirmation})).error)
 const ticket='cccccccc-cccc-cccc-cccc-cccccccccccc'
 await db.exec(`insert into ride_support_tickets(id,submitted_by,status,app_role,subject,description,category,created_at)values('${ticket}','${user}','open','customer','Help','Where is my PIN?','ride',now())`)
 assert(!(await call('support',{ticket})).id)
@@ -83,7 +91,7 @@ assert((await call('support',{ticket},user)).id)
 assert(!(await call('support',{ticket},user)).id)
 assert((await call('reply',{ticket,answer:'See tracking',resolved:true},user)).saved)
 assert.equal((await db.query("select status from ride_support_tickets")).rows[0].status,'resolved')
-assert.equal((await db.query("select count(*) n from ride_intelligence.audit where confirmed_by is not null and state='success'")).rows[0].n,4)
+assert.equal((await db.query("select count(*) n from ride_intelligence.audit where confirmed_by is not null and state='success'")).rows[0].n,5)
 await toggle('monitor')
 const token=(await db.query('select job_token from ride_intelligence.settings')).rows[0].job_token
 assert(!(await call('sample',{token:'wrong'})).requests)

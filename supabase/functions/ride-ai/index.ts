@@ -83,10 +83,15 @@ Deno.serve(async (req) => {
     if (raw.length > 3000) return reply({}, 413);
     const input = JSON.parse(raw);
     const firebase = input.provider === 'firebase';
-    if ((!attested || (!firebase && !configured())) &&
-      (['confirm','ask','support'].includes(input.action) ||
-        (input.action === 'toggle' && input.value === true))) {
-      return reply({ error: unavailable });
+    // App Check is monitored during sideload testing. Supabase authentication,
+    // ownership, admin grants and gateway quotas apply on every request.
+    if (Deno.env.get('AI_REQUIRE_APP_CHECK') === 'true' && !attested &&
+        ['ask','support','confirm'].includes(input.action)) {
+      return reply({error:'Device verification failed. Retry after checking Play Integrity.'});
+    }
+    if (input.action === 'toggle' && input.value === true &&
+        (input.key === 'voice' || (!configured() && ['monitor','alerts'].includes(input.key)))) {
+      return reply({error:'This capability needs additional server configuration.'});
     }
     async function consume(kind: string) {
       const {data,error} = await db.rpc('consume_ai_turn', {
@@ -104,6 +109,8 @@ Deno.serve(async (req) => {
           model,
           attested,
         });
+      case 'branding':
+        return reply(await rpc('branding', input.branding));
       case "toggle":
         return reply(
           await rpc("toggle", { key: input.key, value: input.value }),
@@ -118,7 +125,7 @@ Deno.serve(async (req) => {
         const why = escalation(info.category, info.question);
         if (why || info.previous || info.attachment) response = decide(info, {});
         else if (firebase) {
-          if (!input.turn) return reply({turn: info.id, topics: Object.keys(answers),
+          if (!input.turn) return reply({turn: info.id, branding:info.branding, topics: Object.keys(answers),
             context: {role:info.role, category:info.category, question:clean(info.question), ride:info.ride}});
           response = decide(info, input.classification ?? {});
         }
@@ -170,9 +177,9 @@ Deno.serve(async (req) => {
         if (!request || request.length > 600) {
           return reply({ error: "Enter a request up to 600 characters." });
         }
-        const { id, error } = turn ?? await rpc("ask", { request });
+        const { id, error, branding } = turn ?? await rpc("ask", { request });
         if (!id) return reply({ error });
-        if (firebase && !turn) return reply({turn:id,tools,context:clean(request)});
+        if (firebase && !turn) return reply({turn:id,tools,branding,context:clean(request)});
         let parsed;
         try {
           if (firebase && !input.classification) throw Error('Model unavailable');
@@ -185,9 +192,36 @@ Deno.serve(async (req) => {
           await rpc("failed", { id, message: unavailable });
           return reply({ error: unavailable });
         }
-        let params;
+        let params: Record<string,unknown>;
         try {
-          params = validate(
+          const args = parsed?.args ?? {};
+          if (parsed?.name === 'conversation' || parsed?.name === 'clarify') {
+            return reply(await rpc('plan',{id,tool:'conversation',params:{answer:
+              String(args.answer || 'Which area or vehicle do you mean?').slice(0,700)}}));
+          }
+          if (parsed?.name === 'rename_assistant') {
+            const name = String(args.name ?? '').trim();
+            if (!name || !request.toLowerCase().includes(name.toLowerCase())) throw Error('Please specify a new assistant name.');
+            return reply(await rpc('plan',{id,tool:'rename_assistant',params:{name}}));
+          }
+          if (parsed?.name === 'get_identity') return reply(await rpc('plan',{id,tool:parsed.name,params:{}}));
+          if (['get_fares','get_pincode','enable_service','disable_service','set_vehicle_fare','add_service_pincode'].includes(parsed?.name)) {
+            const pin = String(args.pincode ?? '');
+            const vehicle = String(args.vehicle ?? '').toLowerCase();
+            const explicit = request.match(/\b[1-9]\d{5}\b/g);
+            if (!/^[1-9]\d{5}$/.test(pin) || (explicit && (explicit.length!==1 || explicit[0]!==pin))) throw Error('Which six-digit pincode should I use?');
+            if (parsed.name==='add_service_pincode') {
+              const areas = (await rpc('panel')).areas ?? [];
+              const matches = areas.filter((a:{name:string})=>request.toLowerCase().includes(a.name.toLowerCase()));
+              if (matches.length===1) input.area=matches[0].id;
+              else if (areas.length===1) input.area=areas[0].id;
+              else throw Error('Which service area? Include the pincode and one of: '+areas.slice(0,8).map((a:{name:string})=>a.name).join(', '));
+            }
+            if (parsed.name==='add_service_pincode' && !input.area) throw Error('Please specify the service area for this pincode.');
+            if (!['get_pincode','add_service_pincode'].includes(parsed.name) && !/^[a-z][a-z0-9_]{1,29}$/.test(vehicle)) throw Error('Which vehicle category do you mean?');
+            if (parsed.name==='set_vehicle_fare' && !(Number(args.rate)>0 && Number(args.rate)<=500)) throw Error('What should the new INR/km rate be?');
+            params = {pincode:pin,vehicle,rate:args.rate,area:input.area};
+          } else params = validate(
             request,
             parsed?.name,
             parsed?.args ?? {},

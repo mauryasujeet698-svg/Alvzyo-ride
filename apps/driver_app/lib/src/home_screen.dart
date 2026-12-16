@@ -105,7 +105,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         if (_retries > 0) _retryProfile();
         unawaited(_pollPendingOffers());
         if (_online && _locationSubscription == null) _startLocationUpdates();
-        if(_locationSubscription==null) unawaited(_detectCurrentPosition());
+        if(_locationSubscription==null) unawaited(_detectCurrentPosition(silent:true));
       },
     );
     _offerPollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -758,13 +758,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }).catchError((Object e){if(_labelPoint==point) _labelPoint=null;}));
   }
 
-  Future<void> _detectCurrentPosition() async {
+  Future<void> _detectCurrentPosition({bool silent=false}) async {
     try {
       final position = await QuickRideMaps.currentPosition();
       if (!mounted) return;
       setState(() {
+        if (!silent || _currentPosition == null) _mapRecenterSignal++;
         _showPosition(LatLng(position.latitude, position.longitude));
-        _mapRecenterSignal++;
       });
       if (!_online &&
           QuickRideBackend.isInitialized &&

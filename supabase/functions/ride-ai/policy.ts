@@ -13,7 +13,7 @@ export const writes = [
   "disable_service",
   "notify_self",
 ];
-export const tools = [...reads, ...writes, "clarify"];
+export const tools = [...reads, ...writes, "conversation", "get_identity", "rename_assistant", "clarify"];
 type Input = Record<string, unknown>;
 export function validate(
   request: string,
