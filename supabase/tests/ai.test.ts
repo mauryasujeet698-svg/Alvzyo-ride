@@ -102,3 +102,14 @@ Deno.test("Only approved, role-specific answers for routine support", () => {
   check(decide({ ...input, category: "safety" }, {}).urgent);
   check(!decide({ ...input, attachment: true }, model).resolved);
 });
+
+Deno.test("Analytics requests preserve a bounded reporting period", () => {
+  for (const tool of [
+    "get_quote_conversion", "get_notification_health", "get_driver_availability",
+    "get_ai_activity", "get_security_health", "get_matching_performance",
+  ]) {
+    const params = validate("Show results today", tool, { sql: "ignored" });
+    check(params.period === "today" && Object.keys(params).length === 1);
+    check(validate("Show results", tool, {}).period === "24h");
+  }
+});

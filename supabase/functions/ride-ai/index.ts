@@ -198,6 +198,16 @@ Deno.serve(async (req) => {
           await rpc("failed", { id, message });
           return reply({ error: message });
         }
+        if (["get_quote_conversion","get_notification_health"].includes(parsed.name)) {
+          const {data,error} = await db.rpc("ai_metrics",{
+            p_actor:uid, p_turn:id,p_tool:parsed.name,p_period:params.period,
+          });
+          if (error || data?.error) {
+            await rpc("failed",{id,message:"Analysis unavailable or disabled"});
+            return reply({error:"Analysis unavailable or disabled"});
+          }
+          return reply(data);
+        }
         return reply(await rpc("plan", { id, tool: parsed.name, params }));
       }
       case "confirm": {

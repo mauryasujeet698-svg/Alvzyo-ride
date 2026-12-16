@@ -418,6 +418,13 @@ Deno.serve(async (req: Request) => {
   }
   const attempted=results.filter(r=>!r.expired).length;
   const rejected=results.filter(r=>!r.sent && !r.expired && r.status!==0).length;
+  // The notification response never waits for analytics.
+  const runtime = (globalThis as typeof globalThis & {EdgeRuntime?: {waitUntil(task:Promise<unknown>):void}}).EdgeRuntime;
+  if (attempted && runtime) {
+    runtime.waitUntil(Promise.resolve(db.rpc("count_push_attempts", {
+      attempted, sent:sentCount, failed:rejected,
+    })).catch(() => undefined));
+  }
   return respond(sentCount===0 && attempted>0 && staleIds.length!==attempted ? 502 : 200, {
     receipt, matched_devices:devices.length, attempted, sent:sentCount,
     failed:attempted-sentCount, rejected, reasons,

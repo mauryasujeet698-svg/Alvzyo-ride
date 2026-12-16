@@ -860,7 +860,23 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                   : 'Vehicle types are listed, but fares could not be loaded. Please try again.')
             : null;
       });
+      unawaited(_noteQuote());
     });
+  }
+
+  Future<void> _noteQuote() async {
+    final quote = _quote;
+    if (quote == null || QuickRideAuth.currentUser == null) return;
+    try {
+      final count = quote['availability']?['available_count'];
+      await QuickRideBackend.client.rpc('note_quote_view', params: {
+        'p_pin': quote['pincode']?.toString(), 'p_vehicle': _categoryId,
+        'p_metres': quote['distance_m'], 'p_fare': quote['estimated_fare'],
+        'p_available': count is num ? count > 0 : null,
+      }).timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Quotes and booking remain available when measurement fails.
+    }
   }
 
   void _selectServiceOption(Map<String, dynamic> option) {
@@ -878,6 +894,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       _booking = null;
       _sharedAuto = null;
     });
+    unawaited(_noteQuote());
   }
 
   String _parcelDescription = '';

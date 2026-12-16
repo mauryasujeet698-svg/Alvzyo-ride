@@ -7,7 +7,9 @@ await db.exec(`create role anon;create role authenticated;create role service_ro
 create schema cron;create function cron.schedule(text,text,text) returns void language sql as 'select';
 create table profiles(id uuid,account_status text);create table user_roles(user_id uuid,role text);
 create table driver_profiles(user_id uuid,active_pincode_id bigint,verification_status text,availability_status text);
-create table rides(currency text,status text,pincode_id bigint,accepted_at timestamptz,created_at timestamptz,started_at timestamptz,estimated_fare numeric,final_fare numeric,driver_id uuid,customer_id uuid,id uuid);
+create schema auth;
+create function auth.uid() returns uuid language sql as 'select $$bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb$$::uuid';
+create table rides(estimated_distance_m integer,vehicle_category_id bigint,currency text,status text,pincode_id bigint,accepted_at timestamptz,created_at timestamptz,started_at timestamptz,estimated_fare numeric,final_fare numeric,driver_id uuid,customer_id uuid,id uuid);
 create table ride_support_tickets(id uuid,submitted_by uuid,status text,assigned_to uuid,admin_responded_at timestamptz,app_role text,category text,subject text,description text,attachment_path text,ride_id uuid,created_at timestamptz,updated_at timestamptz,admin_unread boolean,priority text);
 create table ride_support_messages(id uuid default gen_random_uuid(), ticket_id uuid,author_role text,body text);
 create table service_areas(id bigint,name text,city text,is_active bool);
@@ -40,6 +42,14 @@ const plan=async(tool,params={})=>call('plan',{id:(await call('ask',{request:too
 const fare={pincode:'230001',vehicle:'bike',rate:9}
 assert((await plan('get_ride_summary')).error)
 await toggle('operations')
+const metrics=async(tool)=> (await db.query('select ai_metrics($1,$2,$3,$4) result',[admin,(await call('ask',{request:tool})).id,tool,'24h'])).rows[0].result.result
+await db.exec(`select note_quote_view('230001',1,3290,80,true);
+ select note_quote_view('230001',1,3290,80,true);
+ select count_push_attempts(5,3,1);`)
+assert.equal((await metrics('get_quote_conversion'))['repeat groups'],0)
+await db.exec(`insert into ride_intelligence.quote_views select bucket-n*interval '1 minute',viewer,pin,vehicle,km,fare,available from ride_intelligence.quote_views cross join generate_series(1,2) n;`)
+assert.equal((await metrics('get_quote_conversion'))['without a subsequent booking'],1)
+assert.equal((await metrics('get_notification_health')).unconfirmed,1)
 assert.equal((await plan('get_matching_performance')).summarize,true)
 assert.equal((await plan('get_driver_availability')).result[0].online_approved,0)
 assert((await plan('get_security_health')).error)
@@ -57,6 +67,8 @@ const stale=(await plan('set_vehicle_fare',fare)).confirmation
 await toggle('fare',false)
 assert((await call('confirm',{id:stale})).error)
 await toggle('fare')
+// Advance the fixture past the hourly request limit before mutation tests.
+await db.exec("update ride_intelligence.audit set created_at=created_at-interval '2 hours'")
 for(const [tool,params] of [['set_vehicle_fare',fare],['add_service_pincode',{area:1,pincode:'230002'}],['enable_service',{pincode:'230001',vehicle:'auto'}],['disable_service',{pincode:'230001',vehicle:'auto'}]]){
  const proposal=await plan(tool,params);assert(proposal.confirmation,JSON.stringify(proposal))
  const result=await call('confirm',{id:proposal.confirmation});assert(result.result,JSON.stringify(result))
