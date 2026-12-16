@@ -13,7 +13,7 @@ export const writes = [
   "disable_service",
   "notify_self",
 ];
-export const tools = [...reads, ...writes, "conversation", "get_identity", "rename_assistant", "clarify"];
+export const tools = [...reads, ...writes, "list_cases","get_case","reply_case","get_services","notify_drivers","conversation", "get_identity", "rename_assistant", "clarify"];
 type Input = Record<string, unknown>;
 export function validate(
   request: string,
@@ -112,6 +112,10 @@ export function escalation(category: string, text: string) {
   return "";
 }
 export const answers: Record<string, string> = {
+  greeting: "How can I help?",
+  technology: "I am powered by Google’s Gemini technology.",
+  contact: "In My Details, select Add or Change phone number and enter ten digits.",
+  vehicle: "In My Details, request a vehicle or category change with registration and insurance. Your current vehicle stays active during review.",
   tracking:
     "Open My Rides and choose Track Ride. The marker updates when your driver shares a fresh location.",
   pin:
@@ -133,8 +137,8 @@ export function decide(input: Input, model: Input) {
   const key = String(model.topic), text = String(input.question);
   const reason = escalation(String(input.category), text);
   const allowed = input.role === "customer"
-    ? ["tracking", "pin", "gps", "notifications"]
-    : ["start", "offers", "gps", "notifications", "updates", "documents"];
+    ? ["greeting","technology","tracking", "pin", "gps", "notifications"]
+    : ["greeting","technology","contact","vehicle","start", "offers", "gps", "notifications", "updates", "documents"];
   if (
     !reason && !input.previous && allowed.includes(key) && model.confident === true &&
     model.human === false && model.urgent === false && !input.attachment &&

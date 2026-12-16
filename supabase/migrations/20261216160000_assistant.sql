@@ -1,11 +1,11 @@
 alter table ride_intelligence.settings add column branding jsonb not null default
  '{"name":"Alvzyo AI","customer":"How can I help with your ride?","driver":"How can I help with driving?","admin":"How can I help today?","voice":"Welcome to Alvzyo","tone":"Friendly and concise"}';
-update ride_intelligence.settings set flags=flags||'{"identity":false}';
+update ride_intelligence.settings set flags=flags||'{"identity":false,"support_actions":false}';
 
 create or replace function public.ride_ai_gateway(actor_id uuid, op text, args jsonb) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
- brand jsonb; flags_now jsonb; job uuid; is_admin boolean; cap text; activity ride_intelligence.audit%rowtype;
+ recipients uuid[]; brand jsonb; flags_now jsonb; job uuid; is_admin boolean; cap text; activity ride_intelligence.audit%rowtype;
  t public.ride_support_tickets%rowtype; target text; input jsonb; result_data jsonb; current_row jsonb;
  pin public.service_area_pincodes%rowtype; vehicle public.vehicle_categories%rowtype; fare public.fare_configs%rowtype;
  followup text; prior_answer text; area_id bigint; amount numeric; enabled boolean; stamp timestamptz:=date_trunc('hour',now());
@@ -101,17 +101,50 @@ begin
  elsif op='confirm' and activity.state='proposed' then
    target:=activity.tool;input:=activity.params;
  else return '{"error":"Request already handled"}';end if;
- cap:=case target when 'rename_assistant' then 'identity' when 'set_vehicle_fare' then 'fare' when 'add_service_pincode' then 'pincode' when 'enable_service' then 'service' when 'disable_service' then 'service' when 'notify_self' then 'notification' end;
+ cap:=case target when 'notify_drivers' then 'notification' when 'reply_case' then 'support_actions' when 'rename_assistant' then 'identity' when 'set_vehicle_fare' then 'fare' when 'add_service_pincode' then 'pincode' when 'enable_service' then 'service' when 'disable_service' then 'service' when 'notify_self' then 'notification' end;
  update ride_intelligence.audit set tool=coalesce(target,'invalid'),params=coalesce(input,'{}'),confirmation_required=cap is not null,
    confirmed_by=case when op='confirm' then actor_id end,confirmed_at=case when op='confirm' then now() end where id=activity.id;
  begin
+   if target='conversation' and input->>'answer' is null then raise exception 'Please clarify';end if;
    if cap is not null and flags_now->>cap is distinct from 'true' then raise exception 'Capability disabled';end if;
-   if target in ('get_ride_summary','get_failed_searches','get_cancellations','get_support_cases','get_driver_availability','get_matching_performance')
+   if target in ('list_cases','get_case','get_ride_summary','get_failed_searches','get_cancellations','get_support_cases','get_driver_availability','get_matching_performance')
       and flags_now->>'operations' is distinct from 'true' then raise exception 'Operations analysis disabled';end if;
    if target='get_security_health' and flags_now->>'security' is distinct from 'true' then
      raise exception 'Security analysis disabled';
    end if;
-   if target='rename_assistant' then
+   if target='notify_drivers' then
+     if length(btrim(coalesce(input->>'body',''))) not between 2 and 240 then raise exception 'Specify a short message';end if;
+     select array_agg(id order by id) into recipients from (
+       select p.id from public.profiles p join public.driver_profiles d on d.user_id=p.id
+       join public.service_area_pincodes s on s.id=d.active_pincode_id
+       where s.pincode=input->>'pincode' and p.account_status='active'
+         and d.availability_status='online' and d.verification_status='approved' limit 101
+     ) audience;
+     if coalesce(cardinality(recipients),0) not between 1 and 100 then raise exception 'Choose an area with 1 to 100 online drivers';end if;
+     current_row:=jsonb_build_object('pincode',input->>'pincode','online_drivers',cardinality(recipients),
+       'message',input->>'body','audience_hash',md5(recipients::text));
+   elsif target='get_services' then
+     select jsonb_agg(jsonb_build_object('vehicle',v.name,'enabled',sv.is_enabled)) into result_data
+     from public.service_area_pincodes p join public.service_area_pincode_vehicles sv on sv.pincode_id=p.id
+     join public.vehicle_categories v on v.id=sv.vehicle_category_id where p.pincode=input->>'pincode' and v.is_active;
+   elsif target='list_cases' then
+     select coalesce(jsonb_agg(to_jsonb(c)),'[]') into result_data from (
+       select id,category,app_role,status,priority,created_at from public.ride_support_tickets
+       where status in ('open','in_progress') order by created_at desc limit 10
+     ) c;
+   elsif target in ('get_case','reply_case') then
+     select * into t from public.ride_support_tickets where id=(input->>'ticket')::uuid for update;
+     if not found then raise exception 'Which case should I use?';end if;
+     if target='get_case' then
+       select jsonb_build_object('ticket',t.id,'subject',t.subject,'question',left(t.description,600),'messages',jsonb_agg(to_jsonb(m)))
+       into result_data from (select author_role,left(body,400) body,created_at from public.ride_support_messages
+         where ticket_id=t.id order by created_at desc limit 6)m;
+     else
+       if t.status not in ('open','in_progress') or length(btrim(coalesce(input->>'body',''))) not between 2 and 600
+         then raise exception 'Select an open ticket and provide the reply';end if;
+       current_row:=jsonb_build_object('ticket',t.id,'category',t.category,'updated',t.updated_at,'reply',input->>'body');
+     end if;
+   elsif target='rename_assistant' then
      if length(btrim(coalesce(input->>'name',''))) not between 1 and 32 or input->>'name' ~ '[[:cntrl:]]' then raise exception 'Choose a valid name';end if;
      current_row:=jsonb_build_object('previous',brand->>'name','new_name',input->>'name','scope','Customer, Driver and Admin');
    elsif target='conversation' then
@@ -182,7 +215,10 @@ begin
        return jsonb_build_object('confirmation',activity.id,'preview',current_row);
      end if;
      if activity.result is distinct from current_row then raise exception 'Data changed. Request a fresh preview';end if;
-     if cap='identity' then
+     if cap='support_actions' then
+       update public.ride_support_tickets set admin_response=input->>'body',admin_responded_at=now(),
+         admin_responded_by=actor_id,status='waiting_for_customer',admin_unread=false,updated_at=now() where id=t.id;
+     elsif cap='identity' then
        update ride_intelligence.settings set branding=brand||jsonb_build_object('name',input->>'name');
      elsif cap='fare' then
        result_data:=public.publish_pincode_fares(pin.id,jsonb_build_array(to_jsonb(fare)||jsonb_build_object('per_km_rate',amount)));
@@ -196,8 +232,8 @@ begin
      end if;
      result_data:=current_row;
    end if;
-   update ride_intelligence.audit set state=case when cap='notification' then 'sending' else 'success' end,result=result_data where id=activity.id;
-   return jsonb_build_object('result',result_data,'summarize',target in ('get_ride_summary','get_matching_performance'),'send',coalesce(cap='notification',false));
+   update ride_intelligence.audit set state=case when cap='notification' then 'sending' else 'success' end,result=case when target='get_case' then input else result_data end where id=activity.id;
+   return jsonb_build_object('result',result_data,'recipients',recipients,'summarize',target in ('get_ride_summary','get_matching_performance'),'send',coalesce(cap='notification',false));
  exception when others then
    update ride_intelligence.audit set state='failed',result=jsonb_build_object('code',sqlstate,'reason',case when sqlstate='P0001' then sqlerrm else 'Validation failed' end) where id=activity.id;
    return jsonb_build_object('error',case when sqlstate='P0001' then sqlerrm else 'Validation failed. Check the selected data.' end);

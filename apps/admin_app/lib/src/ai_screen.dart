@@ -5,6 +5,7 @@ import 'dart:async';
 import 'operations_summary.dart';
 
 const capabilities = {
+  'support_actions':'Support replies',
   'identity': 'AI identity management',
   'master': 'Master AI',
   'customer': 'Customer support AI',
@@ -18,7 +19,7 @@ const capabilities = {
   'fare': 'Fare management',
   'pincode': 'Pincode management',
   'service': 'Service management',
-  'notification': 'Notification actions (self-test only)',
+  'notification': 'Notifications to online drivers',
 };
 
 class AiScreen extends StatefulWidget {
@@ -145,7 +146,7 @@ class _AiScreenState extends State<AiScreen> {
       setState(() => panel = next);
       if (action == 'toggle' || action == 'branding') {
         final verified = response['saved'] == true && (action == 'toggle'
-          ? next['flags']?[params['key']] == params['value']
+          ? (next['flags']?[params['key']] == params['value'])
           : (params['branding'] as Map).entries.every((e) => next['branding']?[e.key] == e.value));
         if (!verified) {
           setState(() => problem = 'Could not verify the saved setting. Tap to reload.');

@@ -195,6 +195,11 @@ Deno.serve(async (req) => {
         let params: Record<string,unknown>;
         try {
           const args = parsed?.args ?? {};
+          if (['get_case','list_cases','reply_case','notify_drivers','get_services'].includes(parsed?.name)) {
+            return reply(await rpc('plan',{id,tool:parsed.name,params:{
+              ticket:args.ticket,pincode:args.pincode,body:args.body,
+            }}));
+          }
           if (parsed?.name === 'conversation' || parsed?.name === 'clarify') {
             return reply(await rpc('plan',{id,tool:'conversation',params:{answer:
               String(args.answer || 'Which area or vehicle do you mean?').slice(0,700)}}));
@@ -257,11 +262,11 @@ Deno.serve(async (req) => {
                 "Content-Type": "application/json",
               },
               body: JSON.stringify({
-                userIds: [uid],
-                appRole: "admin",
+                userIds: result.recipients ?? [uid],
+                appRole: result.recipients ? "driver" : "admin",
                 title: "Alvzyo AI",
-                body: "Alvzyo operations test",
-                data: { type: "ai_self_test" },
+                body: result.result?.message ?? "Alvzyo operations test",
+                data: { type: result.recipients ? "admin_notice" : "ai_self_test" },
               }),
               signal: AbortSignal.timeout(6000),
             });
@@ -271,8 +276,9 @@ Deno.serve(async (req) => {
             id,
             message: sent ? "Accepted by FCM" : "Delivery not confirmed",
           });
-          if (!sent) return reply({ error: "Test delivery not confirmed." });
+          if (!sent) return reply({ error: "FCM delivery could not be confirmed." });
         }
+        delete result.recipients;
         return reply(result);
       }
       default:
