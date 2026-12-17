@@ -10,7 +10,7 @@ class PickupDistance extends StatefulWidget {
 }
 
 class _PickupDistanceState extends State<PickupDistance> {
-  late final Future<QuickRideRoute>? _route = QuickRideMaps.useMapbox
+  late final Future<QuickRideRoute>? _route = const ['driver_latitude','driver_longitude','latitude','longitude'].every((field) => widget.approach[field] is num)
       ? QuickRideMaps.drivingRoute(
           origin: LatLng(
             (widget.approach['driver_latitude'] as num).toDouble(),

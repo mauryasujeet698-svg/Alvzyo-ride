@@ -78,18 +78,6 @@ class QuickRideBackend {
     String functionName, {
     required Map<String, dynamic> body,
   }) {
-    const token = String.fromEnvironment('MAPBOX_ACCESS_TOKEN');
-    return client.functions.invoke(
-      functionName,
-      body: body,
-      headers:
-          token.startsWith('pk.') &&
-              ((functionName == 'ride-booking' &&
-                      ['quote', 'book'].contains(body['action'])) ||
-                  (functionName == 'driver-ride-actions' &&
-                      body['action'] == 'set_online'))
-          ? {'x-mapbox-public': token}
-          : null,
-    );
+    return client.functions.invoke(functionName, body: body);
   }
 }

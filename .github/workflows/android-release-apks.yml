@@ -27,7 +27,6 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || '' }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || '' }}
-      MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
       FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY || '' }}
       FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || '' }}
       FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.FIREBASE_MESSAGING_SENDER_ID || '' }}
@@ -228,11 +227,7 @@ jobs:
           import os
           from pathlib import Path
 
-          token = os.environ.get("MAPBOX_ACCESS_TOKEN","").strip()
-          if not token.startswith("pk.") or token.count(".") != 2:
-              raise SystemExit("Configure MAPBOX_ACCESS_TOKEN with a public Mapbox token.")
           defines = {
-              "MAPBOX_ACCESS_TOKEN": token,
               "SUPABASE_URL": os.environ["SUPABASE_URL"].strip(),
               "SUPABASE_PUBLISHABLE_KEY": os.environ["SUPABASE_PUBLISHABLE_KEY"].strip(),
               "GOOGLE_WEB_CLIENT_ID": os.environ["GOOGLE_WEB_CLIENT_ID"].strip(),
@@ -320,19 +315,19 @@ jobs:
           name: alvzyo-customer-release
           path: dist/customer/alvzyo-customer.apk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: alvzyo-driver-release
           path: dist/driver/alvzyo-driver.apk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: alvzyo-admin-release
           path: dist/admin/alvzyo-admin.apk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: alvzyo-release-checksums
@@ -340,4 +335,4 @@ jobs:
             dist/RELEASE_INFO.txt
             dist/SHA256SUMS.txt
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7

@@ -1,4 +1,4 @@
-import 'package:uuid/uuid.dart';
+
 import 'package:geocoding/geocoding.dart' as native;
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
@@ -24,11 +24,7 @@ class _CacheEntry {
 class QuickRideMaps {
   QuickRideMaps._();
   static const defaultLanguage = 'en';
-  static const _key = String.fromEnvironment('MAPBOX_ACCESS_TOKEN');
-  static bool get useMapbox => _key.startsWith('pk.');
-  static String get tileUrl => useMapbox
-      ? 'https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}?access_token=$_key'
-      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  static const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   static const _userAgent = 'AlvzyoRide/0.1 (com.alvzyo.ride.customer)';
   static final _http = http.Client();
   static final Map<String, _CacheEntry> _cache = {};
@@ -306,49 +302,6 @@ class QuickRideMaps {
         }on StateError{ /* Continue with the unrestricted name query. */ }
         on TimeoutException { /* Retry with the same geographic bias. */ }
       }
-      if (useMapbox && tag == null) {
-        try {
-          final token = session.token;
-          Future<List<QuickRideSearchResult>> suggest(String term,{bool local=false}) async {
-            final uri=Uri.https('api.mapbox.com','/search/searchbox/v1/suggest',{
-              'access_token':_key,'session_token':token,'q':term,
-              'country':'IN','limit':'10','language':RegExp(r'[ऀ-ॿ]').hasMatch(term)?'hi':'en',
-              if(origin!=null) 'proximity':'${origin.longitude},${origin.latitude}',
-              if(local && origin!=null) 'bbox':'${origin.longitude-2.2},${origin.latitude-1.8},${origin.longitude+2.2},${origin.latitude+1.8}',
-            });
-            final response=await client.get(uri).timeout(const Duration(seconds:3));
-            if(response.statusCode!=200) throw StateError('Search unavailable');
-            final suggestions=jsonDecode(utf8.decode(response.bodyBytes))['suggestions'] as List;
-            return [
-              for(final item in suggestions)
-                if(item['mapbox_id'] is String && item['name'] is String &&
-                    !['category','query'].contains(item['feature_type']))
-                  QuickRideSearchResult(placeId:item['mapbox_id'],point:null,
-                    sessionToken:token,searchSession:session,
-                    distanceMetres:(item['distance'] as num?)?.toDouble(),
-                    name:item['name'],resultType:item['feature_type']??'',
-                    address:item['full_address'] ?? [item['name'],item['place_formatted']].whereType<String>().join(', ')),
-            ];
-          }
-          final rows=await suggest(q);
-          if(origin!=null && q.length>=4 && rows.every((r)=>(r.distanceMetres??0)>75000)){
-            try {
-              rows.addAll(await suggest(q,local:true));
-            } catch (_) { /* Nationwide matches are still usable. */ }
-          }
-          if(rows.isEmpty && q.contains(RegExp(r'[ -]'))) {
-            rows.addAll(await suggest(q.replaceAll(RegExp(r'[ -]'),'')));
-          }
-          if(rows.isNotEmpty) {
-            final unique={for(final row in rows) row.placeId:row}.values.toList();
-            if(origin!=null) {
-              double score(QuickRideSearchResult r)=>placeScore(q,r,r.distanceMetres??2000000);
-              unique.sort((a,b)=>score(a).compareTo(score(b)));
-            }
-            return unique.take(10).toList();
-          }
-        } catch (_) { /* Continue with Photon when unavailable. */ }
-      }
       final matches=await fetch(q);
       if(matches.isNotEmpty || q.length<5) return matches;
       return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
@@ -359,19 +312,6 @@ class QuickRideMaps {
   static Future<QuickRidePlace> retrieveSuggestion(
     QuickRideSearchResult suggestion,
   ) async {
-    if(suggestion.sessionToken!=null) {
-      final response=await _http.get(Uri.https('api.mapbox.com',
-        '/search/searchbox/v1/retrieve/${suggestion.placeId}',{
-        'session_token':suggestion.sessionToken!, 'access_token':_key,
-      })).timeout(const Duration(seconds:6));
-      if(response.statusCode!=200) throw StateError('Place unavailable');
-      final feature=jsonDecode(utf8.decode(response.bodyBytes))['features'].first;
-      final coords=feature['geometry']['coordinates'];
-      final address=feature['properties']['full_address'] ?? suggestion.address;
-      suggestion.searchSession?.finish(suggestion.sessionToken!);
-      return QuickRidePlace(point:LatLng((coords[1] as num).toDouble(),(coords[0] as num).toDouble()),
-        name:suggestion.name,address:address,postalCode:_postal(address));
-    }
     return QuickRidePlace(
     point: suggestion.point,
     name: suggestion.name,
@@ -403,21 +343,6 @@ class QuickRideMaps {
           break;
         }
       }catch(_){ /* Online fallback below. */ }
-      if(useMapbox){
-        try{
-          final response=await _http.get(Uri.https('api.mapbox.com','/search/geocode/v6/reverse',{
-            'latitude':point.latitude.toString(),'longitude':point.longitude.toString(),
-            'language':language,'access_token':_key,
-          })).timeout(const Duration(seconds:4));
-          final features=jsonDecode(utf8.decode(response.bodyBytes))['features'] as List;
-          for(final f in features){
-            final props=_map(f['properties']);
-            if(!const ['address','street','neighborhood','locality'].contains(props['feature_type'])) continue;
-            final line=props['full_address']?.toString()??'';
-            if(line.isNotEmpty && _postal(line)!=null) return line;
-          }
-        }catch(_){ /* Preserve the fix even without network coverage. */ }
-      }
       await _nominatimSlot();
       final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
         'lat': point.latitude.toString(),
@@ -463,13 +388,9 @@ class QuickRideMaps {
       final coordinates =
           '${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}';
       final uri = Uri.https(
-        useMapbox ? 'api.mapbox.com' : 'router.project-osrm.org',
-        useMapbox
-            ? '/directions/v5/mapbox/driving/$coordinates'
-            : '/route/v1/driving/$coordinates',
+        'router.project-osrm.org',
+        '/route/v1/driving/$coordinates',
         {
-          if (useMapbox) 'access_token': _key,
-          if (useMapbox && includeSteps) 'language': language,
           'alternatives': 'false',
           'overview': 'full',
           'geometries': 'geojson',
@@ -592,23 +513,6 @@ class QuickRideMapController {
 
 class PlaceSearch {
   final _recent = <String,(DateTime,List<QuickRideSearchResult>)>{};
-  String? _token;
-  DateTime _expires=DateTime.now();
-  String get token {
-    if (_token==null || DateTime.now().isAfter(_expires)) {
-      _token=const Uuid().v4();
-    }
-    _expires=DateTime.now().add(const Duration(seconds:150));
-    return _token!;
-  }
-  void finish(String value) {
-    if (_token==value) {
-      _recent.clear();
-      _token=null;
-      cancel();
-    }
-  }
-
   http.Client? _client;
   String? _key;
   Future<List<QuickRideSearchResult>>? _request;
@@ -654,21 +558,18 @@ class QuickRideSearchResult {
   const QuickRideSearchResult({
     required this.placeId,
     required LatLng? point,
-    this.distanceMetres, this.searchSession,
+    this.distanceMetres,
     required this.name,
     required this.address,
     required this.resultType,
-    this.sessionToken,
     this.postalCode,
   }): _point=point;
 
   /// Provider place identifier.
   final String placeId;
-  final String? sessionToken;
   final LatLng? _point;
   LatLng get point => _point!;
   final double? distanceMetres;
-  final PlaceSearch? searchSession;
   final String name;
   final String address;
   final String resultType;
@@ -945,64 +846,13 @@ class _QuickRideMapViewState extends State<QuickRideMapView> with AutomaticKeepA
                 ],
               ),
             fm.MarkerLayer(markers: _markers()),
-            if (QuickRideMaps.useMapbox)
-              Align(
-                alignment: Alignment.bottomLeft,
-                child: SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Wrap(
-                      spacing: 2,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        GestureDetector(
-                          onTap: () =>
-                              launchUrl(Uri.https('www.mapbox.com', '/')),
-                          child: Image.asset(
-                            'assets/mapbox.png',
-                            package: 'quick_ride_maps',
-                            width: 88,
-                            height: 23,
-                            semanticLabel: 'Mapbox',
-                          ),
-                        ),
-                        for (final (label, url) in [
-                          ('© Mapbox', 'https://www.mapbox.com/about/maps/'),
-                          (
-                            '© OpenStreetMap',
-                            'https://www.openstreetmap.org/copyright',
-                          ),
-                          (
-                            'Improve this map',
-                            'https://apps.mapbox.com/feedback/',
-                          ),
-                        ])
-                          GestureDetector(
-                            onTap: () => launchUrl(Uri.parse(url)),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4)),
-                              child: Padding(padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Text(
-                                ' $label ',
-                                style: const TextStyle(
-                                  color: Colors.black,
-                                  fontSize: 10, decoration: TextDecoration.underline,
-                                )),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else
-              fm.RichAttributionWidget(
-                alignment: fm.AttributionAlignment.bottomRight,
-                attributions: const [
-                  fm.TextSourceAttribution('© OpenStreetMap contributors'),
-                ],
-              ),
+            fm.RichAttributionWidget(
+              alignment: fm.AttributionAlignment.bottomRight,
+              attributions: [
+                fm.TextSourceAttribution('© OpenStreetMap contributors',
+                  onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright'))),
+              ],
+            ),
           ],
         ),
         if (!_mapReady)
