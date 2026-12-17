@@ -16,10 +16,11 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - env:
           GOOGLE_MAPS_DEMO_KEY: ${{ secrets.GOOGLE_MAPS_DEMO_KEY }}
         run: |
-          if [ -n "$GOOGLE_MAPS_DEMO_KEY" ]; then echo 'Google Maps demo secret is available'; else echo 'Google Maps demo secret is not available'; fi
+          if [ -n "$GOOGLE_MAPS_DEMO_KEY" ]; then python3 scripts/probe_google_demo.py; else echo 'Google Maps demo secret is not available'; fi
   firebase:
     if: github.event_name == 'workflow_dispatch' && inputs.check_firebase
     runs-on: ubuntu-latest
