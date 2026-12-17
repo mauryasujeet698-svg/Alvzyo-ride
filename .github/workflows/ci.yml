@@ -34,15 +34,6 @@ jobs:
           FIREBASE_APP_ID_CUSTOMER: ${{ secrets.FIREBASE_APP_ID_CUSTOMER || '' }}
           FIREBASE_APP_ID_DRIVER: ${{ secrets.FIREBASE_APP_ID_DRIVER || '' }}
           FIREBASE_APP_ID_ADMIN: ${{ secrets.FIREBASE_APP_ID_ADMIN || '' }}
-  mapbox:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Verify public Mapbox tiles and directions
-        env:
-          MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
-        run: python3 scripts/check_mapbox.py
   flutter:
     runs-on: ubuntu-latest
     steps:
