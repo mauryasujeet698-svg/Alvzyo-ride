@@ -1,0 +1,17 @@
+name: Google Maps demo availability
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check secret availability
+        env:
+          GOOGLE_MAPS_DEMO_KEY: ${{ secrets.GOOGLE_MAPS_DEMO_KEY }}
+        run: |
+          if [ -n "$GOOGLE_MAPS_DEMO_KEY" ]; then
+            echo 'Google Maps demo secret is available'
+          else
+            echo 'Google Maps demo secret is not available'
+          fi
