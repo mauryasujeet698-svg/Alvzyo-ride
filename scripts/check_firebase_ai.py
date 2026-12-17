@@ -4,21 +4,14 @@ import os
 import re
 from urllib import request, error
 
-project = os.environ["FIREBASE_PROJECT_ID"].strip()
-sender = os.environ["FIREBASE_MESSAGING_SENDER_ID"].strip()
-if project != "alvzyo-ride" or sender != "178250171089":
-    raise SystemExit("Check Firebase project and sender ID")
-apps = {role: os.environ["FIREBASE_APP_ID_" + role].strip()
-        for role in ("ADMIN", "CUSTOMER", "DRIVER")}
-if len(set(apps.values())) != 3 or not all(
-    re.fullmatch(rf"1:{sender}:android:[a-fA-F0-9]+", app) for app in apps.values()
-):
-    raise SystemExit("Expected three distinct Android app IDs for Alvzyo Ride")
-if not os.environ.get("FIREBASE_API_KEY", "").strip():
-    raise SystemExit("Missing Firebase API key")
+from check_firebase_config import APPS, PROJECT, validate
+
+validate(os.environ)
+project = PROJECT
 failed = []
+print("Direct API probe without device attestation. App Check enforcement can reject this request.")
 endpoint = f"https://firebasevertexai.googleapis.com/v1beta/projects/{project}/models/gemini-3.1-flash-lite:generateContent"
-for role, app in apps.items():
+for role, app in APPS.items():
     prompt = {
         "ADMIN": "I asked about Bike fares in 230001. Now: what is the fare there? Return JSON with name get_fares, pincode and vehicle.",
         "CUSTOMER": "Where can I see my pickup PIN? Pick a topic from pin, offers, unknown. Return JSON with topic.",
