@@ -244,7 +244,7 @@ class QuickRideMaps {
 
   static Future<LatLng?> _searchOrigin(LatLng? fallback) async {
     final current = devicePoint;
-    if (current != null) return current ?? fallback;
+    if (current != null) return current;
     // Refresh a previously granted fix in parallel with typing. Never use
     // a geocoded city centre as the device position.
     try {
