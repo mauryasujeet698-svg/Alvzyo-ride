@@ -217,7 +217,7 @@ class QuickRideMaps {
       .replaceAll(RegExp(r'\bcharbag\b'),'charbagh');
 
   // Photon returns OSM places, including businesses in India. Use an owned
-  // instance for production traffic. No bounding box or city filter.
+  // instance for production traffic. The primary search remains nationwide.
   static const _placesHost = String.fromEnvironment('PHOTON_HOST',
       defaultValue: 'photon.komoot.io');
   // Distance breaks close lexical matches without hiding intentional distant destinations.
@@ -321,6 +321,9 @@ class QuickRideMaps {
         on TimeoutException { /* Retry with the same geographic bias. */ }
       }
       final matches=await fetch(q);
+      if (matches.isEmpty && q.endsWith(' junction')) {
+        return fetch(q.replaceAll(' junction',' railway station'));
+      }
       if (origin != null && q.length>=3 && tag==null) {
         final compact=q.replaceAll(' ','');
         final variant=q.contains(' ') ? compact :
@@ -330,6 +333,9 @@ class QuickRideMaps {
         if (!close || variant!=q && q.contains(' ')) {
           try {
             final nearby=await fetch(variant,local:true);
+            if (nearby.isEmpty && matches.isEmpty && variant!=q && q.length>=5) {
+              nearby.addAll(await fetch(q.substring(0,q.length-1),local:true));
+            }
             for(final row in nearby) {
               if (!matches.any((r)=>r.placeId==row.placeId ||
                 (normalizeQuery(r.name).replaceAll(' ','')==normalizeQuery(row.name).replaceAll(' ','') &&
@@ -342,7 +348,7 @@ class QuickRideMaps {
         double rank(QuickRideSearchResult r)=>placeScore(q,r,const Distance()(origin,r.point));
         matches.sort((a,b)=>rank(a).compareTo(rank(b)));
       } else if(matches.isEmpty && q.length>=5) {
-        return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
+        return fetch(q.substring(0,q.length-1));
       }
       return matches.take(8).toList();
     });

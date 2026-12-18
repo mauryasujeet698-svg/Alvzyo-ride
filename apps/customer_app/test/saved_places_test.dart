@@ -5,6 +5,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('nearby shop spelling and partial names retain proximity', () {
+    const row=QuickRideSearchResult(placeId:'local',point:LatLng(25.9,81.99),
+        name:'V-Mart',address:'Market Road',resultType:'shop');
+    for (final q in ['VMART','V - Mart','v mart','V-Mar','v‑mart']) {
+      expect(QuickRideMaps.placeScore(QuickRideMaps.normalizeQuery(q),row,400),
+          lessThan(QuickRideMaps.placeScore('vmart',row,90000)));
+    }
+    expect(QuickRideMaps.normalizeQuery('nearby railway station'),'railway station');
+  });
   test('saved coordinates persist through editing and deletion', () async {
     SharedPreferences.setMockInitialValues({});
     final places = QuickRideCustomerPreferences.savedPlaces;

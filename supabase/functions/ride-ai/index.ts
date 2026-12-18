@@ -44,7 +44,14 @@ Deno.serve(async (req) => {
       op,
       args,
     });
-    if (error) throw Error("Unavailable");
+    if (error) {
+      console.warn("AI gateway rejected", op, error.code);
+      if (error.message === "Administrator required" || error.message === "Active account required" ||
+          error.message === "Invalid identity" || error.message === "Invalid control") {
+        throw new Error(error.message);
+      }
+      throw Error("AI database operation failed");
+    }
     return data;
   }
   try {
@@ -287,9 +294,12 @@ Deno.serve(async (req) => {
       default:
         return reply({}, 400);
     }
-  } catch {
-    return reply({
-      error: "AI access unavailable. Check account permissions and App Check.",
-    }, 403);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "";
+    if (["Administrator required","Active account required","Invalid identity","Invalid control",
+         "AI database operation failed","Expired turn"].includes(reason)) {
+      return reply({error: reason});
+    }
+    return reply({error: "AI service unavailable. Check activity before retrying."}, 503);
   }
 });

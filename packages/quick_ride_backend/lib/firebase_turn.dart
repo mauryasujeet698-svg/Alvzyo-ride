@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 /// Only the authenticated server can provide a turn. The server treats
 /// generated JSON as untrusted, validates scope, and owns all execution.
-Future<Map<String, dynamic>?> classifyTurn(Map<String, dynamic> turn) async {
+Future<Map<String, dynamic>?> classifyTurn(Map<String, dynamic> turn, {void Function(String)? onFailure}) async {
   final support = turn['topics'] != null;
   final instruction = support
       ? 'Classify this support question as JSON {topic:string,confident:boolean,human:boolean,urgent:boolean,summary:string}. '
@@ -33,9 +33,18 @@ Future<Map<String, dynamic>?> classifyTurn(Map<String, dynamic> turn) async {
       Content.text(jsonEncode([turn['history'],turn['context']])),
     ]).timeout(const Duration(seconds: 12));
     final text = response.text;
-    if (text == null || text.length > 1000) return null;
+    if (text == null || text.length > 1000) throw const FormatException();
     return jsonDecode(text) as Map<String, dynamic>;
   } catch (error) {
+    final detail = error.toString().toLowerCase();
+    onFailure?.call(detail.contains('app check') || detail.contains('appcheck') ||
+        detail.contains('integrity') || detail.contains('attestation')
+        ? 'Firebase could not verify this installation. Use a Play-distributed build with Play Integrity.'
+        : detail.contains('429') || detail.contains('quota')
+        ? 'Gemini quota reached. Try again later.'
+        : detail.contains('404') ? 'Gemini model unavailable for this project.'
+        : error is FormatException ? 'Gemini returned an unreadable response. Try a shorter question.'
+        : 'Gemini request failed. Check connectivity and Firebase AI Logic access.');
     debugPrint('Firebase AI unavailable (${error.runtimeType})');
     return null;
   }

@@ -72,6 +72,7 @@ def main() -> int:
     if application is None:
         raise SystemExit("Android application element not found")
     key = os.environ.get("ANDROID_MAPS_KEY_" + role.upper(), "").strip()
+    print(role, "map renderer:", "Google Maps SDK" if key else "OpenStreetMap")
     if key:
         if not re.fullmatch(r"AIza[A-Za-z0-9_-]{35}", key):
             raise SystemExit("Invalid Android Maps key format")

@@ -145,6 +145,10 @@ class _AiScreenState extends State<AiScreen> {
           ? response
           : await QuickRideBackend.ai({'action': 'panel'});
       if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
+      if (next['error'] != null) {
+        setState(()=>problem='Could not refresh settings. ${next["error"]}');
+        return;
+      }
       setState(() => panel = next);
       if (action == 'toggle' || action == 'branding') {
         final verified = response['saved'] == true && (action == 'toggle'
@@ -160,7 +164,7 @@ class _AiScreenState extends State<AiScreen> {
       if (mounted && generation == _generation)
         setState(
           () => problem =
-              'AI unavailable. Check Admin access and network. Verify any pending action in the audit history before retrying.',
+              'Could not complete the request. Tap to refresh the server settings and check activity before retrying.',
         );
     } finally {
       if (mounted && generation == _generation) setState(() => busy = false);
@@ -291,8 +295,10 @@ class _AiScreenState extends State<AiScreen> {
               if (panel['monitoringConfigured'] == false)
                 const Text('Scheduled reports require a separate server identity.'),
               if (panel['attested'] != true)
-                const Text(
-                  'This session has no verified App Check token. Test mode uses your authenticated account.',
+                Text(
+                  panel['deviceToken']==true
+                    ? 'The server could not verify the Firebase token. Check the registered application IDs.'
+                    : 'Play Integrity did not provide an App Check token. Install via Google Play testing and refresh. Settings remain available.',
                 ),
               const Divider(),
               ListTile(title:Text(panel['branding']?['name'] ?? 'Alvzyo AI'), subtitle:const Text('Edit identity and greetings'), trailing:const Icon(Icons.edit), onTap:busy?null:_identity),

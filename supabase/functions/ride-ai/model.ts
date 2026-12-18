@@ -13,7 +13,12 @@ export const configured = () =>
   Boolean(Deno.env.get("GEMINI_SERVICE_ACCOUNT_JSON") || (Deno.env.get("GCP_WIF_PRIVATE_JWK") && vertexIdentity()));
 export const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.1-flash-lite";
 export async function attest(token: string | null) {
-  const allowed = Deno.env.get("AI_APP_CHECK_IDS")?.split(",").map((s) =>
+  // Firebase app IDs are public identifiers. A configured allowlist takes precedence.
+  const allowed = (Deno.env.get("AI_APP_CHECK_IDS") ?? [
+    "1:178250171089:android:e62083ff902a4f37dd3bf0",
+    "1:178250171089:android:cdfce726b14193bddd3bf0",
+    "1:178250171089:android:d2166a4207911a3add3bf0",
+  ].join(",")).split(",").map((s) =>
     s.trim()
   ).filter(Boolean);
   if (!allowed?.length) return false;
