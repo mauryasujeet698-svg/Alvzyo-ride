@@ -140,8 +140,6 @@ def main() -> int:
 
     # FirebaseInitProvider runs before Dart on a cold notification launch.
     # Generate the same Android strings that google-services would emit.
-    import os
-    import re
     ids = {app: os.getenv("FIREBASE_APP_ID_" + app.upper(), "").strip()
            for app in app_labels}
     if any(ids.values()):
