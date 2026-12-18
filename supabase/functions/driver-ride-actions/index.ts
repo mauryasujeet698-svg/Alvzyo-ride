@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-mapbox-public",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 type Json = Record<string, unknown>;
@@ -438,24 +438,12 @@ Deno.serve(async (req: Request) => {
       let {data,error}=await start(null);
       if(!error && data?.serviceable===false){
         // No polygon matched. Only trust a provider lookup, never a typed pincode.
-        const key=Deno.env.get("MAPBOX_ACCESS_TOKEN") || req.headers.get("x-mapbox-public") || "";
         let pin:string|undefined;
-        if(/^pk\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(key) && key.length<512){
-          try {
-            const geocode=new URL("https://api.mapbox.com/search/geocode/v6/reverse");
-            geocode.search=new URLSearchParams({longitude:String(longitude),latitude:String(latitude),
-              country:"in",types:"postcode",access_token:key}).toString();
-            const result=await fetch(geocode,{signal:AbortSignal.timeout(5000)});
-            if(result.ok)pin=(await result.json())?.features?.[0]?.properties?.name;
-          }catch{ /* Legacy deployments can still use the existing geocoder. */ }
-        }
-        if(!isPincode(pin)){
-          try{
-            const geo=await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat="+latitude+"&lon="+longitude,
-              {headers:{"User-Agent":"AlvzyoRide/1.0"},signal:AbortSignal.timeout(6000)});
-            if(geo.ok) pin=(await geo.json())?.address?.postcode;
-          }catch{ return fail(503,"LOCATION_LOOKUP","Could not verify the current area. Please retry."); }
-        }
+        try {
+          const geo=await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat="+latitude+"&lon="+longitude,
+            {headers:{"User-Agent":"AlvzyoRide/1.0"},signal:AbortSignal.timeout(6000)});
+          if(geo.ok) pin=(await geo.json())?.address?.postcode;
+        }catch{ return fail(503,"LOCATION_LOOKUP","Could not verify the current area. Please retry."); }
         if(isPincode(pin))({data,error}=await start(pin));
       }
       if (error) return fail(409, "AVAILABILITY_UPDATE_FAILED", error.message);

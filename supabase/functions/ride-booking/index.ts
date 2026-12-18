@@ -22,7 +22,7 @@ function cachedRoute(url: URL) {
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-mapbox-public",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -505,19 +505,8 @@ Deno.serve(async (req: Request) => {
     routeUrl.searchParams.set("steps", "false");
     routeUrl.searchParams.set("alternatives", "false");
 
-    // Only public credentials, sent solely to the fixed Mapbox endpoint.
-    // Geometry and fare inputs are always fetched by the server.
-    const token=Deno.env.get("MAPBOX_ACCESS_TOKEN") || req.headers.get("x-mapbox-public") || "";
-    let routePayload=null;
-    let provider="osrm";
-    if (/^pk\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(token) && token.length<512) {
-      const directions=new URL("https://api.mapbox.com/directions/v5/mapbox/driving/"+coords);
-      directions.search=routeUrl.search;
-      directions.searchParams.set("access_token",token);
-      routePayload=await cachedRoute(directions);
-      if(routePayload?.code==="Ok") provider="mapbox";
-    }
-    if (!routePayload || routePayload.code!=="Ok") routePayload=await cachedRoute(routeUrl);
+    const routePayload = await cachedRoute(routeUrl);
+    const provider = "osrm";
     if (!routePayload) return error(502, "ROUTE_PROVIDER_ERROR", "The route service could not calculate this trip");
     const route = routePayload?.code === "Ok" ? routePayload?.routes?.[0] : null;
     if (!route || typeof route.distance !== "number" || typeof route.duration !== "number") {
