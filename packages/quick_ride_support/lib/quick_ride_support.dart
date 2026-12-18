@@ -251,7 +251,7 @@ class _SupportChatState extends State<_SupportChat> {
             ),
           const SizedBox(height: 16),
           const Text(
-            'Send your question for AI assistance when available. Unresolved cases go to the support team. Never include passwords, PINs or card numbers.',
+            'Ask a follow-up in the same conversation. Never include passwords, PINs or card numbers.',
           ),
           FilledButton(
             onPressed: () => widget.escalate(
@@ -261,7 +261,7 @@ class _SupportChatState extends State<_SupportChat> {
                   .map((entry) => 'Question: ${entry.$1}\nAlvzyo: ${entry.$2}')
                   .join('\n\n'),
             ),
-            child: const Text('Ask a question or request a person'),
+            child: const Text('Ask a question'),
           ),
         ],
       ),
@@ -735,6 +735,8 @@ class _ConversationState extends State<AlvzyoSupportRequest>
           }
         }
         final reopen = ['closed', 'resolved'].contains(ticket['status']);
+        final automated = ticket['status']=='resolved' && messages.isNotEmpty &&
+            messages.last['author_role']=='admin' && messages.last['body'].toString().startsWith('[AI] ');
         return RefreshIndicator(
           onRefresh: () async {
             setState(reload);
@@ -775,7 +777,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
                                 : 'Alvzyo Support')
                           : 'You',
                     ),
-                    subtitle: Text(message['body'].toString()),
+                    subtitle: Text(message['body'].toString().replaceFirst(RegExp(r'^\[AI\] [^·]+ · '),'')),
                   ),
                 ),
               TextField(
@@ -785,22 +787,15 @@ class _ConversationState extends State<AlvzyoSupportRequest>
                 maxLines: 5,
                 minLines: 2,
                 decoration: InputDecoration(
-                  labelText: reopen
+                  labelText: reopen && !automated
                       ? 'Why should this request be reopened?'
                       : 'Reply',
                 ),
               ),
               if (_error != null) Text(_error!),
-              if (ticket['status'] == 'resolved' &&
-                  messages.length == 1 &&
-                  messages.first['body'].toString().startsWith('[AI] '))
-                OutlinedButton(
-                  onPressed: _busy ? null : () => _send(true, followUp: true),
-                  child: const Text('Ask a follow-up question'),
-                ),
               FilledButton(
-                onPressed: _busy ? null : () => _send(reopen),
-                child: Text(reopen ? 'Reopen with a person' : 'Send reply'),
+                onPressed: _busy ? null : () => _send(reopen,followUp:automated),
+                child: Text(automated ? 'Ask a follow-up question' : reopen ? 'Reopen request' : 'Send reply'),
               ),
             ],
           ),

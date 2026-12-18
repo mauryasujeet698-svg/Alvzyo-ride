@@ -1026,3 +1026,39 @@ class NetworkRecovery {
     _listener.dispose();
   }
 }
+
+/// Keep distant destinations available, but distinguish them from local results.
+/// Only the user's explicit tap sends the search phrase to Google Maps.
+class NearbySearchHelp extends StatelessWidget {
+  const NearbySearchHelp({super.key, required this.query, required this.results, this.origin});
+  final String query;
+  final List<QuickRideSearchResult> results;
+  final LatLng? origin;
+
+  static Uri searchUri(String query) => Uri.https('www.google.com', '/maps/search/', {
+    'api':'1', 'query':query.trim(),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final point=QuickRideMaps.devicePoint ?? origin;
+    if(query.trim().length<2 || (results.isNotEmpty &&
+        (point==null || results.any((r)=>const Distance()(point,r.point)<=25000)))) {
+      return const SizedBox.shrink();
+    }
+    return ListTile(
+      dense:true,
+      leading:const Icon(Icons.travel_explore),
+      title:Text(results.isEmpty ? 'No matches. Try a village or landmark.' :
+        'No matches within 25 km. Showing farther places.'),
+      subtitle:const Text('Search in Google Maps ↗'),
+      onTap:() async {
+        try {
+          if(await launchUrl(searchUri(query),mode:LaunchMode.externalApplication)) return;
+        } catch (_) { /* Show a visible retry option below. */ }
+        if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content:Text('Could not open Google Maps. Try a nearby landmark.')));
+      },
+    );
+  }
+}

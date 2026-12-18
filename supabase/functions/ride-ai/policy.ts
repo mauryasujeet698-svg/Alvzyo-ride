@@ -129,7 +129,7 @@ export const answers: Record<string, string> = {
   gps:
     "Turn on device location and allow precise location in Android app permissions. Move to an open area and tap the location button.",
   notifications:
-    "Allow notifications in Android app settings, then reopen Alvzyo.",
+    "Open Android Settings → Apps → Alvzyo → Notifications. Allow notifications and turn on the relevant alert channels. Reopen the app. If alerts are still missing, tell me which ones.",
   updates:
     "Open Profile → App Updates to check the installed version and available update options.",
 };
@@ -158,4 +158,73 @@ export function decide(input: Input, model: Input) {
         : "See the original request.") +
       " No account or fare changes were made.",
   };
+}
+
+// Only explicit owner requests count. A repeated word in one message is one turn.
+export function wantsPerson(text: string) {
+  const q = text.split(/Alvzyo:/i)[0].trim();
+  if (/\b(admin|agent|operator)\b/i.test(q) && !/\b(human|connect|need|want|please|speak|talk|transfer|chat|call)\b|^(admin|agent|operator)[!. ]*$/i.test(q)) return false;
+  return !/\b(no|not|don't|do not|without)\b.{0,20}\b(human|agent|person|admin)\b/i.test(q) &&
+    /(?:\b(?:human|agent|operator|admin|real person|support person|representative)\b|इंसान|एजेंट|अधिकारी)/i.test(q);
+}
+
+export function supportReply(info: Input, model: Input) {
+  const text = String(info.question);
+  const answer = (value: string) => ({resolved:true, urgent:false, answer:value});
+  const reason = escalation(String(info.category), text);
+  if (reason.startsWith("Safety") && (info.category==="safety" ||
+      /emergency|danger|threat|accident|unsafe|assault|harass|injur|दुर्घटना|खतरा|आपात/i.test(text))) {
+    return {resolved:false,urgent:true,answer:"If you are in immediate danger, call 112 in India. Your safety report has been flagged as urgent."};
+  }
+  if (wantsPerson(text)) {
+    if (Array.isArray(info.ownerHistory) && info.ownerHistory.some(x=>typeof x==="string" && wantsPerson(x))) {
+      return {resolved:false,urgent:false,answer:"Your conversation is now with the support team. You can add more details here."};
+    }
+    return answer("I can help here. To connect with the support team, send “human” once more in this conversation.");
+  }
+  if (reason==="Account or financial review") return answer("Check the ride receipt and payment status in My Rides. Which amount or account detail looks wrong? Never send a PIN, OTP or card number.");
+  if (info.attachment) return answer("I can’t inspect the screenshot. What message do you see, and which screen is it on?");
+  const driver=info.role==="driver";
+  const topics: [RegExp,string][] = [
+    [/notification|alert|push message|नोटिफिकेशन/i,"notifications"],
+    [/gps|location|permission|लोकेशन/i,"gps"],
+    ...(driver ? [
+      [/offer|ride request|no rides/i,"offers"],
+      [/document|licen[cs]e/i,"documents"],
+      [/vehicle|category/i,"vehicle"],
+      [/phone|mobile/i,"contact"],
+      [/start|pin/i,"start"],
+    ] as [RegExp,string][] : [
+      [/pickup pin|\bpin\b/i,"pin"],
+      [/track|where.*driver|where.*ride/i,"tracking"],
+    ] as [RegExp,string][]),
+    [/^(?:(?:hi|hello|hey|namaste|नमस्ते)[!. ]*)+$/i,"greeting"],
+  ];
+  if (/still|already|didn.t work|not working yet/i.test(text) && /notification/i.test(text+" "+info.previous)) {
+    return answer("Open Android Settings → Apps → Alvzyo → Battery and allow background use. Check Do Not Disturb and the individual notification channels. Which alerts are missing?");
+  }
+  const topic=topics.find(([pattern])=>pattern.test(text))?.[1];
+  if(topic) return answer(answers[topic]);
+  const approved=decide(info,model);
+  if(approved.resolved) return answer(approved.answer);
+  if (/fare|price|cost/i.test(text)) return answer("Choose pickup, destination and vehicle to see an estimate. For a completed ride, open its receipt in My Rides. Which fare are you checking?");
+  return answer(driver ? "Which step is affected — going online, receiving offers, starting a trip or updating documents? What do you see on screen?" :
+    "Are you booking, waiting for a driver or checking a completed trip? Tell me which screen you’re on and what happened.");
+}
+
+// Local read-only fallback. Never infer or propose a write when the model fails.
+export function adminRead(request:string) {
+  const q=request.trim().toLowerCase();
+  if (/^(hi|hello|hey|help|namaste|नमस्ते)[!. ]*$/.test(q)) return {name:"conversation",args:{answer:"Hello! I can check fares, service pincodes, ride counts and AI activity. For a fare, include the vehicle and six-digit pincode."}};
+  if (/\b(set|update|edit|delete|add|change|enable|disable|increase|reduce|send)\b/.test(q)) return null;
+  const pins=q.match(/\b[1-9]\d{5}\b/g) ?? [];
+  const vehicles=q.match(/\b(auto|bike|car|cab|suv|sedan|mini)\b/g) ?? [];
+  if (/fare|price|rate|किराया/.test(q)) {
+    if(pins.length===1 && vehicles.length===1) return {name:"get_fares",args:{pincode:pins[0],vehicle:vehicles[0]}};
+    return {name:"conversation",args:{answer:"Please include one vehicle category and one six-digit pincode, for example Auto fare in 230502."}};
+  }
+  if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
+  if(/ai activity|audit history/.test(q)) return {name:"get_ai_activity",args:{}};
+  if(/ride summary|how many rides/.test(q)) return {name:"get_ride_summary",args:{}};
+  return null;
 }

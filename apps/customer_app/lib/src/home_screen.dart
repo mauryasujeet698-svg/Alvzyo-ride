@@ -576,8 +576,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 8),
               const LinearProgressIndicator(minHeight: 2),
             ],
-            if (!_searching && _searchController.text.trim().length>=2 && _suggestions.isEmpty && _error==null)
-              const ListTile(title: Text('No matches. Try a nearby landmark, village or longer name.')),
+            if (!_searching && _error==null)
+              NearbySearchHelp(query:_searchController.text,results:_suggestions,origin:_currentPosition),
             if (_suggestions.isNotEmpty)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),

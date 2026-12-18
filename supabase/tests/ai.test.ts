@@ -1,4 +1,4 @@
-import { answers, decide, validate } from "../functions/ride-ai/policy.ts";
+import { adminRead, supportReply, answers, decide, validate } from "../functions/ride-ai/policy.ts";
 function check(value: unknown) {
   if (!value) throw Error("Unexpected policy result");
 }
@@ -112,4 +112,22 @@ Deno.test("Analytics requests preserve a bounded reporting period", () => {
     check(params.period === "today" && Object.keys(params).length === 1);
     check(validate("Show results", tool, {}).period === "24h");
   }
+});
+
+Deno.test("Owner requests are counted across turns, not words or model output",()=>{
+  for (const role of ["driver","customer"]) {
+    const info={role,category:"ride",question:"human human",length:12};
+    check(supportReply(info,{human:true}).resolved);
+    check(supportReply({...info,ownerHistory:["hello"]},{}).resolved);
+    check(!supportReply({...info,ownerHistory:["please connect me to a human"]},{}).resolved);
+    check(supportReply({...info,question:"hi Question: Why are notifications missing?"},{}).answer===answers.notifications);
+    check(supportReply({...info,question:"hi hi"},{}).answer===answers.greeting);
+    check(supportReply({...info,question:"unfamiliar issue"},{}).resolved);
+    check(supportReply({...info,question:"accident"},{}).urgent);
+  }
+});
+Deno.test("Admin read fallback never changes a fare",()=>{
+  check(adminRead("hi")?.name==="conversation");
+  check(adminRead("Auto fare in 230502")?.name==="get_fares");
+  check(!adminRead("Set Auto fare in 230502 to 9"));
 });
