@@ -6,12 +6,14 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Check secret availability
         env:
           GOOGLE_MAPS_DEMO_KEY: ${{ secrets.GOOGLE_MAPS_DEMO_KEY }}
+          CHECK_NEARBY: 'true'
         run: |
           if [ -n "$GOOGLE_MAPS_DEMO_KEY" ]; then
-            echo 'Google Maps demo secret is available'
+            python3 scripts/probe_google_demo.py
           else
             echo 'Google Maps demo secret is not available'
           fi

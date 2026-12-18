@@ -28,3 +28,9 @@ except urllib.error.HTTPError as e:
     except Exception: reason='HTTP_ERROR'
     print('tiles session',e.code,reason)
 except Exception as e: print('tiles session',type(e).__name__)
+if os.getenv('CHECK_NEARBY')=='true':
+    for term in ['v mart','vmart','V-Mart','Gadwara','hospital','railway station','bus station']:
+        call('places','https://places.googleapis.com/v1/places:searchText',
+            {'textQuery':term,'regionCode':'IN','maxResultCount':3,
+             'locationBias':{'circle':{'center':{'latitude':25.88,'longitude':81.92},'radius':20000}}},
+            'places.displayName,places.formattedAddress,places.location,places.id,places.attributions')
