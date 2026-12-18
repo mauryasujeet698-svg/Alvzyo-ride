@@ -264,6 +264,14 @@ class QuickRideMaps {
     required String query, LatLng? proximity, String language = defaultLanguage,
     required PlaceSearch session,
   }) async {
+    final pin = RegExp(r'^([+-]?\d{1,2}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)$').firstMatch(query.trim());
+    if (pin != null) {
+      final lat = double.parse(pin[1]!);
+      final lng = double.parse(pin[2]!);
+      if (lat.abs()>90 || lng.abs()>180) return const [];
+      return [QuickRideSearchResult(name:'Dropped pin',address:'$lat, $lng',
+        point:LatLng(lat,lng),placeId:'pin:$lat,$lng',resultType:'pin')];
+    }
     final q = normalizeQuery(query);
     if(q.isEmpty) return const [];
 
@@ -332,7 +340,8 @@ class QuickRideMaps {
             placeScore(q,r,0)<4);
         if (!close || variant!=q && q.contains(' ')) {
           try {
-            final nearby=await fetch(variant,local:true);
+            final nearby=await fetch(q,local:true);
+            if(variant!=q) nearby.addAll(await fetch(variant,local:true));
             if (nearby.isEmpty && matches.isEmpty && variant!=q && q.length>=5) {
               nearby.addAll(await fetch(q.substring(0,q.length-1),local:true));
             }
@@ -1042,16 +1051,15 @@ class NearbySearchHelp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final point=QuickRideMaps.devicePoint ?? origin;
-    if(query.trim().length<2 || (results.isNotEmpty &&
-        (point==null || results.any((r)=>const Distance()(point,r.point)<=25000)))) {
-      return const SizedBox.shrink();
-    }
+    if(query.trim().length<2 || results.firstOrNull?.resultType=='pin') return const SizedBox.shrink();
+    final far=point!=null && results.isNotEmpty &&
+        results.every((r)=>const Distance()(point,r.point)>25000);
     return ListTile(
       dense:true,
       leading:const Icon(Icons.travel_explore),
-      title:Text(results.isEmpty ? 'No matches. Try a village or landmark.' :
-        'No matches within 25 km. Showing farther places.'),
-      subtitle:const Text('Search in Google Maps ↗'),
+      title:const Text('Search in Google Maps ↗'),
+      subtitle:Text(far ? 'No matches within 25 km. Paste coordinates here.' :
+          'You can paste latitude, longitude here.'),
       onTap:() async {
         try {
           if(await launchUrl(searchUri(query),mode:LaunchMode.externalApplication)) return;

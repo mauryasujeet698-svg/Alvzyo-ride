@@ -131,3 +131,9 @@ Deno.test("Admin read fallback never changes a fare",()=>{
   check(adminRead("Auto fare in 230502")?.name==="get_fares");
   check(!adminRead("Set Auto fare in 230502 to 9"));
 });
+Deno.test("Admin screenshot and follow-up refund",()=>{
+ const q="check total rides today";
+ check(adminRead(q)?.name==="get_ride_summary");
+ check(validate(q,"get_ride_summary",{}).period==="today");
+ check(supportReply({question:"right now",previous:"give me refund",category:"other"},{}).answer.includes("cancelled"));
+});

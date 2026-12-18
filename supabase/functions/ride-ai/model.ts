@@ -141,3 +141,25 @@ export async function generate(
   }
   return declarations ? parts[0].functionCall : JSON.parse(parts[0].text);
 }
+
+// Interactive Gemini Developer API only. Never use this key for scheduled jobs.
+export const interactive = () => Boolean(Deno.env.get("GEMINI_API_KEY")?.trim());
+export async function gemini(instruction:string, input:unknown) {
+  const apiKey=Deno.env.get("GEMINI_API_KEY")?.trim();
+  if(!apiKey) throw Error("Gemini key missing");
+  const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+    method:"POST",signal:AbortSignal.timeout(15000),
+    headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
+    body:JSON.stringify({
+      systemInstruction:{parts:[{text:instruction}]},
+      contents:[{role:"user",parts:[{text:JSON.stringify(input).slice(0,4500)}]}],
+      generationConfig:{responseMimeType:"application/json",maxOutputTokens:1024,temperature:0.2}
+    })
+  });
+  if(!response.ok) throw Error("Gemini HTTP "+response.status);
+  const parts=(await response.json()).candidates?.[0]?.content?.parts;
+  const value=JSON.parse(parts?.filter((p:{thought?:boolean})=>!p.thought)
+    .map((p:{text:string})=>p.text).join("") || "null");
+  if(!value || typeof value!=="object" || Array.isArray(value)) throw Error("Gemini output unavailable");
+  return value;
+}

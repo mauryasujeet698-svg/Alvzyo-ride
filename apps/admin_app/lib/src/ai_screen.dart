@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
 import 'dart:async';
-import 'operations_summary.dart';
+
 
 const capabilities = {
   'support_actions':'Support replies',
@@ -127,15 +127,7 @@ class _AiScreenState extends State<AiScreen> {
           ));
         } else {
           final result = response['result'];
-          Object display = result ?? 'No results';
-          if (response['summarize'] == true && result is Map) {
-            final explanation = await explainOperations(result);
-            if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
-            display = {
-              'Gemini summary': explanation ?? 'Summary unavailable. See the counts below.',
-              'Ride counts': result,
-            };
-          }
+          final Object display = result ?? 'No results';
           history.insert(0, (params['request'], display));
         }
         if (history.length > 10) history.removeLast();
@@ -289,7 +281,7 @@ class _AiScreenState extends State<AiScreen> {
             if (panel.isNotEmpty) ...[
               Text(
                 panel['configured'] == true
-                    ? 'Firebase AI Logic · gemini-3.1-flash-lite'
+                    ? (panel['serverGemini']==true ? 'Gemini · ${panel['model']} (server)' : 'Firebase AI Logic · gemini-3.1-flash-lite')
                     : 'Gemini identity missing. Manual operations remain available.',
               ),
               if (panel['monitoringConfigured'] == false)

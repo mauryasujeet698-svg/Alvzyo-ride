@@ -72,6 +72,11 @@ class QuickRideBackend {
 
     final payload = Map<String,dynamic>.of(request);
     final history = payload.remove('history');
+    if (history is List && history.isNotEmpty) {
+      final questions = history.whereType<List>().where((row)=>row.isNotEmpty)
+          .map((row)=>row.first.toString()).join(' / ');
+      payload['context']=String.fromCharCodes(questions.runes.take(700));
+    }
     final first = await send(payload);
     if (request['action']=='panel') first['deviceToken'] = token?.isNotEmpty == true;
     if (first['turn'] == null) return first;

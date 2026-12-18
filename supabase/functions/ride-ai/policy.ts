@@ -182,6 +182,10 @@ export function supportReply(info: Input, model: Input) {
     }
     return answer("I can help here. To connect with the support team, send “human” once more in this conversation.");
   }
+  if (/refund|रिफंड/i.test(text+" "+String(info.previous??""))) {
+    if(info.previous) return answer("I understand you need the refund quickly. I can’t issue it here. Was the ride cancelled after payment, were you charged twice, or is a refund still pending?");
+    return answer("I can help you check the charge. Open My Rides and select the trip. Was it cancelled, or did the amount differ from your receipt? Don’t share a PIN or card details.");
+  }
   if (reason==="Account or financial review") return answer("Check the ride receipt and payment status in My Rides. Which amount or account detail looks wrong? Never send a PIN, OTP or card number.");
   if (info.attachment) return answer("I can’t inspect the screenshot. What message do you see, and which screen is it on?");
   const driver=info.role==="driver";
@@ -225,6 +229,9 @@ export function adminRead(request:string) {
   }
   if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
   if(/ai activity|audit history/.test(q)) return {name:"get_ai_activity",args:{}};
-  if(/ride summary|how many rides/.test(q)) return {name:"get_ride_summary",args:{}};
+  if(/yesterday|last week|this month/.test(q)) return null;
+  if(/online drivers|driver availability/.test(q)) return {name:"get_driver_availability",args:{}};
+  if(/support cases|support tickets/.test(q)) return {name:"get_support_cases",args:{}};
+  if(/ride summary|how many (rides|trips|bookings)|(?:rides?|trips?|bookings?) (?:count|today|summary)|(?:total|count|number of) (?:completed |cancelled |failed )?(?:rides?|trips?|bookings?)|आज.*राइड/.test(q)) return {name:"get_ride_summary",args:{}};
   return null;
 }

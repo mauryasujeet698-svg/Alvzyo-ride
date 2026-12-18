@@ -115,27 +115,7 @@ class AlvzyoSupportCentre extends StatelessWidget {
       ),
     );
     if (id == null || !context.mounted) return;
-    final track = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Thank you for reaching out!'),
-        content: const Text(
-          "Your experience matters to us. Your support request has been successfully submitted. We're here to help, and you can follow the progress of your request anytime from My Support Requests.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Done'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Track my request'),
-          ),
-        ],
-      ),
-    );
-    if (track == true && context.mounted)
-      await _open<void>(context, AlvzyoSupportRequest(id: id));
+    await _open<void>(context, AlvzyoSupportRequest(id:id,startTurn:true));
   }
 
   @override
@@ -144,7 +124,7 @@ class AlvzyoSupportCentre extends StatelessWidget {
       (
         Icons.chat_outlined,
         'Chat with Alvzyo',
-        () => _open<void>(context, _SupportChat(role: role, escalate: _raise)),
+        () => _raise(context),
       ),
       for (final entry in _topics.entries)
         (
@@ -286,7 +266,7 @@ class _RequestForm extends StatefulWidget {
 }
 
 class _RequestFormState extends State<_RequestForm> {
-  final _subject = TextEditingController();
+
   final _id = const Uuid().v4();
   late final _description = TextEditingController(text: widget.description);
   late final _rides = _loadRides();
@@ -329,11 +309,11 @@ class _RequestFormState extends State<_RequestForm> {
 
   Future<void> _submit() async {
     final user = QuickRideAuth.currentUser;
-    final subject = _subject.text.trim();
     final description = _description.text.trim();
+    final subject = String.fromCharCodes(description.runes.take(100)).replaceAll(RegExp(r'\s+'),' ');
     if (_busy || user == null) return;
     if (subject.length < 2 || description.length < 2) {
-      setState(() => _error = 'Enter a subject and describe the issue.');
+      setState(() => _error = 'Write a message to begin.');
       return;
     }
     setState(() {
@@ -376,13 +356,6 @@ class _RequestFormState extends State<_RequestForm> {
             .select('id')
             .single();
       }
-      // The durable, owner-scoped ticket always exists before AI is attempted.
-      unawaited(
-        QuickRideBackend.ai({
-          'action': 'support',
-          'ticket': _id,
-        }).then<void>((_) {}).catchError((Object _) {}),
-      );
       if (mounted) Navigator.pop(context, _id);
     } catch (_) {
       if (mounted)
@@ -397,14 +370,14 @@ class _RequestFormState extends State<_RequestForm> {
 
   @override
   void dispose() {
-    _subject.dispose();
+
     _description.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Raise a concern')),
+    appBar: AppBar(title: const Text('Chat with Alvzyo')),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -454,18 +427,12 @@ class _RequestFormState extends State<_RequestForm> {
           },
         ),
         TextField(
-          controller: _subject,
-          enabled: !_busy,
-          maxLength: 160,
-          decoration: const InputDecoration(labelText: 'Subject'),
-        ),
-        TextField(
           controller: _description,
           enabled: !_busy,
           minLines: 4,
           maxLines: 8,
           maxLength: 4000,
-          decoration: const InputDecoration(labelText: 'Describe the issue'),
+          decoration: const InputDecoration(labelText: 'Message'),
         ),
         OutlinedButton.icon(
           onPressed: _busy ? null : _attach,
@@ -475,7 +442,7 @@ class _RequestFormState extends State<_RequestForm> {
         if (_error != null) Text(_error!),
         FilledButton(
           onPressed: _busy ? null : _submit,
-          child: Text(_busy ? 'Submitting…' : 'Submit request'),
+          child: Text(_busy ? 'Sending…' : 'Send'),
         ),
       ],
     ),
@@ -610,7 +577,8 @@ class _RequestsState extends State<_Requests> with _LiveSupport<_Requests> {
 }
 
 class AlvzyoSupportRequest extends StatefulWidget {
-  const AlvzyoSupportRequest({super.key, required this.id});
+  const AlvzyoSupportRequest({super.key, required this.id,this.startTurn=false});
+  final bool startTurn;
   final String id;
   @override
   State<AlvzyoSupportRequest> createState() => _ConversationState();
@@ -648,46 +616,81 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     return (ticket, messages);
   }
 
-  Future<void> _send(bool reopen, {bool followUp = false}) async {
-    final reply = _reply.text.trim();
-    if (_busy || reply.length < 2) {
-      setState(() => _error = 'Write a short message before sending.');
-      return;
-    }
-    setState(() {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startTurn) {
       _busy = true;
-      _error = null;
-    });
+      unawaited(_answer(null));
+    }
+  }
+
+  Future<void> _answer(String? message) async {
+    String? notice;
     try {
-      await _db().rpc(
-        'reply_to_support_ticket',
-        params: {
-          'p_ticket_id': widget.id,
-          'p_message_id': _messageId,
-          'p_body': reply,
-          'p_reopen': reopen,
-        },
-      );
-      if (followUp) {
-        unawaited(
-          QuickRideBackend.ai({
-            'action': 'support',
-            'ticket': widget.id,
-            'message': _messageId,
-          }).then<void>((_) {}).catchError((Object _) {}),
-        );
-      }
-      _messageId = const Uuid().v4();
-      if (mounted) {
-        _reply.clear();
-        setState(() => _data = _load());
+      final response = await QuickRideBackend.ai({
+        'action':'support','ticket':widget.id,
+        if(message!=null) 'message':message,
+      });
+      if(response['saved']!=true) {
+        notice = 'Message saved. Automated support is unavailable. Your request remains in support.';
       }
     } catch (_) {
-      if (mounted)
-        setState(() => _error = 'Could not send your reply. Please try again.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      notice = 'Message saved. Could not load an automated reply. Pull down to refresh.';
     }
+    if (!mounted) return;
+    final latest = _load();
+    setState(()=>_data=latest);
+    try { await latest; } catch (_) { notice='Message saved. Refresh to check for replies.'; }
+    if (mounted) setState(() { _busy=false; _error=notice; });
+  }
+
+  Future<void> _send(bool reopen, {bool followUp = false}) async {
+    if (_busy) return;
+    final reply = _reply.text.trim();
+    if (reply.length<2) {
+      setState(()=>_error='Write a short message before sending.');
+      return;
+    }
+    setState(() { _busy=true; _error=null; });
+    final id=_messageId;
+    try {
+      await _db().rpc('reply_to_support_ticket',params:{
+        'p_ticket_id':widget.id,'p_message_id':id,'p_body':reply,'p_reopen':reopen,
+      });
+    } catch (_) {
+      if(mounted) setState(() { _busy=false; _error='Could not send. Check your connection and try again.'; });
+      return;
+    }
+    _messageId=const Uuid().v4();
+    if(mounted) {
+      _reply.clear();
+      setState(()=>_data=_load());
+    }
+    if(followUp) {
+      await _answer(id);
+    } else if(mounted) {
+      setState(()=>_busy=false);
+    }
+  }
+
+  Widget _bubble(String body, bool mine) {
+    final ai=!mine && body.startsWith('[AI] ');
+    final colors=Theme.of(context).colorScheme;
+    return Align(
+      alignment:mine ? Alignment.centerRight : Alignment.centerLeft,
+      child:Container(
+        constraints:BoxConstraints(maxWidth:MediaQuery.sizeOf(context).width*.79),
+        margin:const EdgeInsets.symmetric(vertical:6),
+        padding:const EdgeInsets.symmetric(horizontal:15,vertical:12),
+        decoration:BoxDecoration(color:mine ? colors.primaryContainer : colors.surfaceContainerHigh,
+          borderRadius:BorderRadius.circular(18)),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+          if(!mine) Text(ai?'Alvzyo AI':'Alvzyo Support',style:Theme.of(context).textTheme.labelMedium),
+          SelectableText(ai?body.replaceFirst(RegExp(r'^\[AI\] [^·]+ · '),''):body),
+        ]),
+      ),
+    );
   }
 
   Future<void> _viewAttachment(String path) async {
@@ -711,7 +714,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Support request')),
+    appBar: AppBar(title: const Text('Chat with Alvzyo')),
     body: FutureBuilder(
       future: _data,
       builder: (context, snapshot) {
@@ -735,71 +738,43 @@ class _ConversationState extends State<AlvzyoSupportRequest>
           }
         }
         final reopen = ['closed', 'resolved'].contains(ticket['status']);
-        final automated = ticket['status']=='resolved' && messages.isNotEmpty &&
-            messages.last['author_role']=='admin' && messages.last['body'].toString().startsWith('[AI] ');
-        return RefreshIndicator(
+        final automated = (ticket['status']=='resolved' || ticket['status']=='in_progress') &&
+            messages.any((m)=>m['author_role']=='admin') &&
+            messages.where((m)=>m['author_role']=='admin').every((m)=>m['body'].toString().startsWith('[AI] '));
+        return SafeArea(child:Column(children:[
+          Expanded(child:RefreshIndicator(
           onRefresh: () async {
             setState(reload);
-            try {
-              await _data;
-            } catch (_) {
-              /* Shown below. */
-            }
+            try { await _data; } catch (_) {}
           },
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             controller: _scroll,
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                ticket['subject'].toString(),
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              Text(supportStatus(ticket['status'])),
-              Card(
-                child: ListTile(
-                  title: const Text('Your request'),
-                  subtitle: Text(ticket['description'].toString()),
-                ),
-              ),
+              _bubble(ticket['description'].toString(),true),
               if (ticket['attachment_path'] case final String path)
                 TextButton(
                   onPressed: () => _viewAttachment(path),
                   child: const Text('View screenshot'),
                 ),
-              for (final message in messages)
-                Card(
-                  child: ListTile(
-                    title: Text(
-                      message['author_role'] == 'admin'
-                          ? (message['body'].toString().startsWith('[AI] ')
-                                ? 'Alvzyo AI'
-                                : 'Alvzyo Support')
-                          : 'You',
-                    ),
-                    subtitle: Text(message['body'].toString().replaceFirst(RegExp(r'^\[AI\] [^·]+ · '),'')),
-                  ),
-                ),
-              TextField(
-                controller: _reply,
-                enabled: !_busy,
-                maxLength: 4000,
-                maxLines: 5,
-                minLines: 2,
-                decoration: InputDecoration(
-                  labelText: reopen && !automated
-                      ? 'Why should this request be reopened?'
-                      : 'Reply',
-                ),
-              ),
-              if (_error != null) Text(_error!),
-              FilledButton(
-                onPressed: _busy ? null : () => _send(reopen,followUp:automated),
-                child: Text(automated ? 'Ask a follow-up question' : reopen ? 'Reopen request' : 'Send reply'),
-              ),
+              for(final message in messages)
+                _bubble(message['body'].toString(), message['author_role']=='owner'),
+              if(_busy) const LinearProgressIndicator(),
+              if(!_busy && !automated) Center(child:Text(supportStatus(ticket['status']))),
             ],
-          ),
-        );
+          ))),
+          if(_error!=null) Padding(padding:const EdgeInsets.all(8),child:Text(_error!)),
+          Padding(padding:const EdgeInsets.all(12),child:Row(children:[
+            Expanded(child:TextField(
+              controller:_reply,enabled:!_busy,maxLength:4000,maxLines:4,minLines:1,
+              decoration:InputDecoration(counterText:'',border:const OutlineInputBorder(),
+                hintText:_busy?'Waiting for reply…':'Message'),
+            )),
+            IconButton.filled(tooltip:'Send reply',icon:const Icon(Icons.send),
+              onPressed:_busy?null:()=>_send(reopen,followUp:automated)),
+          ])),
+        ]));
       },
     ),
   );
