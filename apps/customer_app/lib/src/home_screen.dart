@@ -576,7 +576,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 8),
               const LinearProgressIndicator(minHeight: 2),
             ],
-            NearbySearchHelp(query:_searchController.text,results:_suggestions,origin:_currentPosition),
+            NearbySearchHelp(onSelected:_chooseSuggestion,query:_searchController.text,results:_suggestions,origin:_currentPosition),
             if (_suggestions.isNotEmpty)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),

@@ -33,6 +33,7 @@ class QuickRideMaps {
   static DateTime _nextNominatimAt = DateTime.fromMillisecondsSinceEpoch(0);
   static bool get isConfigured => true;
   static void configure() {}
+  static Future<List> Function(String,LatLng)? googlePlaces;
   static Widget Function(BuildContext context, QuickRideMapView view)?
   mapWidgetOverride;
 
@@ -1039,7 +1040,8 @@ class NetworkRecovery {
 /// Keep distant destinations available, but distinguish them from local results.
 /// Only the user's explicit tap sends the search phrase to Google Maps.
 class NearbySearchHelp extends StatelessWidget {
-  const NearbySearchHelp({super.key, required this.query, required this.results, this.origin});
+  const NearbySearchHelp({super.key, required this.query, required this.results, this.origin,this.onSelected});
+  final ValueChanged<QuickRideSearchResult>? onSelected;
   final String query;
   final List<QuickRideSearchResult> results;
   final LatLng? origin;
@@ -1047,6 +1049,63 @@ class NearbySearchHelp extends StatelessWidget {
   static Uri searchUri(String query) => Uri.https('www.google.com', '/maps/search/', {
     'api':'1', 'query':query.trim(),
   });
+
+  Future<void> _open(BuildContext context,Uri uri) async {
+    try {
+      if(await launchUrl(uri,mode:LaunchMode.externalApplication)) return;
+    } catch (_) { /* Show a visible retry option below. */ }
+    if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content:Text('Could not open Google Maps. Try a nearby landmark.')));
+  }
+
+  Future<void> _search(BuildContext context,LatLng? point) async {
+    final lookup=QuickRideMaps.googlePlaces;
+    if(point==null || lookup==null) return _open(context,searchUri(query));
+    final future=lookup(query.trim(),point);
+    final selected=await Navigator.of(context).push<QuickRideSearchResult>(
+      MaterialPageRoute(builder:(page)=>Scaffold(
+        appBar:AppBar(title:const Text('Google Maps')),
+        body:SafeArea(child:FutureBuilder<List>(
+          future:future,
+          builder:(context,snapshot){
+            if(snapshot.connectionState!=ConnectionState.done) {
+              return const Center(child:CircularProgressIndicator());
+            }
+            final found=<({QuickRideSearchResult place,String attribution})>[];
+            for(final row in snapshot.data??const []){
+              final location=row['location'];
+              if(location?['latitude'] is! num || location?['longitude'] is! num) continue;
+              found.add((place:QuickRideSearchResult(
+                name:row['displayName']?['text']??query,address:row['formattedAddress']??'',
+                placeId:row['id'],resultType:'google',
+                point:LatLng((location['latitude'] as num).toDouble(),(location['longitude'] as num).toDouble())),
+                attribution:[for(final a in row['attributions']??const []) a['provider']??''].join(' ')));
+            }
+            const distance=Distance();
+            found.sort((a,b)=>distance(point,a.place.point).compareTo(distance(point,b.place.point)));
+            const nativeMap=bool.fromEnvironment('USE_GOOGLE_MAPS');
+            return ListView(padding:const EdgeInsets.all(12),children:[
+              ListTile(title:Text(query),subtitle:Text(found.isEmpty ?
+                (snapshot.hasError?'Search unavailable. Try Google Maps directly.':'No matches found.') :
+                nativeMap?'Select a place':'Open a result in Google Maps. To use a pin, copy its coordinates and paste them into destination search.')),
+              for(final item in found) ListTile(
+                leading:Icon(nativeMap?Icons.place:Icons.open_in_new),
+                title:Text(item.place.name),
+                subtitle:Text([item.place.description(point),if(item.attribution.isNotEmpty)item.attribution].join('\n')),
+                onTap:(){
+                  if(nativeMap) {
+                    Navigator.of(page).pop(item.place);
+                  } else {
+                    unawaited(_open(context,Uri.https('www.google.com','/maps/search/',{
+                      'api':'1','query':item.place.name,'query_place_id':item.place.placeId,
+                    })));
+                  }
+                }),
+              TextButton(onPressed:()=>_open(context,searchUri(query)),child:const Text('Open Google Maps ↗')),
+            ]);
+          })))));
+    if(selected!=null && context.mounted) onSelected?.call(selected);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1060,13 +1119,7 @@ class NearbySearchHelp extends StatelessWidget {
       title:const Text('Search in Google Maps ↗'),
       subtitle:Text(far ? 'No matches within 25 km. Paste coordinates here.' :
           'You can paste latitude, longitude here.'),
-      onTap:() async {
-        try {
-          if(await launchUrl(searchUri(query),mode:LaunchMode.externalApplication)) return;
-        } catch (_) { /* Show a visible retry option below. */ }
-        if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content:Text('Could not open Google Maps. Try a nearby landmark.')));
-      },
+      onTap:()=>_search(context,point),
     );
   }
 }

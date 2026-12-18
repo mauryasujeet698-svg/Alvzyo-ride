@@ -39,6 +39,20 @@ function providerError(error:unknown) {
   if (/^Gemini (HTTP [0-9]{3}|key missing|output unavailable)$/.test(message)) return message;
   return "Gemini response unavailable";
 }
+const placesKey = () => Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim() || Deno.env.get("GOOGLE_MAPS_DEMO_KEY")?.trim();
+async function places(textQuery:string,latitude:number,longitude:number) {
+  const apiKey = placesKey();
+  if (!apiKey) return {status:"Missing Places secret"};
+  const res = await fetch("https://places.googleapis.com/v1/places:searchText",{
+    method:"POST",signal:AbortSignal.timeout(6500),
+    headers:{"Content-Type":"application/json","X-Goog-Api-Key":apiKey,
+      "X-Goog-FieldMask":"places.id,places.displayName,places.formattedAddress,places.location,places.attributions"},
+    body:JSON.stringify({textQuery,regionCode:"IN",maxResultCount:8,
+      locationBias:{circle:{center:{latitude,longitude},radius:20000}}})
+  });
+  if(!res.ok) return {status:res.status};
+  return {status:200,places:(await res.json()).places??[]};
+}
 Deno.serve(async (req) => {
   if (req.method === "HEAD") {
     return new Response(null, { status: configured() ? 204 : 503 });
@@ -63,10 +77,19 @@ Deno.serve(async (req) => {
   }
   try {
     const token = req.headers.get("X-Ride-Monitor");
-    if (token && req.headers.get("X-Ride-Probe")==="gemini") {
+    if (token && ["gemini","places"].includes(req.headers.get("X-Ride-Probe")??"")) {
       const allowed=await db.rpc("ride_ai_probe_allowed",{p_token:token});
       if(allowed.error || allowed.data!==true) return reply({},403);
       try {
+        if(req.headers.get("X-Ride-Probe")==="places") {
+          const rows=[];
+          for(const term of ["v mart","Gadwara","hospital","railway station"]){
+            const data=await places(term,25.88,81.92);
+            rows.push([term,data.status,data.places?.[0]?.displayName?.text,data.places?.[0]?.formattedAddress]);
+            if(data.status!==200) break;
+          }
+          return reply({rows});
+        }
         const decision=await gemini(adminInstruction,{question:"check total rides today"});
         const help=await gemini(supportInstruction,{question:"Why are notifications missing?",guidance:answers.notifications});
         return reply({model,tool:decision.name,answer:String(help.answer??"").slice(0,280)});
@@ -124,6 +147,16 @@ Deno.serve(async (req) => {
       return data;
     }
     switch (input.action) {
+      case "places": {
+        const {query,lat,lng}=input;
+        if(typeof query!=="string" || query.trim().length<2 || query.length>100 ||
+           !Number.isFinite(lat)||!Number.isFinite(lng)||lat<6||lat>38||lng<67||lng>99)
+          return reply({},400);
+        if(!placesKey()) return reply({},503);
+        const allowed=await db.rpc("reserve_place_search",{p_actor:uid});
+        if(allowed.error||allowed.data!==true) return reply({},429);
+        return reply(await places(query.trim(),lat,lng));
+      }
       case "panel":
         return reply({
           ...await rpc("panel"),

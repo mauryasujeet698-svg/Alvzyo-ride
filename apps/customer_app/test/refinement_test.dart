@@ -10,6 +10,12 @@ import 'package:quick_ride_maps/quick_ride_maps.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('Coordinates pasted from a pin preserve the point without a network request',() async {
+    final rows=await QuickRideMaps.searchSuggestions(query:'25.88001, 81.92002',session:PlaceSearch());
+    expect(rows.single.point.latitude,25.88001);
+    expect(rows.single.point.longitude,81.92002);
+    expect(await QuickRideMaps.searchSuggestions(query:'91, 82',session:PlaceSearch()),isEmpty);
+  });
   testWidgets(
     'a network recovery burst schedules a single retry and cancels on dispose',
     (tester) async {

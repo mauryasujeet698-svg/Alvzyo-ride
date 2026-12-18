@@ -1293,7 +1293,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                            name:place['name'],address:place['address'],placeId:place['address'],resultType:'local',
                            point:LatLng((place['latitude'] as num).toDouble(),(place['longitude'] as num).toDouble())))),
                     ],
-                    NearbySearchHelp(query:_locationSearch.text,results:_locationSuggestions,origin:QuickRideMaps.devicePoint),
+                    NearbySearchHelp(onSelected:_chooseLocationSuggestion,query:_locationSearch.text,results:_locationSuggestions,origin:QuickRideMaps.devicePoint),
                     if (_locationSuggestions.isNotEmpty)
                       ..._locationSuggestions.map(
                         (suggestion) => ListTile(

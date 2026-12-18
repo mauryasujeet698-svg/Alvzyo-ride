@@ -65,6 +65,13 @@ class _QuickRideCustomerBootstrapState
       final environment = QuickRideEnvironment.fromBuildDefines();
       await QuickRideBackend.initialize(environment);
       if (QuickRideBackend.isInitialized) {
+        QuickRideMaps.googlePlaces=(query,point) async {
+          final result=await QuickRideBackend.client.functions.invoke('ride-ai',body:{
+            'action':'places','query':query,'lat':point.latitude,'lng':point.longitude,
+          }).timeout(const Duration(seconds:10));
+          if(result.data['status']!=200) throw StateError('Places unavailable');
+          return result.data['places'] as List;
+        };
         // Do not hold the first screen open for Firebase/FCM setup.
         unawaited(_initializePushNotifications());
       }
