@@ -1294,7 +1294,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                            point:LatLng((place['latitude'] as num).toDouble(),(place['longitude'] as num).toDouble())))),
                     ],
                     if (!_searchingLocation && _locationSearch.text.trim().length>=2 && _locationSuggestions.isEmpty && _error==null)
-                      const ListTile(title: Text('No matching places found')),
+                      const ListTile(title: Text('No matches. Try a nearby landmark, village or longer name.')),
                     if (_locationSuggestions.isNotEmpty)
                       ..._locationSuggestions.map(
                         (suggestion) => ListTile(

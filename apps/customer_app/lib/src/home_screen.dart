@@ -577,7 +577,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const LinearProgressIndicator(minHeight: 2),
             ],
             if (!_searching && _searchController.text.trim().length>=2 && _suggestions.isEmpty && _error==null)
-              const ListTile(title: Text('No matching places found')),
+              const ListTile(title: Text('No matches. Try a nearby landmark, village or longer name.')),
             if (_suggestions.isNotEmpty)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),

@@ -27,6 +27,8 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || '' }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || '' }}
+      ANDROID_MAPS_KEY_CUSTOMER: ${{ secrets.ANDROID_MAPS_KEY_CUSTOMER || '' }}
+      ANDROID_MAPS_KEY_DRIVER: ${{ secrets.ANDROID_MAPS_KEY_DRIVER || '' }}
       FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY || '' }}
       FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || '' }}
       FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.FIREBASE_MESSAGING_SENDER_ID || '' }}
@@ -228,6 +230,7 @@ jobs:
           from pathlib import Path
 
           defines = {
+              "USE_GOOGLE_MAPS": bool(os.environ.get("ANDROID_MAPS_KEY_" + Path.cwd().name.split("_")[0].upper(), "").strip()),
               "SUPABASE_URL": os.environ["SUPABASE_URL"].strip(),
               "SUPABASE_PUBLISHABLE_KEY": os.environ["SUPABASE_PUBLISHABLE_KEY"].strip(),
               "GOOGLE_WEB_CLIENT_ID": os.environ["GOOGLE_WEB_CLIENT_ID"].strip(),

@@ -1,3 +1,4 @@
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
 
 import 'package:geocoding/geocoding.dart' as native;
 import 'package:url_launcher/url_launcher.dart';
@@ -20,7 +21,7 @@ class _CacheEntry {
   final DateTime expiresAt;
 }
 
-/// OpenStreetMap tiles, Nominatim search/geocoding and OSRM driving routes.
+/// OpenStreetMap tiles, Photon search, Nominatim geocoding and OSRM driving routes.
 class QuickRideMaps {
   QuickRideMaps._();
   static const defaultLanguage = 'en';
@@ -85,15 +86,23 @@ class QuickRideMaps {
         ? LatLng(fix.latitude, fix.longitude) : null;
   }
 
-  static Future<geo.Position>? _acquiring;
+  static Future<geo.Position>? _acquiring, _pickupAcquisition;
   static Future<geo.Position> currentPosition({
     bool forceRefresh = false,
     bool pickup = false,
-  }) => _acquiring ??= _freshFix(pickup).then((fix) {
-    _fix = fix;
+  }) {
+    if (pickup) {
+      return _pickupAcquisition ??= _freshFix(true).then((fix) {
+        _fix = fix;
+        return fix;
+      }).whenComplete(() => _pickupAcquisition = null);
+    }
+    return _pickupAcquisition ?? (_acquiring ??= _freshFix(false).then((fix) {
+    if (_fix == null || fix.timestamp.isAfter(_fix!.timestamp)) _fix = fix;
     if (kDebugMode) debugPrint('GPS ${fix.timestamp} ±${fix.accuracy} m ${fix.latitude},${fix.longitude}');
     return fix;
-  }).whenComplete(() => _acquiring = null);
+  }).whenComplete(() => _acquiring = null));
+  }
 
   static bool validFix(geo.Position fix, {double maxAccuracy = 25}) {
     final age = DateTime.now().difference(fix.timestamp);
@@ -134,7 +143,7 @@ class QuickRideMaps {
       try {
         return await geo.Geolocator.getPositionStream(
               locationSettings: geo.AndroidSettings(
-                accuracy: geo.LocationAccuracy.high,
+                accuracy: geo.LocationAccuracy.best,
                 distanceFilter: 0,
                 intervalDuration: const Duration(seconds: 1),
               ),
@@ -149,9 +158,19 @@ class QuickRideMaps {
             .timeout(const Duration(seconds: 18))
             .first;
       } on TimeoutException {
-        throw StateError(
-          'GPS is still imprecise. Retry outdoors or select a pickup manually.',
-        );
+        // Restart the location request once after a stalled or coarse stream.
+        try {
+          final retry = await geo.Geolocator.getCurrentPosition(
+            locationSettings: const geo.LocationSettings(
+              accuracy: geo.LocationAccuracy.best,
+              timeLimit: Duration(seconds: 7),
+            ),
+          );
+          if (validFix(retry)) return retry;
+        } on TimeoutException {
+          // Keep the existing accuracy and age requirements.
+        }
+        throw StateError('No recent GPS fix within 25 m. Check Precise location, retry outdoors or select a pickup manually.');
       }
     }
     final clock = Stopwatch()..start();
@@ -189,7 +208,7 @@ class QuickRideMaps {
         ),
       ).where((fix) => validFix(fix, maxAccuracy: 50));
 
-  static String normalizeQuery(String text) => text.trim().toLowerCase()
+  static String normalizeQuery(String text) => text.trim().toLowerCase().replaceAll(RegExp(r'[-‐‑–—]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceFirst(RegExp(r'^nearby '), '')
       .replaceAll(RegExp(r'\bjn\b'), 'junction')
@@ -225,7 +244,7 @@ class QuickRideMaps {
 
   static Future<LatLng?> _searchOrigin(LatLng? fallback) async {
     final current = devicePoint;
-    if (current != null || _fix == null) return current ?? fallback;
+    if (current != null) return current ?? fallback;
     // Refresh a previously granted fix in parallel with typing. Never use
     // a geocoded city centre as the device position.
     try {
@@ -248,19 +267,18 @@ class QuickRideMaps {
     final q = normalizeQuery(query);
     if(q.isEmpty) return const [];
 
-    final origin = devicePoint ?? proximity ?? _recentSearchPoint;
-    if (devicePoint == null && _fix != null && _acquiring == null) {
-      unawaited(_searchOrigin(origin));
-    }
-
-    final key = '$q:$language:${origin?.latitude.toStringAsFixed(4)}:${origin?.longitude.toStringAsFixed(4)}';
+    final fallback = proximity ?? _recentSearchPoint;
+    final bias = devicePoint ?? fallback;
+    final key = '$q:$language:${bias?.latitude.toStringAsFixed(3)}:${bias?.longitude.toStringAsFixed(3)}';
     return session.run(key, (client) async {
-      Future<List<QuickRideSearchResult>> fetch(String term,{String? tag}) async {
+      final origin = devicePoint ?? await _searchOrigin(fallback);
+      Future<List<QuickRideSearchResult>> fetch(String term,{String? tag, bool local=false}) async {
         final uri = Uri.https(_placesHost, tag==null?'/api/':'/reverse', {
           if(tag==null)'q':term else ...{'osm_tag':tag,'radius':'50'}, if(tag==null)'countrycode':'IN', 'limit':tag==null?'16':'8','lang':'en',
           if(origin!=null)...{
             'lat':'${origin.latitude}', 'lon':'${origin.longitude}',
-            if(tag==null)'location_bias_scale':'0.35',
+            if(tag==null)'location_bias_scale':'0.6',
+            if(local)'bbox':'${origin.longitude-.23},${origin.latitude-.20},${origin.longitude+.23},${origin.latitude+.20}',
           }
         });
         final response = await client.get(uri, headers:{'User-Agent':_userAgent})
@@ -272,9 +290,9 @@ class QuickRideMaps {
           final props = _map(f['properties']);
           if(props['countrycode']?.toString().toUpperCase()!='IN') continue;
           final coords = f['geometry']?['coordinates'];
-          if(coords is! List || coords.length<2) continue;
+          if(coords is! List || coords.length<2 || coords[0] is! num || coords[1] is! num) continue;
           final point = LatLng((coords[1] as num).toDouble(),(coords[0] as num).toDouble());
-          final parts = {for(final field in ['name','housenumber','street','district','locality','city','county','state','postcode'])
+          final parts = {for(final field in ['name','housenumber','street','district','locality','village','city','county','state','postcode'])
             if((props[field]??'').toString().trim().isNotEmpty) props[field].toString()};
           if(parts.isEmpty) continue;
           final id = "${props['osm_type']}${props['osm_id']}";
@@ -291,7 +309,7 @@ class QuickRideMaps {
           }
           found.sort((a,b) => score(a).compareTo(score(b)));
         }
-        return found.take(8).toList();
+        return found;
       }
       final tag=const {'hospital':'amenity:hospital','railway station':'railway:station',
         'bus station':'amenity:bus_station','airport':'aeroway:aerodrome','mall':'shop:mall'}[q];
@@ -303,8 +321,30 @@ class QuickRideMaps {
         on TimeoutException { /* Retry with the same geographic bias. */ }
       }
       final matches=await fetch(q);
-      if(matches.isNotEmpty || q.length<5) return matches;
-      return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
+      if (origin != null && q.length>=3 && tag==null) {
+        final compact=q.replaceAll(' ','');
+        final variant=q.contains(' ') ? compact :
+            (RegExp(r'^[a-z]{4,}$').hasMatch(q) ? '${q[0]} ${q.substring(1)}' : q);
+        final close=matches.any((r)=>const Distance()(origin,r.point)<15000 &&
+            placeScore(q,r,0)<4);
+        if (!close || variant!=q && q.contains(' ')) {
+          try {
+            final nearby=await fetch(variant,local:true);
+            for(final row in nearby) {
+              if (!matches.any((r)=>r.placeId==row.placeId ||
+                (normalizeQuery(r.name).replaceAll(' ','')==normalizeQuery(row.name).replaceAll(' ','') &&
+                  const Distance()(row.point,r.point)<85))) matches.add(row);
+            }
+          } on TimeoutException { /* Preserve global results. */ }
+            on StateError { /* Local index unavailable. */ }
+            on http.ClientException { /* Request cancelled or offline. */ }
+        }
+        double rank(QuickRideSearchResult r)=>placeScore(q,r,const Distance()(origin,r.point));
+        matches.sort((a,b)=>rank(a).compareTo(rank(b)));
+      } else if(matches.isEmpty && q.length>=5) {
+        return fetch(q.endsWith(' junction') ? q.replaceAll(' junction',' railway station') : q.substring(0,q.length-1));
+      }
+      return matches.take(8).toList();
     });
   }
 
@@ -476,10 +516,20 @@ class QuickRideMaps {
   );
 }
 
+gm.LatLng _googlePoint(LatLng p) => gm.LatLng(p.latitude, p.longitude);
+
 class QuickRideMapController {
-  QuickRideMapController._(this._map);
+  QuickRideMapController._(this._map, this._google);
+  final gm.GoogleMapController? _google;
+  double _bearing = 0;
   final fm.MapController _map;
   void moveTo(LatLng point, {double? zoom}) {
+    final native = _google;
+    if (native != null) {
+      unawaited(native.moveCamera(gm.CameraUpdate.newCameraPosition(
+        gm.CameraPosition(target:_googlePoint(point),zoom:zoom ?? 15,bearing:_bearing))));
+      return;
+    }
     _map.move(point, zoom ?? 15);
   }
 
@@ -488,6 +538,17 @@ class QuickRideMapController {
     EdgeInsets padding = const EdgeInsets.fromLTRB(36, 175, 36, 250),
   }) {
     if (points.length >= 2) {
+      final native = _google;
+      if (native != null) {
+        final bounds = fm.LatLngBounds.fromPoints(points);
+        if(bounds.southWest == bounds.northEast) {
+          moveTo(points.first);
+        } else {
+          unawaited(native.moveCamera(gm.CameraUpdate.newLatLngBounds(
+            gm.LatLngBounds(southwest:_googlePoint(bounds.southWest),northeast:_googlePoint(bounds.northEast)),36)));
+        }
+        return;
+      }
       final size = _map.camera.nonRotatedSize;
       if (size.height <= 0 || size.width <= 0) return;
       final fraction = (size.height * .50 / (padding.vertical + 1)).clamp(
@@ -507,6 +568,11 @@ class QuickRideMapController {
   }
 
   void rotate(double degrees) {
+    final native = _google;
+    if (native != null) {
+      _bearing = (-degrees) % 360;
+      return;
+    }
     _map.rotate(degrees);
   }
 }
@@ -686,9 +752,9 @@ class _QuickRideMapViewState extends State<QuickRideMapView> with AutomaticKeepA
     _mapController = fm.MapController();
   }
 
-  void _onMapReady() {
+  void _onMapReady([gm.GoogleMapController? native]) {
     if (!mounted || _mapReady) return;
-    _controller = QuickRideMapController._(_mapController);
+    _controller = QuickRideMapController._(_mapController,native);
     setState(() {
       _mapReady = true;
     });
@@ -801,6 +867,37 @@ class _QuickRideMapViewState extends State<QuickRideMapView> with AutomaticKeepA
     super.build(context);
     final override = QuickRideMaps.mapWidgetOverride;
     if (override != null) return override(context, widget);
+    if (const bool.fromEnvironment('USE_GOOGLE_MAPS') && defaultTargetPlatform==TargetPlatform.android) {
+      final current = widget.showUserLocation || widget.vehicleMarker ? widget.currentPosition : null;
+      gm.Marker pin(String id, LatLng point, double hue) => gm.Marker(
+          markerId:gm.MarkerId(id),position:_googlePoint(point),
+          icon:gm.BitmapDescriptor.defaultMarkerWithHue(hue));
+      return LayoutBuilder(builder:(context,box) {
+        final inset = widget.routePoints.length<2 || widget.navigationCamera ? 0.0 :
+            widget.fitRouteBottomInset.clamp(0.0,box.maxHeight*.45).toDouble();
+        return gm.GoogleMap(
+          initialCameraPosition:gm.CameraPosition(target:_googlePoint(_initial),zoom:widget.initialZoom),
+          minMaxZoomPreference:const gm.MinMaxZoomPreference(3,19),
+          onMapCreated:(controller) {
+            _onMapReady(controller);
+            if(!widget.navigationCamera && widget.routePoints.length>=2) _controller?.fitRoute(widget.routePoints);
+          },
+          padding:EdgeInsets.only(bottom:inset),
+          scrollGesturesEnabled:!widget.scrollWithPage,
+          mapToolbarEnabled:false,zoomControlsEnabled:false,myLocationButtonEnabled:false,
+          onTap:(p)=>widget.onTap?.call(LatLng(p.latitude,p.longitude)),
+          markers:{
+            if(current!=null) pin('current',current,gm.BitmapDescriptor.hueBlue),
+            if(widget.pickup!=null && widget.pickup!=current) pin('pickup',widget.pickup!,gm.BitmapDescriptor.hueGreen),
+            if(widget.destination!=null) pin('destination',widget.destination!,gm.BitmapDescriptor.hueRed),
+          },
+          polylines:{
+            if(widget.routePoints.length>=2) gm.Polyline(polylineId:const gm.PolylineId('route'),
+              points:widget.routePoints.map(_googlePoint).toList(),color:const Color(0xFF2167D5),width:5),
+          },
+        );
+      });
+    }
     return Stack(
       fit: StackFit.expand,
       children: [

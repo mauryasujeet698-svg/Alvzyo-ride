@@ -2,6 +2,8 @@
 """Configure Alvzyo Ride Android permissions and OAuth deep links."""
 from __future__ import annotations
 
+import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -69,6 +71,14 @@ def main() -> int:
     application = root.find("application")
     if application is None:
         raise SystemExit("Android application element not found")
+    key = os.environ.get("ANDROID_MAPS_KEY_" + role.upper(), "").strip()
+    if key:
+        if not re.fullmatch(r"AIza[A-Za-z0-9_-]{35}", key):
+            raise SystemExit("Invalid Android Maps key format")
+        ET.SubElement(application, "meta-data", {
+            f"{{{ANDROID_NS}}}name": "com.google.android.geo.API_KEY",
+            f"{{{ANDROID_NS}}}value": key,
+        })
     application.set(f"{{{ANDROID_NS}}}label", app_labels.get(role, "Alvzyo Ride"))
 
     # Use three distinct, original vector launcher marks. The vector drawable
