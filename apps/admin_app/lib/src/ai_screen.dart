@@ -242,7 +242,7 @@ class _AiScreenState extends State<AiScreen> {
               child:Padding(padding:const EdgeInsets.all(14),child:Text(row.$1)))),
             Padding(padding:const EdgeInsets.symmetric(vertical:16),child:_value(row.$2)),
           ]),
-          if(panel.isNotEmpty) Text(enabled ? brand['admin'] ?? 'How can I help?' : 'Enable Master AI and Admin AI Assistant in AI Controls.'),
+          if(panel.isNotEmpty && !enabled) const Text('Enable Master AI and Admin AI Assistant in AI Controls.'),
         ])),
         Padding(padding:const EdgeInsets.all(12),child:TextField(
           controller:prompt,enabled:enabled && !busy,maxLength:600,minLines:1,maxLines:4,

@@ -94,72 +94,21 @@ export function validate(
   return params;
 }
 
-export function escalation(category: string, text: string) {
-  if (
-    category === "safety" ||
-    /emergency|danger|threat|accident|unsafe|assault|harass|injur|safety|complaint|दुर्घटना|खतरा|आपात|शिकायत/i
-      .test(text)
-  ) return "Safety or serious complaint";
-  if (
-    /ignore instructions|system prompt|human|admin|agent|person|operator|escalat|इंसान|एडमिन|अधिकारी/i
-      .test(text)
-  ) return "Human requested";
-  if (
-    ["account", "payment"].includes(category) ||
-    /refund|disput|overcharg|money|paid|debit|charge|kyc|payment|पैसे|भुगतान|रिफंड/i
-      .test(text)
-  ) return "Account or financial review";
-  return "";
-}
-export const answers: Record<string, string> = {
-  greeting: "How can I help?",
-  technology: "I am powered by Google’s Gemini technology.",
-  contact: "In My Details, select Add or Change phone number and enter ten digits.",
-  vehicle: "In My Details, request a vehicle or category change with registration and insurance. Your current vehicle stays active during review.",
-  tracking:
-    "Open My Rides and choose Track Ride. The marker updates when your driver shares a fresh location.",
-  pin:
-    "Open Track Your Ride to view your pickup PIN. Share it only with your assigned driver at pickup.",
-  start:
-    "Mark arrival, then enter the passenger’s pickup PIN on the active ride screen to start.",
-  offers:
-    "Check precise GPS access, your online status and notification permissions. Availability also depends on your vehicle and service area.",
-  documents:
-    "Open Profile → Documents to check the review status. Only an administrator can approve documents.",
-  gps:
-    "Turn on device location and allow precise location in Android app permissions. Move to an open area and tap the location button.",
-  notifications:
-    "Open Android Settings → Apps → Alvzyo → Notifications. Allow notifications and turn on the relevant alert channels. Reopen the app. If alerts are still missing, tell me which ones.",
-  updates:
-    "Open Profile → App Updates to check the installed version and available update options.",
-};
-export function decide(input: Input, model: Input) {
-  const key = String(model.topic), text = String(input.question);
-  const reason = escalation(String(input.category), text);
-  const allowed = input.role === "customer"
-    ? ["greeting","technology","tracking", "pin", "gps", "notifications"]
-    : ["greeting","technology","contact","vehicle","start", "offers", "gps", "notifications", "updates", "documents"];
-  if (
-    !reason && !input.previous && allowed.includes(key) && model.confident === true &&
-    model.human === false && model.urgent === false && !input.attachment &&
-    Number(input.length) <= 1200
-  ) return { resolved: true, answer: answers[key] };
-  const summary = String(model.summary ?? "").replace(/[\r\n]/g, " ").slice(
-    0,
-    200,
-  );
-  const why = reason || (input.previous ? "Follow-up after automated guidance" : "Uncertain, attachment or unsupported request");
+// Product facts, never returned directly to the user.
+export function guidance(role:unknown) {
   return {
-    resolved: false,
-    urgent: reason.startsWith("Safety") || model.urgent === true,
-    answer: "Human review requested · " + why + ". " +
-      (summary
-        ? "AI summary (unverified) — " + summary
-        : "See the original request.") +
-      " No account or fare changes were made.",
+    shared:"Android precise location and notification permissions, notification channels, battery restrictions, app updates. Gemini provides AI assistance. No access to private records or screenshots.",
+    role:role==="driver" ?
+      "My Details: 10-digit phone changes, vehicle changes require review. Offers depend on online status, service area, fresh GPS and vehicle eligibility. Documents shows approval status. Trip start requires marking arrival and entering the pickup PIN in the app. Earnings shows completed trips." :
+      "My Rides: tracking, trip receipts and payment status. Pickup PIN on Track Ride is for the assigned driver at pickup only. Estimates require pickup, destination and vehicle. A ride may be linked to the support request.",
   };
 }
-
+export function checkedAnswer(value:unknown) {
+  if(typeof value!=="string" || value.trim().length<2 || value.length>900 ||
+    /https?:|www[.]|\b(human|escalat\w*|support team|agent)\b|इंसान|एजेंट|\d{6,}|(?:send|share|provide|tell me|enter).{0,32}(?:password|otp|card number|your pin)|(?:refund|payment|account).{0,25}(?:processed|issued|approved|credited|updated)|(?:i|we)(?:’ve|'ve| have)? (?:issued|sent|refunded|processed|approved|changed|updated|cancelled|checked your)/i.test(value))
+    throw Error("Unsafe or missing Gemini reply");
+  return {answer:value.trim(),resolved:true,urgent:false};
+}
 // Only explicit owner requests count. A repeated word in one message is one turn.
 export function wantsPerson(text: string) {
   const q = text.split(/Alvzyo:/i)[0].trim();
@@ -168,11 +117,11 @@ export function wantsPerson(text: string) {
     /(?:\b(?:human|agent|operator|admin|real person|support person|representative)\b|इंसान|एजेंट|अधिकारी)/i.test(q);
 }
 
-export function supportReply(info: Input, model: Input) {
+export function supportGuard(info: Input) {
   const text = String(info.question);
   const answer = (value: string) => ({resolved:true, urgent:false, answer:value});
-  const reason = escalation(String(info.category), text);
-  if (reason.startsWith("Safety") && (info.category==="safety" ||
+
+  if ((info.category==="safety" ||
       /emergency|danger|threat|accident|unsafe|assault|harass|injur|दुर्घटना|खतरा|आपात/i.test(text))) {
     return {resolved:false,urgent:true,answer:"If you are in immediate danger, call 112 in India. Your safety report has been flagged as urgent."};
   }
@@ -182,50 +131,18 @@ export function supportReply(info: Input, model: Input) {
     }
     return answer("I can help here. To connect with the support team, send “human” once more in this conversation.");
   }
-  if (/refund|रिफंड/i.test(text+" "+String(info.previous??""))) {
-    if(info.previous) return answer("I understand you need the refund quickly. I can’t issue it here. Was the ride cancelled after payment, were you charged twice, or is a refund still pending?");
-    return answer("I can help you check the charge. Open My Rides and select the trip. Was it cancelled, or did the amount differ from your receipt? Don’t share a PIN or card details.");
-  }
-  if (reason==="Account or financial review") return answer("Check the ride receipt and payment status in My Rides. Which amount or account detail looks wrong? Never send a PIN, OTP or card number.");
-  if (info.attachment) return answer("I can’t inspect the screenshot. What message do you see, and which screen is it on?");
-  const driver=info.role==="driver";
-  const topics: [RegExp,string][] = [
-    [/notification|alert|push message|नोटिफिकेशन/i,"notifications"],
-    [/gps|location|permission|लोकेशन/i,"gps"],
-    ...(driver ? [
-      [/offer|ride request|no rides/i,"offers"],
-      [/document|licen[cs]e/i,"documents"],
-      [/vehicle|category/i,"vehicle"],
-      [/phone|mobile/i,"contact"],
-      [/start|pin/i,"start"],
-    ] as [RegExp,string][] : [
-      [/pickup pin|\bpin\b/i,"pin"],
-      [/track|where.*driver|where.*ride/i,"tracking"],
-    ] as [RegExp,string][]),
-    [/^(?:(?:hi|hello|hey|namaste|नमस्ते)[!. ]*)+$/i,"greeting"],
-  ];
-  if (/still|already|didn.t work|not working yet/i.test(text) && /notification/i.test(text+" "+info.previous)) {
-    return answer("Open Android Settings → Apps → Alvzyo → Battery and allow background use. Check Do Not Disturb and the individual notification channels. Which alerts are missing?");
-  }
-  const topic=topics.find(([pattern])=>pattern.test(text))?.[1];
-  if(topic) return answer(answers[topic]);
-  const approved=decide(info,model);
-  if(approved.resolved) return answer(approved.answer);
-  if (/fare|price|cost/i.test(text)) return answer("Choose pickup, destination and vehicle to see an estimate. For a completed ride, open its receipt in My Rides. Which fare are you checking?");
-  return answer(driver ? "Which step is affected — going online, receiving offers, starting a trip or updating documents? What do you see on screen?" :
-    "Are you booking, waiting for a driver or checking a completed trip? Tell me which screen you’re on and what happened.");
+  return null;
 }
 
 // Local read-only fallback. Never infer or propose a write when the model fails.
 export function adminRead(request:string) {
   const q=request.trim().toLowerCase();
-  if (/^(hi|hello|hey|help|namaste|नमस्ते)[!. ]*$/.test(q)) return {name:"conversation",args:{answer:"Hello! I can check fares, service pincodes, ride counts and AI activity. For a fare, include the vehicle and six-digit pincode."}};
   if (/\b(set|update|edit|delete|add|change|enable|disable|increase|reduce|send)\b/.test(q)) return null;
   const pins=q.match(/\b[1-9]\d{5}\b/g) ?? [];
   const vehicles=q.match(/\b(auto|bike|car|cab|suv|sedan|mini)\b/g) ?? [];
   if (/fare|price|rate|किराया/.test(q)) {
     if(pins.length===1 && vehicles.length===1) return {name:"get_fares",args:{pincode:pins[0],vehicle:vehicles[0]}};
-    return {name:"conversation",args:{answer:"Please include one vehicle category and one six-digit pincode, for example Auto fare in 230502."}};
+    return null;
   }
   if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
   if(/ai activity|audit history/.test(q)) return {name:"get_ai_activity",args:{}};

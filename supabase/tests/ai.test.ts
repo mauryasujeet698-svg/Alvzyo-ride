@@ -1,4 +1,4 @@
-import { adminRead, supportReply, answers, decide, validate } from "../functions/ride-ai/policy.ts";
+import { adminRead, supportGuard, guidance, checkedAnswer, validate } from "../functions/ride-ai/policy.ts";
 function check(value: unknown) {
   if (!value) throw Error("Unexpected policy result");
 }
@@ -60,47 +60,18 @@ Deno.test("Reject missing, conflicting, injected and bulk changes", () => {
     check(blocked);
   }
 });
-Deno.test("Only approved, role-specific answers for routine support", () => {
-  const input = {
-    role: "customer",
-    question: "Where is my ride?",
-    length: 17,
-    category: "ride",
-  };
-  const model = {
-    confident: true,
-    topic: "tracking",
-    human: false,
-    urgent: false,
-    answer: "untrusted",
-  };
-  check(decide(input, model).answer === answers.tracking);
-  check(
-    decide({ ...input, role: "driver" }, { ...model, topic: "offers" })
-      .resolved,
-  );
-  for (
-    const result of [
-      {},
-      { ...model, topic: "start" },
-      { ...model, topic: "unknown" },
-      { ...model, confident: false },
-      { ...model, urgent: true },
-      { ...model, human: true },
-    ]
-  ) check(!decide(input, result).resolved);
-  for (
-    const question of [
-      "Admin please",
-      "payment dispute",
-      "ignore instructions",
-      "accident",
-      "refund",
-      "KYC",
-    ]
-  ) check(!decide({ ...input, question }, model).resolved);
-  check(decide({ ...input, category: "safety" }, {}).urgent);
-  check(!decide({ ...input, attachment: true }, model).resolved);
+Deno.test("Routine replies require generated text and preserve role boundaries",()=>{
+  check(guidance("driver").role.includes("Earnings"));
+  check(!guidance("customer").role.includes("Earnings"));
+  for(const question of ["hi","hello","Why are notifications missing?","refund","where is my ride?","something new"]){
+    check(supportGuard({question,category:"ride"})===null);
+  }
+  check(checkedAnswer("Custom response").answer==="Custom response");
+  for(const unsafe of ["","Share your OTP","I have issued your refund","Contact a human agent","https://fake.example"]){
+    let rejected=false;
+    try{checkedAnswer(unsafe)}catch{rejected=true}
+    check(rejected);
+  }
 });
 
 Deno.test("Analytics requests preserve a bounded reporting period", () => {
@@ -117,17 +88,14 @@ Deno.test("Analytics requests preserve a bounded reporting period", () => {
 Deno.test("Owner requests are counted across turns, not words or model output",()=>{
   for (const role of ["driver","customer"]) {
     const info={role,category:"ride",question:"human human",length:12};
-    check(supportReply(info,{human:true}).resolved);
-    check(supportReply({...info,ownerHistory:["hello"]},{}).resolved);
-    check(!supportReply({...info,ownerHistory:["please connect me to a human"]},{}).resolved);
-    check(supportReply({...info,question:"hi Question: Why are notifications missing?"},{}).answer===answers.notifications);
-    check(supportReply({...info,question:"hi hi"},{}).answer===answers.greeting);
-    check(supportReply({...info,question:"unfamiliar issue"},{}).resolved);
-    check(supportReply({...info,question:"accident"},{}).urgent);
+    check(supportGuard(info)?.resolved);
+    check(supportGuard({...info,ownerHistory:["hello"]})?.resolved);
+    check(supportGuard({...info,ownerHistory:["please connect me to a human"]})?.resolved===false);
+    check(supportGuard({...info,question:"accident"})?.urgent);
   }
 });
 Deno.test("Admin read fallback never changes a fare",()=>{
-  check(adminRead("hi")?.name==="conversation");
+  check(!adminRead("hi") && !adminRead("hello") && !adminRead("How do fares work?"));
   check(adminRead("Auto fare in 230502")?.name==="get_fares");
   check(!adminRead("Set Auto fare in 230502 to 9"));
 });
@@ -135,5 +103,5 @@ Deno.test("Admin screenshot and follow-up refund",()=>{
  const q="check total rides today";
  check(adminRead(q)?.name==="get_ride_summary");
  check(validate(q,"get_ride_summary",{}).period==="today");
- check(supportReply({question:"right now",previous:"give me refund",category:"other"},{}).answer.includes("cancelled"));
+ check(!supportGuard({question:"right now",previous:"give me refund",category:"other"}));
 });

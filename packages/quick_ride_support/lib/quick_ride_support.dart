@@ -24,60 +24,45 @@ String supportStatus(Object? status) => switch (status) {
   _ => 'Pending',
 };
 
-const _customerAnswers = <String, Map<String, String>>{
-  'ride': {
-    'Where is my driver?':
-        'Open My Rides and choose Track Ride. The location updates when the driver sends a fresh GPS fix.',
-    'Where is my pickup PIN?':
-        'Open Track Ride to see your four-digit pickup PIN. Share it only with your assigned driver at pickup.',
-  },
-  'payment': {
-    'Why did my fare change?':
-        'Open the completed ride and compare the final fare with your estimate. If an amount looks incorrect, attach the ride and a screenshot to a support request.',
-    'How do I request a refund?':
-        'Select Raise a concern and attach the completed ride. Do not include card numbers, PINs or passwords.',
-  },
-  'account': {
-    'Which account should I use?':
-        'Sign in with the same Google account you used to book your ride.',
-  },
-  'safety': {
-    'I need help right now':
-        'If you are in immediate danger in India, call 112. Support requests are reviewed separately and are not an emergency response channel.',
-  },
-  'technical': {
-    'Why is the map out of date?':
-        'Check your data connection and device location settings. Reopen Track Ride to request the latest status.',
-    'Why are notifications missing?':
-        'Allow notifications in device app settings, then return to Alvzyo Rides.',
-  },
+const _customerQuestions = <String, List<String>>{
+  'ride': [
+    'Where is my driver?',
+    'Where is my pickup PIN?',
+  ],
+  'payment': [
+    'Why did my fare change?',
+    'How do I request a refund?',
+  ],
+  'account': [
+    'Which account should I use?',
+  ],
+  'safety': [
+    'I need help right now',
+  ],
+  'technical': [
+    'Why is the map out of date?',
+    'Why are notifications missing?',
+  ],
 };
 
-const _driverAnswers = <String, Map<String, String>>{
-  'ride': {
-    'Why am I missing offers?':
-        'Check GPS accuracy, notification permission and your approved service area. Offline offers depend on a recent location and a registered device.',
-    'How do I start a trip?':
-        'Mark that you arrived, then ask the customer for their four-digit pickup PIN and enter it on the active trip screen.',
-  },
-  'payment': {
-    'Where can I review earnings?':
-        'Open Earnings and select a completed ride. Raise a concern with the ride if an amount is incorrect.',
-  },
-  'account': {
-    'Where can I check verification?':
-        'Open Documents to review verification and any requested documents. Raise a concern if you need help with a decision.',
-  },
-  'safety': {
-    'What should I do in an emergency?':
-        'If you are in immediate danger in India, call 112. Contact Alvzyo Support separately when it is safe to do so.',
-  },
-  'technical': {
-    'Why is my GPS unavailable?':
-        'Allow precise location in device app settings, enable GPS and wait for an accurate fix in an open area.',
-    'Why are notifications missing?':
-        'Allow notifications in device app settings. Return to the app and open the driver dashboard.',
-  },
+const _driverQuestions = <String, List<String>>{
+  'ride': [
+    'Why am I missing offers?',
+    'How do I start a trip?',
+  ],
+  'payment': [
+    'Where can I review earnings?',
+  ],
+  'account': [
+    'Where can I check verification?',
+  ],
+  'safety': [
+    'What should I do in an emergency?',
+  ],
+  'technical': [
+    'Why is my GPS unavailable?',
+    'Why are notifications missing?',
+  ],
 };
 
 final _db = () => QuickRideBackend.client;
@@ -130,10 +115,7 @@ class AlvzyoSupportCentre extends StatelessWidget {
         (
           Icons.help_outline,
           entry.value,
-          () => _open<void>(
-            context,
-            _SupportChat(role: role, category: entry.key, escalate: _raise),
-          ),
+          () => _raise(context,category:entry.key),
         ),
       (Icons.edit_note, 'Raise a concern', () => _raise(context)),
       (
@@ -156,93 +138,6 @@ class AlvzyoSupportCentre extends StatelessWidget {
                 onTap: action,
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SupportChat extends StatefulWidget {
-  const _SupportChat({
-    required this.role,
-    this.category,
-    required this.escalate,
-  });
-  final String role;
-  final String? category;
-  final Future<void> Function(
-    BuildContext, {
-    String category,
-    String description,
-  })
-  escalate;
-
-  @override
-  State<_SupportChat> createState() => _SupportChatState();
-}
-
-class _SupportChatState extends State<_SupportChat> {
-  final _conversation = <(String, String)>[];
-  String? _topic;
-
-  @override
-  Widget build(BuildContext context) {
-    final category = widget.category ?? _topic;
-    final answers = (widget.role == 'driver'
-        ? _driverAnswers
-        : _customerAnswers)[category];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_topics[widget.category] ?? 'Chat with Alvzyo'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const ListTile(
-            leading: Icon(Icons.support_agent),
-            title: Text('How can we help? Choose a question below.'),
-          ),
-          if (widget.category == null)
-            DropdownButtonFormField<String>(
-              initialValue: _topic,
-              decoration: const InputDecoration(labelText: 'Topic'),
-              items: _topics.entries
-                  .map(
-                    (entry) => DropdownMenuItem(
-                      value: entry.key,
-                      child: Text(entry.value),
-                    ),
-                  )
-                  .toList(),
-              isExpanded: true,
-              onChanged: (value) => setState(() => _topic = value),
-            ),
-          for (final (question, answer) in _conversation)
-            Card(
-              child: ListTile(title: Text(question), subtitle: Text(answer)),
-            ),
-          for (final entry
-              in answers?.entries ??
-                  const Iterable<MapEntry<String, String>>.empty())
-            OutlinedButton(
-              onPressed: () =>
-                  setState(() => _conversation.add((entry.key, entry.value))),
-              child: Text(entry.key),
-            ),
-          const SizedBox(height: 16),
-          const Text(
-            'Ask a follow-up in the same conversation. Never include passwords, PINs or card numbers.',
-          ),
-          FilledButton(
-            onPressed: () => widget.escalate(
-              context,
-              category: category ?? 'ride',
-              description: _conversation
-                  .map((entry) => 'Question: ${entry.$1}\nAlvzyo: ${entry.$2}')
-                  .join('\n\n'),
-            ),
-            child: const Text('Ask a question'),
-          ),
         ],
       ),
     );
@@ -426,6 +321,14 @@ class _RequestFormState extends State<_RequestForm> {
             );
           },
         ),
+        if (_category=='safety')
+          const Text('For immediate danger in India, call 112. This chat is not an emergency service.'),
+        Wrap(spacing:8,children:[
+          for(final question in (widget.role=='driver'?_driverQuestions:_customerQuestions)[_category]??const <String>[])
+            ActionChip(label:Text(question),onPressed:_busy?null:(){
+              _description.text=question;
+            }),
+        ]),
         TextField(
           controller: _description,
           enabled: !_busy,
