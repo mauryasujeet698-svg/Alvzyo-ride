@@ -35,6 +35,7 @@ class _AiScreenState extends State<AiScreen> {
   final history = <(String, Object)>[];
 
   String? problem;
+  int? _lastRequestMs;
   bool busy = false;
   int _generation = 0;
   StreamSubscription<dynamic>? auth;
@@ -70,8 +71,10 @@ class _AiScreenState extends State<AiScreen> {
       problem = null;
     });
     try {
+      final elapsed=Stopwatch()..start();
       final response = await QuickRideBackend.ai({'action': action, ...params});
       if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
+      _lastRequestMs=elapsed.elapsedMilliseconds;
       if (response['error'] != null) {
         setState(() => problem = response['error'].toString());
         return;
@@ -285,6 +288,7 @@ class _AiScreenState extends State<AiScreen> {
                     ? (panel['serverGemini']==true ? 'Gemini · ${panel['model']} (server)' : 'Firebase AI Logic · gemini-3.1-flash-lite')
                     : 'Gemini identity missing. Manual operations remain available.',
               ),
+              if(_lastRequestMs!=null) Text('Last server request · ${_lastRequestMs} ms'),
               if (panel['monitoringConfigured'] == false)
                 const Text('Scheduled reports require a separate server identity.'),
               if (panel['attested'] != true)

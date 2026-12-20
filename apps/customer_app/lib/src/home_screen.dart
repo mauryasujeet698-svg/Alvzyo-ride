@@ -244,7 +244,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     ++_queryEpoch;
     _places.cancel();
     setState((){
-      _suggestions=const [];
+      _suggestions=QuickRideMaps.directory(value,_pickup?.point??QuickRideMaps.devicePoint??_approximate);
       _searching=value.trim().isNotEmpty;
       _error=null;
     });
@@ -294,6 +294,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   Future<void> _chooseSuggestion(QuickRideSearchResult suggestion) async {
+    _searchDebounce?.cancel();
+    ++_queryEpoch;
+    _places.cancel();
     final wasSelectingPickup = _selectingPickup;
     final epoch = _pickupEpoch;
     _failedQuery = null;
@@ -491,6 +494,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           initialCenter:
               _pickup?.point ?? _currentPosition ?? _approximate ?? const LatLng(22.5, 79.0),
           initialZoom: _pickup==null && _currentPosition==null && _approximate==null?4:13.5,
+          onTap:(point) async {
+            final pickup=_selectingPickup || _pickup==null;
+            final ok=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+              title:Text(pickup?'Use this pickup?':'Use this destination?'),
+              content:Text('${point.latitude.toStringAsFixed(6)}, ${point.longitude.toStringAsFixed(6)}'),
+              actions:[
+                TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
+                FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Use pin')),
+              ]));
+            if(ok!=true || !mounted) return;
+            _selectingPickup=pickup;
+            await _chooseSuggestion(QuickRideSearchResult(name:'Dropped pin',address:'${point.latitude}, ${point.longitude}',
+              point:point,placeId:'pin:${point.latitude},${point.longitude}',resultType:'pin'));
+          },
           currentPosition: _currentPosition,
           cameraTarget: _pickup?.point ?? _currentPosition ?? _approximate,
           pickup: _pickup?.point,
@@ -777,7 +794,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           address: address,
                           postalCode: place['postalCode']?.toString(),
                         );
-                        final wasSelectingPickup = _selectingPickup;
+                        _searchDebounce?.cancel();
+    ++_queryEpoch;
+    _places.cancel();
+    final wasSelectingPickup = _selectingPickup;
                         setState(() {
                           if (wasSelectingPickup) {
                             _manualPickup();

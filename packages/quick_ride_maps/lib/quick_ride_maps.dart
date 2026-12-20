@@ -1,3 +1,4 @@
+import 'local_places.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
 
 import 'package:geocoding/geocoding.dart' as native;
@@ -276,6 +277,24 @@ class QuickRideMaps {
     return fallback;
   }
 
+  static List<QuickRideSearchResult> directory(String query,LatLng? origin) {
+    final term=normalizeQuery(query).replaceAll(' ','');
+    if(term.length<3 || origin==null) return [];
+    final found=<QuickRideSearchResult>[];
+    for(final (name,address,lat,lng,source) in localPlaces){
+      final point=LatLng(lat,lng);
+      final compact=normalizeQuery(name).replaceAll(' ','');
+      final qualified=normalizeQuery(name.split(' - ').first+' '+address).replaceAll(' ','');
+      if(!compact.contains(term) && !qualified.contains(term) &&
+          !normalizeQuery(query).split(' ').every(qualified.contains)) continue;
+      if(const Distance()(origin,point)>35000 && !term.contains('pratapgarh')) continue;
+      found.add(QuickRideSearchResult(name:name,address:address,point:point,
+        placeId:'$source#$lat,$lng',resultType:'shop',postalCode:_postal(address)));
+    }
+    found.sort((a,b)=>const Distance()(origin,a.point).compareTo(const Distance()(origin,b.point)));
+    return found;
+  }
+
   static Future<List<QuickRideSearchResult>> searchSuggestions({
     required String query, LatLng? proximity, String language = defaultLanguage,
     required PlaceSearch session,
@@ -292,10 +311,11 @@ class QuickRideMaps {
     if(q.isEmpty) return const [];
 
     final fallback = proximity ?? _recentSearchPoint;
-    final bias = devicePoint ?? fallback;
+    final bias = proximity ?? devicePoint ?? fallback;
     final key = '$q:$language:${bias?.latitude.toStringAsFixed(3)}:${bias?.longitude.toStringAsFixed(3)}';
     return session.run(key, (client) async {
-      final origin = devicePoint ?? await _searchOrigin(fallback);
+      final origin = proximity ?? devicePoint ?? await _searchOrigin(fallback);
+      final indexed=directory(q,origin);
       final lookup=googlePlaces;
       if (const bool.fromEnvironment('USE_GOOGLE_MAPS') && defaultTargetPlatform==TargetPlatform.android &&
           origin!=null && lookup!=null && q.length>=3) {
@@ -371,6 +391,9 @@ class QuickRideMaps {
       final searchLocal=origin!=null && q.length>=3 && tag==null;
       final near=searchLocal?bounded(q,local:true):null;
       final matches=await bounded(q);
+      for(final place in indexed){
+        if(!matches.any((r)=>const Distance()(place.point,r.point)<60)) matches.add(place);
+      }
       if (matches.isEmpty && q.endsWith(' junction')) {
         return fetch(q.replaceAll(' junction',' railway station'));
       }
@@ -383,7 +406,7 @@ class QuickRideMaps {
         if (near!=null) {
           try {
             final nearby=await near;
-            if(!close && variant!=q) nearby.addAll(await bounded(variant,local:true));
+            if(!close && indexed.isEmpty && variant!=q) nearby.addAll(await bounded(variant,local:true));
             if (nearby.isEmpty && matches.isEmpty && variant!=q && q.length>=5) {
               nearby.addAll(await fetch(q.substring(0,q.length-1),local:true));
             }

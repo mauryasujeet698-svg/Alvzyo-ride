@@ -5,6 +5,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Gadwara local results are selectable and stay local',(){
+    for(final term in ['V-Mart','v mart','vmart','V-mar']){
+      final results=QuickRideMaps.directory(term,LatLng(25.88,81.92));
+      expect(results.length,2);
+      expect(results.any((r)=>r.address.contains('Kutchery Road')),isTrue);
+      expect(QuickRideMaps.directory(term,LatLng(26.84,80.94)),isEmpty);
+    }
+  });
   test('nearby shop spelling and partial names retain proximity', () {
     const row=QuickRideSearchResult(placeId:'local',point:LatLng(25.9,81.99),
         name:'V-Mart',address:'Market Road',resultType:'shop');

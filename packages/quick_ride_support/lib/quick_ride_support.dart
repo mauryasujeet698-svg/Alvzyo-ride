@@ -444,6 +444,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     with _LiveSupport<AlvzyoSupportRequest> {
   final _scroll = ScrollController();
   int _count = -1;
+  static StreamSubscription<dynamic>? _sessionListener;
   @override
   String get ticketId => widget.id;
   @override
@@ -475,6 +476,9 @@ class _ConversationState extends State<AlvzyoSupportRequest>
   @override
   void initState() {
     super.initState();
+    _sessionListener??=QuickRideAuth.authStateChanges.listen((_){
+      _cache.removeWhere((key,_)=>key.$1!=QuickRideAuth.currentUser?.id);
+    });
     _cache.removeWhere((key,_)=>key.$1!=_key.$1);
     if (widget.startTurn) {
       _busy = true;
@@ -593,10 +597,10 @@ class _ConversationState extends State<AlvzyoSupportRequest>
         final count=messages.length+(_pending==null?0:1);
         if (_count != count) {
           _count = count;
-          if (_busy || !_scroll.hasClients || _scroll.position.extentAfter < 160) {
+          if (_busy || !_scroll.hasClients || _scroll.position.extentBefore < 160) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && _scroll.hasClients)
-                _scroll.jumpTo(_scroll.position.maxScrollExtent);
+                _scroll.jumpTo(0);
             });
           }
         }
@@ -612,9 +616,10 @@ class _ConversationState extends State<AlvzyoSupportRequest>
           },
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
+            reverse:true,
             controller: _scroll,
             padding: const EdgeInsets.all(16),
-            children: [
+            children: <Widget>[
               _bubble(ticket['description'].toString(),true,ticket['created_at']),
               if (ticket['attachment_path'] case final String path)
                 TextButton(
@@ -627,7 +632,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
               if(_busy) const Text('Waiting for reply…'),
               if(_busy) const LinearProgressIndicator(),
               if(!_busy && !automated) Center(child:Text(supportStatus(ticket['status']))),
-            ],
+            ].reversed.toList(),
           ))),
           if(_error!=null) Padding(padding:const EdgeInsets.all(8),child:Text(_error!)),
           Padding(padding:const EdgeInsets.all(12),child:Row(children:[
