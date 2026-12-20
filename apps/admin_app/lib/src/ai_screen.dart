@@ -36,6 +36,7 @@ class _AiScreenState extends State<AiScreen> {
 
   String? problem;
   int? _lastRequestMs;
+  bool _needsPermission=false;
   bool busy = false;
   int _generation = 0;
   StreamSubscription<dynamic>? auth;
@@ -69,6 +70,7 @@ class _AiScreenState extends State<AiScreen> {
     setState(() {
       busy = true;
       problem = null;
+      _needsPermission=false;
     });
     try {
       final elapsed=Stopwatch()..start();
@@ -76,7 +78,12 @@ class _AiScreenState extends State<AiScreen> {
       if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
       _lastRequestMs=elapsed.elapsedMilliseconds;
       if (response['error'] != null) {
-        setState(() => problem = response['error'].toString());
+        final error=response['error'].toString();
+        _needsPermission=error=='Capability disabled'||error.endsWith('analysis disabled');
+        final service=RegExp(r'servic|disable|enable',caseSensitive:false).hasMatch(prompt.text);
+        setState(() => problem = _needsPermission
+          ? 'Open AI Controls and enable ${service?'Service management':'the required permission'} before sending this request again. No changes were made.'
+          :error);
         return;
       }
       if (action == 'ask') {
@@ -238,7 +245,10 @@ class _AiScreenState extends State<AiScreen> {
       body:SafeArea(child:Column(children:[
         if(busy) const LinearProgressIndicator(),
         Expanded(child:ListView(reverse:true,padding:const EdgeInsets.all(16),children:[
-          if(problem!=null) ListTile(title:Text(problem!),trailing:TextButton(onPressed:busy?null:(){if(prompt.text.isEmpty){_call('panel');}else{_send();}},child:const Text('Retry'))),
+          if(problem!=null) ListTile(title:Text(problem!),trailing:_needsPermission?TextButton(onPressed:busy?null:()async{
+            await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AiScreen(controls:true)));
+            if(mounted) await _call('panel');
+          },child:const Text('AI Controls')):TextButton(onPressed:busy?null:(){if(prompt.text.isEmpty){_call('panel');}else{_send();}},child:const Text('Retry'))),
           if(busy && prompt.text.isNotEmpty) ListTile(title:Text(prompt.text),
             trailing:TextButton(onPressed:()=>setState((){_generation++; busy=false;}),child:const Text('Stop waiting'))),
           for(final row in history) Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

@@ -432,11 +432,17 @@ class QuickRideMaps {
   static Future<QuickRidePlace> retrieveSuggestion(
     QuickRideSearchResult suggestion,
   ) async {
+    var address=suggestion.address;
+    if(suggestion.resultType=='pin'){
+      try {
+        address=await reverseGeocode(suggestion.point).timeout(const Duration(seconds:2));
+      } catch (_) { /* The selected coordinates remain authoritative. */ }
+    }
     return QuickRidePlace(
     point: suggestion.point,
     name: suggestion.name,
-    address: suggestion.address,
-    postalCode: suggestion.postalCode ?? _postal(suggestion.address),
+    address: address,
+    postalCode: suggestion.postalCode ?? _postal(address),
   );
 
   }
