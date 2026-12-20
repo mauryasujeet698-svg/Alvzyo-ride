@@ -152,3 +152,17 @@ export function adminRead(request:string) {
   if(/ride summary|how many (rides|trips|bookings)|(?:rides?|trips?|bookings?) (?:count|today|summary)|(?:total|count|number of) (?:completed |cancelled |failed )?(?:rides?|trips?|bookings?)|आज.*राइड/.test(q)) return {name:"get_ride_summary",args:{}};
   return null;
 }
+
+// Only explicit service commands for a single postal code can expand scope.
+export function serviceScope(request:string) {
+ const q=request.trim().toLowerCase().replace(/[.!]$/,"");
+ const mark=q.match(/^(?:please )?mark ([1-9]\d{5}) (?:as )?(not servic[e]?able|non[- ]?serviceable|serviceable)(?: area)? for (.+)$/);
+ const direct=q.match(/^(?:please )?(enable|disable) (.+?) (?:in|for|at) ([1-9]\d{5})$/);
+ if(!mark&&!direct) return null;
+ const scope=mark?mark[3]:direct![2];
+ const all=/^all (?:vehicles?(?: categories)?|categories)$/.test(scope);
+ const vehicles=all?["*"]:scope.split(/\s*,\s*|\s+and\s+/);
+ if(!all && (vehicles.length<2 || vehicles.some(v=>!(/^[a-z][a-z0-9_]{1,29}$/).test(v)))) return null;
+ return {tool:(mark?mark[2]==="serviceable":direct![1]==="enable")?"enable_service":"disable_service",
+ params:{pincode:mark?mark[1]:direct![3],vehicles}};
+}

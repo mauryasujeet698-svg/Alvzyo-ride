@@ -366,9 +366,7 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
       final results = await QuickRideMaps.searchSuggestions(
         query: value,
         session: _places,
-        proximity: _pickup?.fixTime != null &&
-            DateTime.now().difference(_pickup!.fixTime!) < const Duration(minutes: 1)
-            ? proximity : null,
+        proximity: proximity,
       );
       if (!mounted || epoch != _searchEpoch || _locationSearch.text != value)
         return;
@@ -1293,7 +1291,6 @@ class _CustomerBookingScreenState extends State<CustomerBookingScreen> {
                            name:place['name'],address:place['address'],placeId:place['address'],resultType:'local',
                            point:LatLng((place['latitude'] as num).toDouble(),(place['longitude'] as num).toDouble())))),
                     ],
-                    NearbySearchHelp(onSelected:_chooseLocationSuggestion,query:_locationSearch.text,results:_locationSuggestions,origin:QuickRideMaps.devicePoint),
                     if (_locationSuggestions.isNotEmpty)
                       ..._locationSuggestions.map(
                         (suggestion) => ListTile(

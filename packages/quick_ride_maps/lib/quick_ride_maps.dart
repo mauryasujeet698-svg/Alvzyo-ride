@@ -80,6 +80,19 @@ class QuickRideMaps {
   static String? _postal(String value) =>
       RegExp(r'(?<![0-9])[1-9][0-9]{5}(?![0-9])').firstMatch(value)?.group(0);
 
+  static Future<LatLng?> browsingPoint() async {
+    try {
+      final p=await geo.Geolocator.checkPermission();
+      if(p!=geo.LocationPermission.always && p!=geo.LocationPermission.whileInUse) return null;
+      final last=await geo.Geolocator.getLastKnownPosition().timeout(const Duration(seconds:1));
+      if(last!=null && last.accuracy>0 && last.accuracy<=3000 &&
+          DateTime.now().difference(last.timestamp).abs()<const Duration(minutes:30)){
+        return LatLng(last.latitude,last.longitude);
+      }
+    } catch (_) { /* New GPS acquisition continues separately. */ }
+    return null;
+  }
+
   static geo.Position? _fix;
   static LatLng? get devicePoint {
     final fix = _fix;
@@ -92,6 +105,7 @@ class QuickRideMaps {
     bool forceRefresh = false,
     bool pickup = false,
   }) {
+    if(!forceRefresh && _fix!=null && validFix(_fix!)) return Future.value(_fix!);
     if (pickup) {
       return _pickupAcquisition ??= _freshFix(true).then((fix) {
         _fix = fix;
@@ -246,6 +260,7 @@ class QuickRideMaps {
   static Future<LatLng?> _searchOrigin(LatLng? fallback) async {
     final current = devicePoint;
     if (current != null) return current;
+    if (fallback!=null) return fallback;
     // Refresh a previously granted fix in parallel with typing. Never use
     // a geocoded city centre as the device position.
     try {
@@ -281,6 +296,26 @@ class QuickRideMaps {
     final key = '$q:$language:${bias?.latitude.toStringAsFixed(3)}:${bias?.longitude.toStringAsFixed(3)}';
     return session.run(key, (client) async {
       final origin = devicePoint ?? await _searchOrigin(fallback);
+      final lookup=googlePlaces;
+      if (const bool.fromEnvironment('USE_GOOGLE_MAPS') && defaultTargetPlatform==TargetPlatform.android &&
+          origin!=null && lookup!=null && q.length>=3) {
+        try {
+          final raw=await lookup(q,origin).timeout(const Duration(seconds:4));
+          final rows=<QuickRideSearchResult>[];
+          for(final row in raw){
+            final loc=row['location'];
+            if(loc?['latitude'] is! num || loc?['longitude'] is! num) continue;
+            final providers=[for(final a in row['attributions']??const []) a['provider']??''];
+            rows.add(QuickRideSearchResult(name:row['displayName']?['text']??q,
+              address:[row['formattedAddress']??'','Google Maps',...providers].join(' · '),
+              point:LatLng((loc['latitude'] as num).toDouble(),(loc['longitude'] as num).toDouble()),
+              placeId:row['id'],resultType:'google'));
+          }
+          double rank(QuickRideSearchResult r)=>placeScore(q,r,const Distance()(origin,r.point));
+          rows.sort((a,b)=>rank(a).compareTo(rank(b)));
+          if(rows.isNotEmpty) return rows;
+        } catch (_) { /* Use the open index when unavailable. */ }
+      }
       Future<List<QuickRideSearchResult>> fetch(String term,{String? tag, bool local=false}) async {
         final uri = Uri.https(_placesHost, tag==null?'/api/':'/reverse', {
           if(tag==null)'q':term else ...{'osm_tag':tag,'radius':'50'}, if(tag==null)'countrycode':'IN', 'limit':tag==null?'16':'8','lang':'en',
@@ -329,7 +364,13 @@ class QuickRideMaps {
         }on StateError{ /* Continue with the unrestricted name query. */ }
         on TimeoutException { /* Retry with the same geographic bias. */ }
       }
-      final matches=await fetch(q);
+      Future<List<QuickRideSearchResult>> bounded(String term,{bool local=false}) async {
+        try { return await fetch(term,local:local).timeout(const Duration(seconds:4)); }
+        catch (_) { return <QuickRideSearchResult>[]; }
+      }
+      final searchLocal=origin!=null && q.length>=3 && tag==null;
+      final near=searchLocal?bounded(q,local:true):null;
+      final matches=await bounded(q);
       if (matches.isEmpty && q.endsWith(' junction')) {
         return fetch(q.replaceAll(' junction',' railway station'));
       }
@@ -339,10 +380,10 @@ class QuickRideMaps {
             (RegExp(r'^[a-z]{4,}$').hasMatch(q) ? '${q[0]} ${q.substring(1)}' : q);
         final close=matches.any((r)=>const Distance()(origin,r.point)<15000 &&
             placeScore(q,r,0)<4);
-        if (!close || variant!=q && q.contains(' ')) {
+        if (near!=null) {
           try {
-            final nearby=await fetch(q,local:true);
-            if(variant!=q) nearby.addAll(await fetch(variant,local:true));
+            final nearby=await near;
+            if(!close && variant!=q) nearby.addAll(await bounded(variant,local:true));
             if (nearby.isEmpty && matches.isEmpty && variant!=q && q.length>=5) {
               nearby.addAll(await fetch(q.substring(0,q.length-1),local:true));
             }
@@ -1038,88 +1079,3 @@ class NetworkRecovery {
 }
 
 /// Keep distant destinations available, but distinguish them from local results.
-/// Only the user's explicit tap sends the search phrase to Google Maps.
-class NearbySearchHelp extends StatelessWidget {
-  const NearbySearchHelp({super.key, required this.query, required this.results, this.origin,this.onSelected});
-  final ValueChanged<QuickRideSearchResult>? onSelected;
-  final String query;
-  final List<QuickRideSearchResult> results;
-  final LatLng? origin;
-
-  static Uri searchUri(String query) => Uri.https('www.google.com', '/maps/search/', {
-    'api':'1', 'query':query.trim(),
-  });
-
-  Future<void> _open(BuildContext context,Uri uri) async {
-    try {
-      if(await launchUrl(uri,mode:LaunchMode.externalApplication)) return;
-    } catch (_) { /* Show a visible retry option below. */ }
-    if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content:Text('Could not open Google Maps. Try a nearby landmark.')));
-  }
-
-  Future<void> _search(BuildContext context,LatLng? point) async {
-    final lookup=QuickRideMaps.googlePlaces;
-    if(point==null || lookup==null) return _open(context,searchUri(query));
-    final future=lookup(query.trim(),point);
-    final selected=await Navigator.of(context).push<QuickRideSearchResult>(
-      MaterialPageRoute(builder:(page)=>Scaffold(
-        appBar:AppBar(title:const Text('Google Maps')),
-        body:SafeArea(child:FutureBuilder<List>(
-          future:future,
-          builder:(context,snapshot){
-            if(snapshot.connectionState!=ConnectionState.done) {
-              return const Center(child:CircularProgressIndicator());
-            }
-            final found=<({QuickRideSearchResult place,String attribution})>[];
-            for(final row in snapshot.data??const []){
-              final location=row['location'];
-              if(location?['latitude'] is! num || location?['longitude'] is! num) continue;
-              found.add((place:QuickRideSearchResult(
-                name:row['displayName']?['text']??query,address:row['formattedAddress']??'',
-                placeId:row['id'],resultType:'google',
-                point:LatLng((location['latitude'] as num).toDouble(),(location['longitude'] as num).toDouble())),
-                attribution:[for(final a in row['attributions']??const []) a['provider']??''].join(' ')));
-            }
-            const distance=Distance();
-            found.sort((a,b)=>distance(point,a.place.point).compareTo(distance(point,b.place.point)));
-            const nativeMap=bool.fromEnvironment('USE_GOOGLE_MAPS');
-            return ListView(padding:const EdgeInsets.all(12),children:[
-              ListTile(title:Text(query),subtitle:Text(found.isEmpty ?
-                (snapshot.hasError?'Search unavailable. Try Google Maps directly.':'No matches found.') :
-                nativeMap?'Select a place':'Open a result in Google Maps. To use a pin, copy its coordinates and paste them into destination search.')),
-              for(final item in found) ListTile(
-                leading:Icon(nativeMap?Icons.place:Icons.open_in_new),
-                title:Text(item.place.name),
-                subtitle:Text([item.place.description(point),if(item.attribution.isNotEmpty)item.attribution].join('\n')),
-                onTap:(){
-                  if(nativeMap) {
-                    Navigator.of(page).pop(item.place);
-                  } else {
-                    unawaited(_open(context,Uri.https('www.google.com','/maps/search/',{
-                      'api':'1','query':item.place.name,'query_place_id':item.place.placeId,
-                    })));
-                  }
-                }),
-              TextButton(onPressed:()=>_open(context,searchUri(query)),child:const Text('Open Google Maps ↗')),
-            ]);
-          })))));
-    if(selected!=null && context.mounted) onSelected?.call(selected);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final point=QuickRideMaps.devicePoint ?? origin;
-    if(query.trim().length<2 || results.firstOrNull?.resultType=='pin') return const SizedBox.shrink();
-    final far=point!=null && results.isNotEmpty &&
-        results.every((r)=>const Distance()(point,r.point)>25000);
-    return ListTile(
-      dense:true,
-      leading:const Icon(Icons.travel_explore),
-      title:const Text('Search in Google Maps ↗'),
-      subtitle:Text(far ? 'No matches within 25 km. Paste coordinates here.' :
-          'You can paste latitude, longitude here.'),
-      onTap:()=>_search(context,point),
-    );
-  }
-}

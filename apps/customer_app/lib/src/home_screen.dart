@@ -26,7 +26,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   late final AppLifecycleListener _lifecycle;
   bool _devicePickup = true;
   DateTime? _fixTime;
-  LatLng? _currentPosition;
+  LatLng? _currentPosition, _approximate;
   QuickRidePlace? _pickup;
   QuickRidePlace? _destination;
   List<QuickRideSearchResult> _suggestions = const [];
@@ -72,6 +72,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     }
     // The first launch requests foreground location. If declined, users can
     // still set pickup and destination by searching or tapping the map.
+    unawaited(QuickRideMaps.browsingPoint().then((point){
+      if(mounted && point!=null && _pickup==null && _devicePickup) {
+        setState((){_approximate=point;_mapRecenterSignal++;});
+      }
+    }));
     unawaited(_detectCurrentLocation());
   }
 
@@ -248,7 +253,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       return;
     }
     _searchDebounce = Timer(
-      Duration(milliseconds: value.trim().length == 1 ? 320 : 210),
+      Duration(milliseconds: value.trim().length == 1 ? 450 : 320),
       () => _loadSuggestions(value),
     );
   }
@@ -263,10 +268,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     try {
       final results = await QuickRideMaps.searchSuggestions(
         query: query,
-        session:_places, proximity: QuickRideMaps.devicePoint ?? (_fixTime!=null && DateTime.now().difference(_fixTime!)<const Duration(minutes:1)?_currentPosition:null),
+        session:_places, proximity: _devicePickup?QuickRideMaps.devicePoint??_approximate:_pickup?.point,
       );
       if (!mounted || epoch!=_queryEpoch || query != _searchController.text) return;
-      setState(() => _suggestions = results);
+      final term=QuickRideMaps.normalizeQuery(query).replaceAll(' ','');
+      final local=<QuickRideSearchResult>[];
+      for(final e in [...QuickRideCustomerPreferences.savedPlaces.value,...QuickRideCustomerPreferences.recentPlaces.value]){
+        final address=e['address'].toString();
+        if(!QuickRideMaps.normalizeQuery("${e['name']} $address").replaceAll(' ','').contains(term)) continue;
+        if(local.any((r)=>r.address==address)) continue;
+        local.add(QuickRideSearchResult(name:e['name'],address:address,placeId:address,resultType:'local',
+          point:LatLng((e['latitude'] as num).toDouble(),(e['longitude'] as num).toDouble())));
+      }
+      setState(() => _suggestions = [...local,...results.where((r)=>!local.any((l)=>l.address==r.address))]);
     } catch (error) {
       if (!mounted || epoch!=_queryEpoch || query != _searchController.text) return;
       _failedQuery = query;
@@ -475,10 +489,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       children: [
         QuickRideMapView(
           initialCenter:
-              _pickup?.point ?? _currentPosition ?? const LatLng(25.45, 81.85),
-          initialZoom: 13.5,
+              _pickup?.point ?? _currentPosition ?? _approximate ?? const LatLng(22.5, 79.0),
+          initialZoom: _pickup==null && _currentPosition==null && _approximate==null?4:13.5,
           currentPosition: _currentPosition,
-          cameraTarget: _pickup?.point ?? _currentPosition,
+          cameraTarget: _pickup?.point ?? _currentPosition ?? _approximate,
           pickup: _pickup?.point,
           destination: _destination?.point,
           routePoints: _route?.points ?? const [],
@@ -486,6 +500,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           recenterSignal: _mapRecenterSignal,
           fitRouteBottomInset: 110,
         ),
+        if (_approximate!=null && _pickup==null)
+          const Positioned(top:12,left:12,child:Chip(label:Text('Last known area · confirm pickup'))),
         if (_loadingRoute)
           const Positioned(
             left: 0,
@@ -576,7 +592,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 8),
               const LinearProgressIndicator(minHeight: 2),
             ],
-            NearbySearchHelp(onSelected:_chooseSuggestion,query:_searchController.text,results:_suggestions,origin:_currentPosition),
+            if(!_searching && _suggestions.isEmpty && _searchController.text.trim().length>=2 && _error==null) const Text('No matches. Try a nearby landmark, village or coordinates.'),
             if (_suggestions.isNotEmpty)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),

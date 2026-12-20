@@ -24,47 +24,6 @@ String supportStatus(Object? status) => switch (status) {
   _ => 'Pending',
 };
 
-const _customerQuestions = <String, List<String>>{
-  'ride': [
-    'Where is my driver?',
-    'Where is my pickup PIN?',
-  ],
-  'payment': [
-    'Why did my fare change?',
-    'How do I request a refund?',
-  ],
-  'account': [
-    'Which account should I use?',
-  ],
-  'safety': [
-    'I need help right now',
-  ],
-  'technical': [
-    'Why is the map out of date?',
-    'Why are notifications missing?',
-  ],
-};
-
-const _driverQuestions = <String, List<String>>{
-  'ride': [
-    'Why am I missing offers?',
-    'How do I start a trip?',
-  ],
-  'payment': [
-    'Where can I review earnings?',
-  ],
-  'account': [
-    'Where can I check verification?',
-  ],
-  'safety': [
-    'What should I do in an emergency?',
-  ],
-  'technical': [
-    'Why is my GPS unavailable?',
-    'Why are notifications missing?',
-  ],
-};
-
 final _db = () => QuickRideBackend.client;
 
 Future<T?> _open<T>(BuildContext context, Widget page) =>
@@ -323,12 +282,6 @@ class _RequestFormState extends State<_RequestForm> {
         ),
         if (_category=='safety')
           const Text('For immediate danger in India, call 112. This chat is not an emergency service.'),
-        Wrap(spacing:8,children:[
-          for(final question in (widget.role=='driver'?_driverQuestions:_customerQuestions)[_category]??const <String>[])
-            ActionChip(label:Text(question),onPressed:_busy?null:(){
-              _description.text=question;
-            }),
-        ]),
         TextField(
           controller: _description,
           enabled: !_busy,
@@ -495,33 +448,34 @@ class _ConversationState extends State<AlvzyoSupportRequest>
   String get ticketId => widget.id;
   @override
   void reload() {
-    _data = _load();
+    if(!_busy) _data = _load();
   }
 
   final _reply = TextEditingController();
+  static final _cache=<(String,String),(Map<String,dynamic>,List<Map<String,dynamic>>)>{};
+  late final _key=(QuickRideAuth.currentUser?.id??'',widget.id);
+  String? _pending;
   late var _data = _load();
   String _messageId = const Uuid().v4();
   bool _busy = false;
   String? _error;
 
   Future<(Map<String, dynamic>, List<Map<String, dynamic>>)> _load() async {
-    final ticket = await _db()
-        .from('ride_support_tickets')
-        .select('subject,description,status,ride_id,attachment_path')
-        .eq('id', widget.id)
-        .single();
-    final messages = await _db()
-        .from('ride_support_messages')
-        .select('author_role,body,created_at')
-        .eq('ticket_id', widget.id)
-        .order('created_at')
-        .order('id');
-    return (ticket, messages);
+    final result=await (
+      _db().from('ride_support_tickets').select('subject,description,status,ride_id,attachment_path,created_at').eq('id',widget.id).single(),
+      _db().from('ride_support_messages').select('id,author_role,body,created_at').eq('ticket_id',widget.id).order('created_at').order('id')
+    ).wait;
+    if(QuickRideAuth.currentUser?.id==_key.$1){
+      if(_cache.length>=6) _cache.remove(_cache.keys.first);
+      _cache[_key]=result;
+    }
+    return result;
   }
 
   @override
   void initState() {
     super.initState();
+    _cache.removeWhere((key,_)=>key.$1!=_key.$1);
     if (widget.startTurn) {
       _busy = true;
       unawaited(_answer(null));
@@ -536,7 +490,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
         if(message!=null) 'message':message,
       });
       if(response['saved']!=true) {
-        notice = 'Message saved. Automated support is unavailable. Your request remains in support.';
+        notice = response['error']=='AI limit reached'?'Message saved. AI request limit reached. Try later.':'Message saved. Automated support is unavailable. Your request remains in support.';
       }
     } catch (_) {
       notice = 'Message saved. Could not load an automated reply. Pull down to refresh.';
@@ -545,7 +499,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     final latest = _load();
     setState(()=>_data=latest);
     try { await latest; } catch (_) { notice='Message saved. Refresh to check for replies.'; }
-    if (mounted) setState(() { _busy=false; _error=notice; });
+    if (mounted) setState(() { _busy=false; _pending=null; _error=notice; });
   }
 
   Future<void> _send(bool reopen, {bool followUp = false}) async {
@@ -555,29 +509,32 @@ class _ConversationState extends State<AlvzyoSupportRequest>
       setState(()=>_error='Write a short message before sending.');
       return;
     }
-    setState(() { _busy=true; _error=null; });
+    setState(() { _busy=true; _pending=reply; _error=null; _reply.clear(); });
     final id=_messageId;
     try {
       await _db().rpc('reply_to_support_ticket',params:{
         'p_ticket_id':widget.id,'p_message_id':id,'p_body':reply,'p_reopen':reopen,
       });
     } catch (_) {
-      if(mounted) setState(() { _busy=false; _error='Could not send. Check your connection and try again.'; });
+      if(mounted) setState(() { _busy=false; _reply.text=reply; _pending=null; _error='Could not send. Check your connection and try again.'; });
       return;
     }
-    _messageId=const Uuid().v4();
+
     if(mounted) {
-      _reply.clear();
-      setState(()=>_data=_load());
+      if(!followUp) setState(()=>_data=_load());
     }
     if(followUp) {
       await _answer(id);
     } else if(mounted) {
-      setState(()=>_busy=false);
+      setState((){_busy=false; _pending=null;});
     }
+    _messageId=const Uuid().v4();
   }
 
-  Widget _bubble(String body, bool mine) {
+  Widget _bubble(String body, bool mine, dynamic stamp) {
+    final time=DateTime.tryParse(stamp.toString())?.toLocal();
+    final now=DateTime.now();
+    final day=time==null?'':DateUtils.isSameDay(time,now)?'Today':DateUtils.isSameDay(time,DateTime(now.year,now.month,now.day-1))?'Yesterday':MaterialLocalizations.of(context).formatMediumDate(time);
     final ai=!mine && body.startsWith('[AI] ');
     final colors=Theme.of(context).colorScheme;
     return Align(
@@ -591,6 +548,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
         child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
           if(!mine) Text(ai?'Alvzyo AI':'Alvzyo Support',style:Theme.of(context).textTheme.labelMedium),
           SelectableText(ai?body.replaceFirst(RegExp(r'^\[AI\] [^·]+ · '),''):body),
+          Text(time==null?'Sending…':'$day · ${TimeOfDay.fromDateTime(time).format(context)}',style:Theme.of(context).textTheme.labelSmall),
         ]),
       ),
     );
@@ -620,6 +578,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     appBar: AppBar(title: const Text('Chat with Alvzyo')),
     body: FutureBuilder(
       future: _data,
+      initialData: _cache[_key],
       builder: (context, snapshot) {
         if (snapshot.hasError)
           return Center(
@@ -631,9 +590,10 @@ class _ConversationState extends State<AlvzyoSupportRequest>
         if (!snapshot.hasData)
           return const Center(child: CircularProgressIndicator());
         final (ticket, messages) = snapshot.data!;
-        if (_count != messages.length) {
-          _count = messages.length;
-          if (!_scroll.hasClients || _scroll.position.extentAfter < 160) {
+        final count=messages.length+(_pending==null?0:1);
+        if (_count != count) {
+          _count = count;
+          if (_busy || !_scroll.hasClients || _scroll.position.extentAfter < 160) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && _scroll.hasClients)
                 _scroll.jumpTo(_scroll.position.maxScrollExtent);
@@ -655,14 +615,16 @@ class _ConversationState extends State<AlvzyoSupportRequest>
             controller: _scroll,
             padding: const EdgeInsets.all(16),
             children: [
-              _bubble(ticket['description'].toString(),true),
+              _bubble(ticket['description'].toString(),true,ticket['created_at']),
               if (ticket['attachment_path'] case final String path)
                 TextButton(
                   onPressed: () => _viewAttachment(path),
                   child: const Text('View screenshot'),
                 ),
               for(final message in messages)
-                _bubble(message['body'].toString(), message['author_role']=='owner'),
+                _bubble(message['body'].toString(), message['author_role']=='owner',message['created_at']),
+              if(_pending!=null && !messages.any((m)=>m['id']==_messageId)) _bubble(_pending!,true,null),
+              if(_busy) const Text('Waiting for reply…'),
               if(_busy) const LinearProgressIndicator(),
               if(!_busy && !automated) Center(child:Text(supportStatus(ticket['status']))),
             ],

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'firebase_turn.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
@@ -33,6 +34,10 @@ class QuickRideBackend {
   }
 
   static Future<void>? _attestation;
+  static Future<String?>? _pendingToken;
+  static Future<String?> _token() => _pendingToken ??=
+      FirebaseAppCheck.instance.getToken().whenComplete(()=>_pendingToken=null);
+
   static Future<Map<String, dynamic>> ai(Map<String, dynamic> request) async {
     final account = client.auth.currentUser?.id;
     String? token;
@@ -42,9 +47,11 @@ class QuickRideBackend {
             ? const AndroidDebugProvider()
             : const AndroidPlayIntegrityProvider(),
       )).timeout(const Duration(seconds: 3));
-      token = await FirebaseAppCheck.instance.getToken().timeout(
-        const Duration(seconds: 12),
+      token = await _token().timeout(
+        const Duration(seconds: 2),
       );
+    } on TimeoutException {
+      // Keep the in-flight token request for the next call. Server policy still applies.
     } catch (_) {
       _attestation = null;
     }

@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { attest, configured, generate, model, interactive, gemini } from "./model.ts";
-import { guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
+import { serviceScope, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
 const url = Deno.env.get("SUPABASE_URL")!,
   key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db = createClient(url, key, {
@@ -38,18 +38,14 @@ async function supportTurn(info:Record<string,unknown>) {
   const guard=supportGuard(info);
   if(guard) return guard;
   const redact=(value:unknown)=>clean(String(value??"")).replace(/(?:\+?\d[ -]?){6,}|\b[0-9a-f-]{32,}\b/gi,"[removed]").slice(0,800);
-  const sensitive=/refund|payment|kyc|bank|debit|card|charged|paid|रिफंड|भुगतान/i;
+  const history=Array.isArray(info.ownerHistory)?info.ownerHistory.map(String):[];
   const question=String(info.question);
-  const prior=String(info.previous??"");
-  // Only send intent for financial issues, never payment details.
-  const intent=(text:string)=>text.match(/refund|payment|kyc|bank|debit|card|charged|paid|रिफंड|भुगतान|cancelled|twice|pending|urgent|right now|still|failed|earnings/gi)?.slice(0,10).join(" ");
-  const financial=sensitive.test(question+" "+prior);
-  const recent=Array.isArray(info.ownerHistory)?info.ownerHistory.slice(-3).map(x=>sensitive.test(String(x))?intent(String(x)):redact(x).slice(0,180)):[];
-
-  const result=await gemini(supportInstruction,{
+  const language=[...history,question].join(" ").match(/(?:talk|answer|speak|reply|respond|write)(?: to me)?(?: in)? (?:Hindi|English|Hinglish)|(?:Hindi|English|Hinglish|हिंदी|हिन्दी) (?:me|mein|में)/gi)?.at(-1);
+  const safe=(v:unknown)=>redact(v).replace(/(?:[\w.-]+@[\w.-]+|(?:pin|otp|password|account number|upi|cvv)\s*[:=-]?\s*\S+|\d{3,})/gi,"[private]");
+  const result=await gemini(supportInstruction+" Respect explicit languagePreference across turns, even when the topic changes. Use only verifiedContext for account facts. When a transaction is missing, describe the gap and ask for the ride to be linked, never invent refund status. This IS the help screen, never direct users back to Help. Provide a different next step if the previous one failed. Answer unrelated general questions too.",{
     role:info.role,category:info.category,attachment:Boolean(info.attachment),
-    question:financial?intent(question)??"Follow-up about the same issue":redact(question),
-    previous:financial?intent(prior):redact(prior),recent,
+    languagePreference:language,question:safe(question),previous:safe(info.previous),
+    recent:history.slice(-4).map(x=>safe(x).slice(0,200)),verifiedContext:info.verified,
     facts:guidance(info.role),
   });
   return checkedAnswer(result.answer);
@@ -112,7 +108,7 @@ Deno.serve(async (req) => {
         }
         const decision=await gemini(adminInstruction,{question:"check total rides today"});
         const hello=await gemini(adminInstruction,{question:"hello, please reply in Hindi"});
-        const help=await supportTurn({role:"customer",question:"Why are notifications missing?"});
+        const help=await supportTurn({role:"customer",question:"talk in hindi",previous:"Mera paisa kahan hai / Refund request",verified:{rideStatus:"cancelled",payment:"no payment record found"}});
         const follow=await supportTurn({role:"driver",question:"GPS is precise and notifications are on. What else can I check?",previous:"I am not receiving ride offers. / Check GPS and notifications."});
         return reply({model,tool:decision.name,hello:hello.args?.answer,customer:help.answer,driver:follow.answer});
       } catch(err) { return reply({error:providerError(err)},502); }
@@ -199,7 +195,7 @@ Deno.serve(async (req) => {
           await rpc('support', {ticket: input.ticket, message: input.message});
         const ticket = info.ticket ?? String(input.ticket);
         const message = input.turn ? undefined : input.message;
-        if (!info.id) return reply({ manual: true });
+        if (!info.id) return reply({ manual: true,error:info.error });
         if (!info.previous) {
           const half = Math.floor(info.question.length/2);
           if(info.question.slice(0,half)===info.question.slice(half+1) && info.question[half]===" ")
@@ -207,6 +203,20 @@ Deno.serve(async (req) => {
         }
         let response;
         try {
+          const verified:Record<string,unknown>={};
+          if(info.ride) verified.rideStatus=info.ride.status;
+          if(info.linkedRide && info.ride) {
+            const {data,error}=await db.from("payment_records").select("status,refunded_amount")
+              .eq("ride_id",info.linkedRide).eq(info.role==="driver"?"payee_user_id":"payer_user_id",uid)
+              .order("created_at",{ascending:false}).limit(1);
+            verified.payment=error?"lookup unavailable":data?.length?
+              {status:data[0].status,refundRecorded:Number(data[0].refunded_amount)>0}:"no payment record found";
+          }
+          if(info.role==="driver"){
+            const {data}=await db.from("driver_profiles").select("verification_status,availability_status").eq("user_id",uid).maybeSingle();
+            if(data) verified.driver=data;
+          }
+          info.verified=verified;
           response=await supportTurn(info);
         } catch(err) {
           console.warn("Support provider",providerError(err));
@@ -241,7 +251,9 @@ Deno.serve(async (req) => {
         }
         const { id, error, branding } = turn ?? await rpc("ask", { request });
         if (!id) return reply({ error });
-        const local = interactive() ? null : adminRead(request);
+        const scope=serviceScope(request);
+        if(scope) return reply(await rpc("plan",{id,...scope}));
+        const local = adminRead(request);
         if (!interactive() && firebase && !turn && !local) return reply({turn:id,tools,branding,context:clean(request)});
         let parsed;
         try {
@@ -284,7 +296,10 @@ Deno.serve(async (req) => {
             return reply(await rpc('plan',{id,tool:'rename_assistant',params:{name}}));
           }
           if (parsed?.name === 'get_identity') return reply(await rpc('plan',{id,tool:parsed.name,params:{}}));
-          if (['get_fares','get_pincode','enable_service','disable_service','set_vehicle_fare','add_service_pincode'].includes(parsed?.name)) {
+          if (['enable_service','disable_service'].includes(parsed.name) && /\ball\b|\band\b|,|\bevery\b/i.test(request)) {
+            throw Error("Please specify one pincode and the full list of category codes, or all vehicles.");
+          }
+          if (['get_fares' ,'get_pincode','enable_service','disable_service','set_vehicle_fare','add_service_pincode'].includes(parsed?.name)) {
             const pin = String(args.pincode ?? '');
             const vehicle = String(args.vehicle ?? '').toLowerCase();
             const explicit = request.match(/\b[1-9]\d{5}\b/g);
@@ -309,7 +324,7 @@ Deno.serve(async (req) => {
         } catch (e) {
           const message = e instanceof Error ? e.message : "Clarify scope";
           await rpc("failed", { id, message });
-          return reply({ error: message });
+          return reply({ result: message });
         }
         if (["get_quote_conversion","get_notification_health"].includes(parsed.name)) {
           const {data,error} = await db.rpc("ai_metrics",{

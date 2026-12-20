@@ -105,3 +105,10 @@ Deno.test("Admin screenshot and follow-up refund",()=>{
  check(validate(q,"get_ride_summary",{}).period==="today");
  check(!supportGuard({question:"right now",previous:"give me refund",category:"other"}));
 });
+import {serviceScope} from "../functions/ride-ai/policy.ts";
+Deno.test("Service scope recognizes explicit categories and one pin only",()=>{
+ const all=serviceScope("mark 226001 as not servicable area for all vehicles categories");
+ check(all?.tool==="disable_service" && all.params.vehicles[0]==="*");
+ check(serviceScope("Disable auto and bike in 226001")?.params.vehicles.length===2);
+ check(!serviceScope("disable all vehicles in 226001 and 226002"));
+});

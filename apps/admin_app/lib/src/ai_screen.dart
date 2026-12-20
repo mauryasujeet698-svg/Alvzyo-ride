@@ -132,6 +132,7 @@ class _AiScreenState extends State<AiScreen> {
         }
         if (history.length > 10) history.removeLast();
         prompt.clear();
+        if(id==null) return;
       }
       final next = action == 'panel'
           ? response
@@ -310,7 +311,7 @@ class _AiScreenState extends State<AiScreen> {
                           }),
                   ),
                 const Text(
-                  'Master AI overrides every switch. Every write needs confirmation. Bulk operations are unavailable here.',
+                  'Master AI overrides every switch. Every write needs confirmation. Service changes can include multiple categories in one pincode.',
                 ),
                 ExpansionTile(
                   title: const Text('AI Activity · recent commands and results'),

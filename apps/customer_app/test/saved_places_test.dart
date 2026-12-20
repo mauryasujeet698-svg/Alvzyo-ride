@@ -5,11 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('external Maps link encodes the destination without including device coordinates', () {
-    final uri=NearbySearchHelp.searchUri(' V-Mart & Co ');
-    expect(uri.host,'www.google.com');
-    expect(uri.queryParameters,{'api':'1','query':'V-Mart & Co'});
-  });
   test('nearby shop spelling and partial names retain proximity', () {
     const row=QuickRideSearchResult(placeId:'local',point:LatLng(25.9,81.99),
         name:'V-Mart',address:'Market Road',resultType:'shop');
