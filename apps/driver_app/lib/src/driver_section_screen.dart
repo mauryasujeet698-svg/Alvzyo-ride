@@ -393,18 +393,32 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     }
   }
 
+  static final _pending=<(String,String),Future<dynamic>>{};
+  static StreamSubscription<dynamic>? _cacheSession;
   static final _cache=<(String,String),(DateTime,dynamic)>{};
   (String,String) get _key=>(_account??'',widget.section);
   dynamic get _cached=>_account==null?null:_cache[_key]?.$2;
   Future<dynamic> _load({bool force=false}) async {
     final key=_key;
-    if(_account==null || !const ['details','documents','profile','rides'].contains(widget.section)) return _fetch();
-    if(force) _cache.clear();
+    if(_account==null || !const ['details','documents','profile','rides','earnings'].contains(widget.section)) return _fetch();
+    _cacheSession??=QuickRideAuth.authStateChanges.listen((_){
+      final id=QuickRideAuth.currentUser?.id;
+      _cache.removeWhere((k,_)=>k.$1!=id);
+      _pending.removeWhere((k,_)=>k.$1!=id);
+    });
+    if(force && widget.section=='details') _cache.remove((_account!,'profile'));
     final entry=_cache[key];
-    if(entry!=null && DateTime.now().difference(entry.$1)<const Duration(seconds:20)) return entry.$2;
-    final value=await _fetch();
-    if(mounted && _key==key && QuickRideAuth.currentUser?.id==key.$1) _cache[key]=(DateTime.now(),value);
-    return value;
+    final ttl=const ['rides','earnings'].contains(widget.section)?const Duration(seconds:20):const Duration(minutes:3);
+    if(!force && entry!=null && DateTime.now().difference(entry.$1)<ttl) return entry.$2;
+    if(!force && _pending.containsKey(key)) return _pending[key]!;
+    final fetch=_pending[key]=_fetch();
+    try {
+      final value=await fetch;
+      if(identical(fetch,_pending[key]) && QuickRideAuth.currentUser?.id==key.$1) _cache[key]=(DateTime.now(),value);
+      return value;
+    } finally {
+      if(identical(fetch,_pending[key])) _pending.remove(key);
+    }
   }
   Future<dynamic> _fetch() async {
     if (!QuickRideBackend.isInitialized || QuickRideAuth.currentUser == null) {
@@ -421,35 +435,27 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
             .limit(50);
       case 'profile':
       case 'details':
-        final profile = await QuickRideBackend.client
+        final profile = QuickRideBackend.client
             .rpc('my_driver_profile')
             .maybeSingle();
         if (widget.section == 'profile') {
           return {
-            'profile': profile,
+            'profile': await profile,
             'nickname': (await SharedPreferences.getInstance()).getString(
               'nickname_${user.id}',
             ),
           };
         }
-        final response = await QuickRideBackend.invoke(
-          'driver-ride-actions',
-          body: const {'action': 'get_my_driver_details'},
-        );
-        return {
-          'profile': profile,
-          'driver': response.data['driver'],
-          'request': await QuickRideBackend.client
-              .from('driver_change_requests')
-              .select('status,proposed,created_at')
-              .eq('driver_id', user.id)
-              .order('created_at', ascending: false)
-              .limit(1)
-              .maybeSingle(),
-          'nickname': (await SharedPreferences.getInstance()).getString(
-            'nickname_${user.id}',
-          ),
-        };
+        final parts=await (
+          profile,
+          QuickRideBackend.invoke('driver-ride-actions',body:const {'action':'get_my_driver_details'}),
+          QuickRideBackend.client.from('driver_change_requests')
+            .select('status,proposed,created_at').eq('driver_id',user.id)
+            .order('created_at',ascending:false).limit(1).maybeSingle(),
+          SharedPreferences.getInstance()
+        ).wait;
+        return {'profile':parts.$1,'driver':parts.$2.data['driver'],'request':parts.$3,
+          'nickname':parts.$4.getString('nickname_${user.id}')};
       case 'documents':
         final response = await QuickRideBackend.invoke(
           'driver-ride-actions',
@@ -763,7 +769,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                       return;
                     }
                     await context.push('/section/$route');
-                    if (mounted && route == 'details')
+                    if (mounted && route == 'details' && _cached==null)
                       setState(() => _data = _load(force:true));
                   },
                 ),
@@ -1080,6 +1086,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                         ],
                         if (needsData && signedIn)
                           FutureBuilder<dynamic>(
+                            key:ValueKey(_key),
                             future: _data,
                             initialData:_cached,
                             builder: (context, snapshot) {

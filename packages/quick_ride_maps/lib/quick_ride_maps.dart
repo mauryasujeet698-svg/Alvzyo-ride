@@ -115,7 +115,7 @@ class QuickRideMaps {
     }
     return _pickupAcquisition ?? (_acquiring ??= _freshFix(false).then((fix) {
     if (_fix == null || fix.timestamp.isAfter(_fix!.timestamp)) _fix = fix;
-    if (kDebugMode) debugPrint('GPS ${fix.timestamp} ±${fix.accuracy} m ${fix.latitude},${fix.longitude}');
+
     return fix;
   }).whenComplete(() => _acquiring = null));
   }
@@ -133,8 +133,11 @@ class QuickRideMaps {
 
   static Future<geo.Position> _freshFix(bool pickup) async {
     if (!await geo.Geolocator.isLocationServiceEnabled()) {
+      await Future<void>.delayed(const Duration(milliseconds:450));
+      if(!await geo.Geolocator.isLocationServiceEnabled())
+
       throw StateError(
-        'Location services are disabled. Enable GPS and try again.',
+        'Android location is off. Turn on Location in Settings to use GPS.',
       );
     }
     var permission = await geo.Geolocator.checkPermission();
@@ -171,8 +174,10 @@ class QuickRideMaps {
                 },
               ),
             )
-            .timeout(const Duration(seconds: 18))
-            .first;
+            .timeout(const Duration(seconds: 18),onTimeout:(sink){
+              sink.addError(TimeoutException('GPS acquisition'));
+              sink.close();
+            }).first;
       } on TimeoutException {
         // Restart the location request once after a stalled or coarse stream.
         try {
@@ -454,7 +459,7 @@ class QuickRideMaps {
     'reverse:${point.latitude.toStringAsFixed(5)}:${point.longitude.toStringAsFixed(5)}:$language',
     const Duration(minutes: 2),
     () async {
-      if(kDebugMode) debugPrint('Reverse geocoding $point');
+
       final labels=<String>{};
       try {
         final places=await native.placemarkFromCoordinates(point.latitude,point.longitude)
@@ -1051,10 +1056,10 @@ class _QuickRideMapViewState extends State<QuickRideMapView> with AutomaticKeepA
               elevation: 2,
               color: Theme.of(context).colorScheme.errorContainer,
               borderRadius: BorderRadius.circular(12),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
+              child: TextButton(
+                onPressed:()=>setState((){_tileError=false; _tileGeneration++;}),
                 child: Text(
-                  'Map tiles are temporarily unavailable. Check your connection and retry.',
+                  'Map unavailable. Tap to reload tiles.',
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1108,3 +1113,54 @@ class NetworkRecovery {
 }
 
 /// Keep distant destinations available, but distinguish them from local results.
+
+
+/// Keeps browsing and manual pin selection available while Android GPS is off.
+class LocationRecovery extends StatefulWidget {
+  const LocationRecovery({super.key,required this.retry});
+  final VoidCallback retry;
+  @override
+  State<LocationRecovery> createState()=>_LocationRecoveryState();
+}
+class _LocationRecoveryState extends State<LocationRecovery> {
+  StreamSubscription<geo.ServiceStatus>? _subscription;
+  late final AppLifecycleListener _lifecycle;
+  bool? _enabled;
+  bool _blocked=false;
+  int _epoch=0;
+  @override
+  void initState(){
+    super.initState();
+    _lifecycle=AppLifecycleListener(onResume:_check);
+    _check();
+    try {
+      _subscription=geo.Geolocator.getServiceStatusStream().listen((_)=>_check(),onError:(_){});
+    } catch (_) {}
+  }
+  Future<void> _check() async {
+    final epoch=++_epoch;
+    try {
+      final enabled=await geo.Geolocator.isLocationServiceEnabled();
+      final blocked=await geo.Geolocator.checkPermission()==geo.LocationPermission.deniedForever;
+      if(!mounted || epoch!=_epoch) return;
+      final retry=enabled && !blocked && (_enabled==false || _blocked);
+      setState((){_enabled=enabled; _blocked=blocked;});
+      if(retry) widget.retry();
+    } catch (_) {}
+  }
+  @override
+  void dispose(){_subscription?.cancel();_lifecycle.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context){
+    if(_enabled!=false && !_blocked) return const SizedBox.shrink();
+    return Material(borderRadius:BorderRadius.circular(12),child:TextButton.icon(
+      icon:const Icon(Icons.location_off_outlined),
+      label:Text(_enabled==false?'Turn on Location':'Allow location access'),
+      onPressed:()async{
+        try{
+          if(_enabled==false){await geo.Geolocator.openLocationSettings();}
+          else{await geo.Geolocator.openAppSettings();}
+        }catch(_){if(mounted) widget.retry();}
+      }));
+  }
+}

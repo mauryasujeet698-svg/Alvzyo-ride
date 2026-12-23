@@ -763,6 +763,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       final position = await QuickRideMaps.currentPosition();
       if (!mounted) return;
       setState(() {
+        if(_message?.startsWith('Android location')==true || _message?.startsWith('GPS updates')==true || _message?.startsWith('Location unavailable')==true) _message=null;
         if (!silent || _currentPosition == null) _mapRecenterSignal++;
         _showPosition(LatLng(position.latitude, position.longitude));
       });
@@ -805,13 +806,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           QuickRideMapView(
             userAgentPackageName: 'com.alvzyo.ride.driver',
             key: const ValueKey('alvzyo-driver-map'),
-            initialCenter: _currentPosition ?? const LatLng(25.45, 81.85),
-            initialZoom: 13.5,
+            initialCenter: _currentPosition ?? const LatLng(22.5,79),
+            initialZoom: _currentPosition==null?4:13.5,
             currentPosition: _currentPosition,
             cameraTarget: _currentPosition,
             followCurrentPosition: false,
             recenterSignal: _mapRecenterSignal,
           ),
+          if(offer==null) Positioned(bottom:28,left:12,child:LocationRecovery(retry:(){
+            unawaited(_detectCurrentPosition());
+            if(_online){
+              _locationSubscription?.cancel();
+              _locationSubscription=null;
+              _startLocationUpdates();
+            }
+          })),
           if(offer==null && _locationLabel!=null)
             Positioned(top:MediaQuery.paddingOf(context).top+8,left:12,right:56,
               child:IgnorePointer(child:Card(child:Padding(padding:const EdgeInsets.all(8),

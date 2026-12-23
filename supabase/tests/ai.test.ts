@@ -112,3 +112,14 @@ Deno.test("Service scope recognizes explicit categories and one pin only",()=>{
  check(serviceScope("Disable auto and bike in 226001")?.params.vehicles.length===2);
  check(!serviceScope("disable all vehicles in 226001 and 226002"));
 });
+import {resolveService} from "../functions/ride-ai/policy.ts";
+Deno.test("Conversation context preserves one pincode without broadening a vehicle change",()=>{
+ const resolve=(q:string,history:string[]=[])=>resolveService(q,history,["auto","bike"]);
+ check(resolve("226001 mark this pincode not serviceable for all categories.")?.tool==="disable_service");
+ check(resolve("all categories",["Disable vehicles in 226001"])?.params.pincode==="226001");
+ check(resolve("Enable Auto in this area",["check 226001"])?.params.vehicle==="auto");
+ check(resolve("disable it",["check bike in 226001"])?.params.vehicle==="bike");
+ check(!resolve("yes",["disable all vehicles in 226001"]));
+ check(!resolve("all categories",["disable for 226001 and 230001"]));
+ check(!resolve("disable it",["bike and auto in 226001"]));
+});

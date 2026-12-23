@@ -440,6 +440,15 @@ class AlvzyoSupportRequest extends StatefulWidget {
   State<AlvzyoSupportRequest> createState() => _ConversationState();
 }
 
+List<Map<String,dynamic>> chronologicalMessages(List<Map<String,dynamic>> rows){
+  final sorted=List<Map<String,dynamic>>.of(rows);
+  sorted.sort((a,b){
+    final order=DateTime.parse(a['created_at']).compareTo(DateTime.parse(b['created_at']));
+    return order==0?a['id'].toString().compareTo(b['id'].toString()):order;
+  });
+  return sorted;
+}
+
 class _ConversationState extends State<AlvzyoSupportRequest>
     with _LiveSupport<AlvzyoSupportRequest> {
   final _scroll = ScrollController();
@@ -462,10 +471,11 @@ class _ConversationState extends State<AlvzyoSupportRequest>
   String? _error;
 
   Future<(Map<String, dynamic>, List<Map<String, dynamic>>)> _load() async {
-    final result=await (
+    final loaded=await (
       _db().from('ride_support_tickets').select('subject,description,status,ride_id,attachment_path,created_at').eq('id',widget.id).single(),
-      _db().from('ride_support_messages').select('id,author_role,body,created_at').eq('ticket_id',widget.id).order('created_at').order('id')
+      _db().from('ride_support_messages').select('id,author_role,body,created_at').eq('ticket_id',widget.id).order('created_at')
     ).wait;
+    final result=(loaded.$1,chronologicalMessages(loaded.$2));
     if(QuickRideAuth.currentUser?.id==_key.$1){
       if(_cache.length>=6) _cache.remove(_cache.keys.first);
       _cache[_key]=result;
@@ -593,6 +603,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
           );
         if (!snapshot.hasData)
           return const Center(child: CircularProgressIndicator());
+        if(QuickRideAuth.currentUser?.id!=_key.$1) return const SizedBox.shrink();
         final (ticket, messages) = snapshot.data!;
         final count=messages.length+(_pending==null?0:1);
         if (_count != count) {

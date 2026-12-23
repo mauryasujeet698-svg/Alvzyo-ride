@@ -166,3 +166,29 @@ export function serviceScope(request:string) {
  return {tool:(mark?mark[2]==="serviceable":direct![1]==="enable")?"enable_service":"disable_service",
  params:{pincode:mark?mark[1]:direct![3],vehicles}};
 }
+
+export function resolveService(text:string, recent:string[], codes:string[]):{tool:string,params:Record<string,unknown>}|null {
+ const normalized=text.trim().toLowerCase().replace(/[.!]$/,"").replace(/\s+/g," ");
+ const alone=normalized.match(/^([1-9]\d{5}) (?:mark |make )?(?:this )?(?:pin ?code |area )?(?:as )?(not servic[e]?able|non[- ]?serviceable|serviceable)(?: area)? for (.+)$/);
+ if(alone) return serviceScope("mark "+alone[1]+" "+alone[2]+" for "+alone[3]);
+ const explicit=serviceScope(normalized);
+ if(explicit) return explicit;
+ const prev=recent.slice(-3).reverse().map(x=>x.toLowerCase());
+ const before=prev.find(x=>/\b(?:disable|enable|not servic[e]?able|non[- ]?serviceable|serviceable)\b/.test(x));
+ const pins=(v:string):string[]=>v.match(/\b[1-9]\d{5}\b/g)??[];
+ const last=prev.find(x=>pins(x).length>0)??"";
+ const pin=pins(normalized).length===1?pins(normalized)[0]:pins(last).length===1?pins(last)[0]:null;
+ if(!pin || pins(normalized).length>1) return null;
+ if(/^all (?:categories|vehicles|vehicle categories)(?: (?:in )?\d{6})?$/.test(normalized) && before &&
+    (!pins(before).length||pins(before).includes(pin)) && !/except|\bnot (?:enable|disable)|\bor\b/.test(before)){
+   const disable=/disable|not servic[e]?able|non[- ]?serviceable/.test(before);
+   return serviceScope((disable?"disable":"enable")+" all vehicles in "+pin);
+ }
+ const cmd=normalized.match(/^(enable|disable) ([a-z0-9_]+)(?: in (?:this area|this pincode|[1-9]\d{5})| there)?$/);
+ if(!cmd) return null;
+ const categories=codes.map(x=>x.toLowerCase());
+ const prior=categories.filter(c=>(prev[0]??"").split(/[^a-z0-9_]+/).includes(c));
+ const code=cmd[2]==="it" && prior.length===1?prior[0]:cmd[2];
+ if(!categories.includes(code)) return null;
+ return {tool:cmd[1]+"_service",params:{pincode:pin,vehicle:code}};
+}

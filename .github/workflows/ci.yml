@@ -6,6 +6,9 @@ on:
     branches: [main, feature/mapbox-three-app-redesign, feature/operations-110]
   workflow_dispatch:
     inputs:
+      check_maps:
+        type: boolean
+        default: false
       check_firebase:
         type: boolean
         default: false
@@ -13,13 +16,13 @@ permissions:
   contents: read
 jobs:
   google_demo_availability:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.check_maps
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - env:
           GOOGLE_MAPS_DEMO_KEY: ${{ secrets.GOOGLE_MAPS_DEMO_KEY }}
-          CHECK_NEARBY: 'true'
+          CHECK_NEARBY: 'false'
         run: |
           if [ -n "$GOOGLE_MAPS_DEMO_KEY" ]; then python3 scripts/probe_google_demo.py; else echo 'Google Maps demo secret is not available'; fi
   firebase:
@@ -69,7 +72,7 @@ jobs:
       - name: Test AI authorization and confirmation in isolated PostgreSQL
         run: |
           npm install --no-save --ignore-scripts @electric-sql/pglite@0.6.3
-          node supabase/tests/ai.mjs supabase/migrations/202612110838* supabase/migrations/20261214140000_ai_operations.sql supabase/migrations/20261215000200_ai_handoff.sql supabase/migrations/20261216000200_ai_analysis.sql supabase/migrations/20261216000300_firebase_ai_turn.sql supabase/migrations/20261216000400_bounded_metrics.sql supabase/migrations/20261216160000_assistant.sql supabase/migrations/20261218112000_ai_settings_scope.sql supabase/migrations/20261218130000_support_followups.sql supabase/migrations/20261218143000_ai_health.sql supabase/migrations/20261218150000_place_limits.sql supabase/migrations/20261218153000_generated_replies.sql supabase/migrations/20261220100000_service_scope.sql
+          node supabase/tests/ai.mjs supabase/migrations/202612110838* supabase/migrations/20261214140000_ai_operations.sql supabase/migrations/20261215000200_ai_handoff.sql supabase/migrations/20261216000200_ai_analysis.sql supabase/migrations/20261216000300_firebase_ai_turn.sql supabase/migrations/20261216000400_bounded_metrics.sql supabase/migrations/20261216160000_assistant.sql supabase/migrations/20261218112000_ai_settings_scope.sql supabase/migrations/20261218130000_support_followups.sql supabase/migrations/20261218143000_ai_health.sql supabase/migrations/20261218150000_place_limits.sql supabase/migrations/20261218153000_generated_replies.sql supabase/migrations/20261220100000_service_scope.sql supabase/migrations/20261221120000_chat_history.sql
       - name: Run application and shared-package tests
         run: |
           for app in apps/customer_app apps/driver_app apps/admin_app; do

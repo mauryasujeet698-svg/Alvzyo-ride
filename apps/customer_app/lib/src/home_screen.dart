@@ -184,6 +184,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted || epoch != _pickupEpoch) return;
       final point = LatLng(position.latitude, position.longitude);
       setState(() {
+        _error=null;
         _devicePickup = true;
         _fixTime = position.timestamp;
         _currentPosition = point;
@@ -517,6 +518,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           recenterSignal: _mapRecenterSignal,
           fitRouteBottomInset: 110,
         ),
+        Positioned(bottom:26,left:12,child:LocationRecovery(retry:(){
+          if(_devicePickup && !_selectingPickup && !_loadingLocation) unawaited(_detectCurrentLocation(fresh:true));
+        })),
         if (_approximate!=null && _pickup==null)
           const Positioned(top:12,left:12,child:Chip(label:Text('Last known area · confirm pickup'))),
         if (_loadingRoute)

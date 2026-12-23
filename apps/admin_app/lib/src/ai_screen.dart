@@ -1,3 +1,5 @@
+import 'chat_history.dart';
+import 'package:uuid/uuid.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
@@ -34,7 +36,30 @@ class _AiScreenState extends State<AiScreen> {
   Map panel = {};
   final history = <(String, Object)>[];
 
+  String chat=const Uuid().v4();
+  bool older=false;
   String? problem;
+  void _newChat(){
+    setState((){chat=const Uuid().v4();history.clear();prompt.clear();older=false;problem=null;});
+  }
+  Future<void> _openChat({bool append=false}) async {
+    final selected=append?chat:await Navigator.of(context).push<String>(MaterialPageRoute(builder:(_)=>const ChatHistory()));
+    if(!mounted || selected==null)return;
+    if(selected.isEmpty){_newChat();return;}
+    setState(()=>busy=true);
+    try{
+      final rows=await chatRows('open',chat:selected,offset:append?history.length:0);
+      if(!mounted || account!=QuickRideAuth.currentUser?.id)return;
+      if(!append){history.clear();prompt.clear();chat=selected;problem=null;}
+      for(final row in rows){
+        final Object result=row['result']??row['state']??'Unavailable';
+        history.add((row['request'].toString(),row['state']=='proposed'?
+          'Previous preview only. Send the request again to confirm a fresh preview.':result));
+      }
+      older=rows.length==40;
+    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Conversation unavailable.')));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
   int? _lastRequestMs;
   bool _needsPermission=false;
   bool busy = false;
@@ -123,7 +148,7 @@ class _AiScreenState extends State<AiScreen> {
               account != QuickRideAuth.currentUser?.id)
             return;
           final done = await QuickRideBackend.ai({
-            'action': 'confirm',
+            'action': 'confirm','chat':chat,
             'id': id,
           });
           if (!mounted || generation != _generation || account != QuickRideAuth.currentUser?.id) return;
@@ -133,14 +158,14 @@ class _AiScreenState extends State<AiScreen> {
           }
           history.insert(0, (
             params['request'],
-            'Confirmed · ${done['result']}',
+            {'Confirmed':done['result']},
           ));
         } else {
           final result = response['result'];
           final Object display = result ?? 'No results';
           history.insert(0, (params['request'], display));
         }
-        if (history.length > 10) history.removeLast();
+
         prompt.clear();
         if(id==null) return;
       }
@@ -175,6 +200,17 @@ class _AiScreenState extends State<AiScreen> {
   }
 
   Widget _value(dynamic value) {
+    if(value is Map && value['categories'] is List && value['pincode']!=null){
+      final rows=value['categories'] as List;
+      return Text("Pincode ${value['pincode']}\n${rows.map((r)=>"${r['name']} · ${r['before']==true?'Enabled':'Disabled'} → ${r['after']==true?'Enabled':'Disabled'}").join('\n')}");
+    }
+    if(value is Map && value.containsKey('requests') && value.containsKey('completed')){
+      return Text("${value['requests']} ride requests · ${value['completed']} completed · ${value['cancelled']??0} cancelled");
+    }
+    if(value is Map && value['per_km_rate']!=null){
+      return Text("Base fare ₹${value['base_fare']} · ₹${value['per_km_rate']}/km · Minimum ₹${value['minimum_fare']}");
+    }
+    if(value is bool)return Text(value?'Yes':'No');
     if (value is List)
       return value.isEmpty
           ? const Text('No entries')
@@ -213,9 +249,9 @@ class _AiScreenState extends State<AiScreen> {
     final accepted = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Assistant identity'),scrollable:true,
       content:Column(mainAxisSize:MainAxisSize.min,children:[
-        for(final key in ['name','admin','customer','driver','tone','voice'])
+        for(final key in ['name','description','admin','customer','driver','tone','reportStyle','voice'])
           TextFormField(initialValue:fields[key],maxLength:key=='name'?32:120,
-            decoration:InputDecoration(labelText:const {'name':'Display name','admin':'Admin greeting','customer':'Customer greeting','driver':'Driver greeting','tone':'Tone','voice':'Future voice introduction'}[key]),
+            decoration:InputDecoration(labelText:const {'name':'Display name','admin':'Admin greeting','customer':'Customer greeting','driver':'Driver greeting','description':'Assistant description','reportStyle':'Report format','tone':'Tone','voice':'Future voice introduction'}[key]),
             onChanged:(v)=>fields[key]=v.trim()),
       ]),actions:[
         TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
@@ -229,7 +265,7 @@ class _AiScreenState extends State<AiScreen> {
 
   void _send() {
     if(busy || prompt.text.trim().isEmpty) return;
-    _call('ask',{'request':prompt.text.trim(),'history':[
+    _call('ask',{'request':prompt.text.trim(),'chat':chat,'nonce':const Uuid().v4(),'history':[
       for(final row in history.take(4).toList().reversed)
         [_redact(row.$1),_redact(row.$2.toString().characters.take(800).toString())],
     ]});
@@ -239,8 +275,9 @@ class _AiScreenState extends State<AiScreen> {
     final brand=panel['branding'] as Map? ?? {};
     return Scaffold(
       appBar:AppBar(title:Text(brand['name'] ?? 'Alvzyo AI'), actions:[
+        IconButton(tooltip:'Chat history',onPressed:busy?null:()=>_openChat(),icon:const Icon(Icons.history)),
         IconButton(tooltip:'Refresh settings',onPressed:busy?null:()=>_call('panel'),icon:const Icon(Icons.refresh)),
-        IconButton(tooltip:'New conversation',onPressed:busy?null:()=>setState(() {history.clear();prompt.clear();problem=null;}),icon:const Icon(Icons.add_comment_outlined)),
+        IconButton(tooltip:'New conversation',onPressed:busy?null:_newChat,icon:const Icon(Icons.add_comment_outlined)),
       ]),
       body:SafeArea(child:Column(children:[
         if(busy) const LinearProgressIndicator(),
@@ -256,6 +293,8 @@ class _AiScreenState extends State<AiScreen> {
               child:Padding(padding:const EdgeInsets.all(14),child:Text(row.$1)))),
             Padding(padding:const EdgeInsets.symmetric(vertical:16),child:_value(row.$2)),
           ]),
+          if(older)TextButton(onPressed:busy?null:()=>_openChat(append:true),child:const Text('Older messages')),
+          if(history.isEmpty && enabled && brand['admin']!=null) Text(brand['admin']),
           if(panel.isNotEmpty && !enabled) const Text('Enable Master AI and Admin AI Assistant in AI Controls.'),
         ])),
         Padding(padding:const EdgeInsets.all(12),child:TextField(
