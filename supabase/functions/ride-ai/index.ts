@@ -230,10 +230,6 @@ Deno.serve(async (req) => {
           // Close the pending turn so the owner can retry, without inventing advice.
           response={answer:"Gemini could not answer. Your request is still open for support.",resolved:false,urgent:false};
         }
-        if (!response.resolved) {
-          const prior=String(info.previous??"").split(" / ").slice(1).join(" ").replace(/^\[AI\][^·]+·/,"").trim();
-          if(prior) response.answer+="\nPrevious guidance: "+clean(prior).slice(0,240);
-        }
         if (info.ride?.fare!=null && /fare|किराया/i.test(info.question) && response.resolved){
           response.answer=String(response.answer).slice(0,800)+"\n"+String(info.ride.currency??'INR')+" "+Number(info.ride.fare).toFixed(2)+" · "+info.ride.status;
         }
@@ -293,7 +289,10 @@ Deno.serve(async (req) => {
           else {
           const reason=interactive()?providerError(err):unavailable;
           await rpc("failed", { id, message: reason });
-          return reply({ error: reason });
+          return reply({ error: reason === "Gemini HTTP 503"
+            ? "Gemini is temporarily unavailable (503). No action was taken. Try again later or use the Admin controls."
+            : reason === "Gemini HTTP 429" ? "Gemini usage limit reached (429). Use the Admin controls or try later."
+            : reason });
           }
         }
         let params: Record<string,unknown>;

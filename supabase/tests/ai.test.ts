@@ -123,3 +123,18 @@ Deno.test("Conversation context preserves one pincode without broadening a vehic
  check(!resolve("all categories",["disable for 226001 and 230001"]));
  check(!resolve("disable it",["bike and auto in 226001"]));
 });
+
+import { providerGate } from "../functions/ride-ai/policy.ts";
+Deno.test("Gemini transient failures pause requests without shortening quota cooldown", () => {
+  const gate = providerGate();
+  const status = (now:number) => {
+    try { gate.check(now); return "ready"; } catch (e) { return (e as Error).message; }
+  };
+  gate.record(503,0);
+  check(status(14999)==="Gemini HTTP 503");
+  check(status(15000)==="ready");
+  gate.record(429,16000);
+  gate.record(503,17000);
+  check(status(75999)==="Gemini HTTP 429");
+  check(status(76000)==="ready");
+});

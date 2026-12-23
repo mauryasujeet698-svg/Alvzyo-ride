@@ -197,3 +197,20 @@ export function resolveService(text:string, recent:string[], codes:string[]):{to
  if(!categories.includes(code)) return null;
  return {tool:cmd[1]+"_service",params:{pincode:pin,vehicle:code}};
 }
+
+// Per warm Edge worker. No automatic retries or additional provider calls.
+export function providerGate() {
+  let until = 0, status = 0;
+  return {
+    check(now = Date.now()) {
+      if (now < until) throw Error("Gemini HTTP " + status);
+    },
+    record(code: number, now = Date.now()) {
+      const wait = code === 429 ? 60000 : code === 503 ? 15000 : 0;
+      if (wait && now + wait > until) {
+        until = now + wait;
+        status = code;
+      }
+    },
+  };
+}
