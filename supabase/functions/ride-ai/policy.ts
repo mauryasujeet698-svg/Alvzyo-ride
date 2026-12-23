@@ -125,6 +125,9 @@ export function supportGuard(info: Input) {
       /emergency|danger|threat|accident|unsafe|assault|harass|injur|दुर्घटना|खतरा|आपात/i.test(text))) {
     return {resolved:false,urgent:true,answer:"If you are in immediate danger, call 112 in India. Your safety report has been flagged as urgent."};
   }
+  if (/unauthori[sz]ed (?:payment|debit|transaction)|fraudulent (?:charge|payment)|stolen card|बिना अनुमति पैसे/i.test(text)) {
+    return {resolved:false,urgent:true,answer:"This payment dispute needs a secure review. Contact your bank immediately to protect your account. Do not share a PIN, OTP or card details."};
+  }
   if (wantsPerson(text)) {
     if (Array.isArray(info.ownerHistory) && info.ownerHistory.some(x=>typeof x==="string" && wantsPerson(x))) {
       return {resolved:false,urgent:false,answer:"Your conversation is now with the support team. You can add more details here."};
@@ -147,6 +150,8 @@ export function adminRead(request:string) {
   if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
   if(/ai activity|audit history/.test(q)) return {name:"get_ai_activity",args:{}};
   if(/yesterday|last week|this month/.test(q)) return null;
+  if(/failed (?:ride )?searches|unmatched rides/.test(q)) return {name:"get_failed_searches",args:{}};
+  if(/security (issues|health|report)/.test(q)) return {name:"get_security_health",args:{}};
   if(/online drivers|driver availability/.test(q)) return {name:"get_driver_availability",args:{}};
   if(/support cases|support tickets/.test(q)) return {name:"get_support_cases",args:{}};
   if(/ride summary|how many (rides|trips|bookings)|(?:rides?|trips?|bookings?) (?:count|today|summary)|(?:total|count|number of) (?:completed |cancelled |failed )?(?:rides?|trips?|bookings?)|आज.*राइड/.test(q)) return {name:"get_ride_summary",args:{}};

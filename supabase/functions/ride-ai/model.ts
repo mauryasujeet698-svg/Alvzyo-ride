@@ -152,7 +152,7 @@ export async function gemini(instruction:string, input:unknown) {
     headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
     body:JSON.stringify({
       systemInstruction:{parts:[{text:instruction}]},
-      contents:[{role:"user",parts:[{text:JSON.stringify(input).slice(0,4500)}]}],
+      contents:[{role:"user",parts:[{text:JSON.stringify(input).slice(0,6500)}]}],
       generationConfig:{responseMimeType:"application/json",maxOutputTokens:1024,temperature:0.2}
     })
   });

@@ -60,7 +60,10 @@ class _QuickRideCustomerBootstrapState
   Future<void> _initialize() async {
     try {
       QuickRideMaps.configure();
-      await QuickRideCustomerPreferences.load();
+      await Future.wait([
+        QuickRideCustomerPreferences.load(),
+        rootBundle.loadString('assets/places.json').then(QuickRideMaps.loadDirectory).catchError((Object _){}),
+      ]);
 
       final environment = QuickRideEnvironment.fromBuildDefines();
       await QuickRideBackend.initialize(environment);

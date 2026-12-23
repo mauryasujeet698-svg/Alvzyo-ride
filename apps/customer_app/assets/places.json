@@ -1,0 +1,16 @@
+[
+  {
+    "name": "V-Mart - Partap Garh",
+    "address": "No 42, Kutchery Road, Near Company Garden, Shaheed Udyan, Civil Lines, Pratapgarh, Uttar Pradesh, 230001",
+    "latitude": 25.92172,
+    "longitude": 81.98989,
+    "source": "https://stores.vmartretail.com/location/uttar-pradesh/pratapgarh"
+  },
+  {
+    "name": "V-Mart - Pratapgarh-Ghantaghar",
+    "address": "Babaganj Main Allahabad Faizabad Road, Allahabad Faizabad Road, Near Siddharth Hotel,Allahabad - Pratapgarh Road, Pratapgarh, Pratapgarh, Uttar Pradesh, 230001",
+    "latitude": 25.917301,
+    "longitude": 81.999963,
+    "source": "https://stores.vmartretail.com/location/uttar-pradesh/pratapgarh"
+  }
+]

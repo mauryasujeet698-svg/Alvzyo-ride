@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_ride_customer/customer_preferences.dart';
 import 'package:quick_ride_maps/quick_ride_maps.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async=>QuickRideMaps.loadDirectory(await rootBundle.loadString('assets/places.json')));
   test('Gadwara local results are selectable and stay local',(){
     for(final term in ['V-Mart','v mart','vmart','V-mar']){
       final results=QuickRideMaps.directory(term,LatLng(25.88,81.92));

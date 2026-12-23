@@ -52,6 +52,7 @@ assert.equal((await metrics('get_quote_conversion'))['without a subsequent booki
 assert.equal((await metrics('get_notification_health')).unconfirmed,1)
 assert.equal((await plan('get_matching_performance')).summarize,true)
 assert.equal((await plan('get_driver_availability')).result[0].online_approved,0)
+assert.deepEqual((await plan('get_driver_availability',{locality:'Other city'})).result,[])
 assert((await plan('get_security_health')).error)
 await toggle('security')
 assert((await plan('get_security_health')).result.failed_ai_operations>=1)
@@ -146,5 +147,9 @@ assert((await call('confirm',{id:first.id,chat})).error)
 await call('history',{mode:'delete',chat})
 assert((await call('history',{mode:'open',chat})).error)
 assert.equal((await db.query('select count(*) n from ride_intelligence.audit where id=$1',[first.id])).rows[0].n,1)
+await db.exec("update ride_intelligence.audit set created_at=now() where actor='"+user+"'; insert into ride_intelligence.audit(actor,tool,state) select '"+user+"','support','resolved' from generate_series(1,6);")
+const quotaTicket='11111111-eeee-ffff-abcd-aaaaaaaaaaaa'
+await db.exec(`insert into ride_support_tickets(id,submitted_by,status,app_role,subject,description,category,created_at)values('${quotaTicket}','${user}','open','customer','Help','Where is my ride?','ride',now())`)
+assert((await call('support',{ticket:quotaTicket},user)).retryMinutes>0)
 console.log('PASS AI permissions, aggregate, confirmation, replay, fare versioning, service controls, pincode, audit, support ownership, scheduled dedup')
 }catch(e){console.error(e.message,e.position,e.where,e.stack?.split('\n').slice(0,3));process.exitCode=1}finally{await db.close()}

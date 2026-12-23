@@ -504,7 +504,10 @@ class _ConversationState extends State<AlvzyoSupportRequest>
         if(message!=null) 'message':message,
       });
       if(response['saved']!=true) {
-        notice = response['error']=='AI limit reached'?'Message saved. AI request limit reached. Try later.':'Message saved. Automated support is unavailable. Your request remains in support.';
+        final wait=response['retryMinutes'];
+        notice = response['error']=='AI limit reached'
+          ? 'Message saved for support. AI limit reached. ${wait is int && wait<60?"Try again in about $wait minutes.":"Try again later."}'
+          : 'Message saved. Automated support is unavailable. Your request remains in support.';
       }
     } catch (_) {
       notice = 'Message saved. Could not load an automated reply. Pull down to refresh.';

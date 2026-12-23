@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
@@ -42,12 +43,20 @@ class DriverHistory extends StatefulWidget {
 
 class _DriverHistoryState extends State<DriverHistory> {
   late final AppLifecycleListener _listener;
+  static (String,DateTime,List<HistoryItem>)? _last;
+  static StreamSubscription<dynamic>? _auth;
   List<HistoryItem> _rows = [];
   bool _busy = false, _failed = false;
 
   @override
   void initState() {
     super.initState();
+    _auth??=QuickRideAuth.authStateChanges.listen((_){if(_last?.$1!=QuickRideAuth.currentUser?.id)_last=null;});
+    final last=_last;
+    if(last!=null && last.$1==QuickRideAuth.currentUser?.id &&
+        DateTime.now().difference(last.$2)<const Duration(minutes:2)){
+      _rows=last.$3;
+    }else{_last=null;}
     _listener = AppLifecycleListener(onResume: _load);
     _load();
   }
@@ -72,6 +81,7 @@ class _DriverHistoryState extends State<DriverHistory> {
       );
       if (mounted && QuickRideAuth.currentUser?.id == user) {
         _rows = List<HistoryItem>.from(rows);
+        _last=(user,DateTime.now(),_rows);
       }
     } catch (_) {
       _failed = true;
@@ -120,7 +130,7 @@ class _DriverHistoryState extends State<DriverHistory> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
-            if (_busy) const LinearProgressIndicator(),
+            if (_busy && _rows.isEmpty) const LinearProgressIndicator(),
             if (_failed)
               ListTile(
                 title: const Text('Could not refresh history'),

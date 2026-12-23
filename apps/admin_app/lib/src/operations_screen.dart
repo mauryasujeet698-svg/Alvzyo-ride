@@ -1490,12 +1490,16 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                                     );
                                   if (!snapshot.hasData)
                                     return const LinearProgressIndicator();
-                                  final messages =
-                                      snapshot.data!['messages'] as List? ?? [];
+                                  final messages = List.of(snapshot.data!['messages'] as List? ?? [])
+                                    ..sort((a,b)=>a['created_at'].toString().compareTo(b['created_at'].toString()));
+                                  final guidance=messages.where((m)=>m['author_role']=='admin' && m['body'].toString().startsWith('[AI] ')).toList();
                                   return Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
+                                      if(guidance.isNotEmpty && status=='open')
+                                        Card(child:ListTile(title:Text('Support review · ${ticket['category']}'),
+                                          subtitle:Text(guidance.last['body'].toString()))),
                                       for (final entry in messages)
                                         ListTile(
                                           title: Text(

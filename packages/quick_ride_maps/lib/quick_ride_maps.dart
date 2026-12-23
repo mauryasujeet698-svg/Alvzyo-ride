@@ -1,4 +1,4 @@
-import 'local_places.dart';
+
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
 
 import 'package:geocoding/geocoding.dart' as native;
@@ -134,11 +134,10 @@ class QuickRideMaps {
   static Future<geo.Position> _freshFix(bool pickup) async {
     if (!await geo.Geolocator.isLocationServiceEnabled()) {
       await Future<void>.delayed(const Duration(milliseconds:450));
-      if(!await geo.Geolocator.isLocationServiceEnabled())
-
-      throw StateError(
-        'Android location is off. Turn on Location in Settings to use GPS.',
-      );
+      if(!await geo.Geolocator.isLocationServiceEnabled()){
+        _fix=null;
+        throw StateError('Android location is off. Turn on Location in Settings to use GPS.');
+      }
     }
     var permission = await geo.Geolocator.checkPermission();
     if (permission == geo.LocationPermission.denied) {
@@ -229,7 +228,7 @@ class QuickRideMaps {
         ),
       ).where((fix) => validFix(fix, maxAccuracy: 50));
 
-  static String normalizeQuery(String text) => text.trim().toLowerCase().replaceAll(RegExp(r'[-‐‑–—]+'), ' ')
+  static String normalizeQuery(String text) => text.trim().toLowerCase().replaceAll(RegExp(r'[-‐‑–—.,/]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceFirst(RegExp(r'^nearby '), '')
       .replaceAll(RegExp(r'\bjn\b'), 'junction')
@@ -282,17 +281,29 @@ class QuickRideMaps {
     return fallback;
   }
 
+  static List<(String,String,double,double,String)> _catalog=const [];
+  static void loadDirectory(String data){
+    final rows=jsonDecode(data) as List;
+    _catalog=[for(final row in rows)
+      if(row['name'] is String && row['address'] is String && row['source'] is String &&
+        row['latitude'] is num && row['longitude'] is num &&
+        (row['latitude'] as num).abs()<=90 && (row['longitude'] as num).abs()<=180)
+      (row['name'] as String,row['address'] as String,(row['latitude'] as num).toDouble(),
+        (row['longitude'] as num).toDouble(),row['source'] as String)];
+  }
+
   static List<QuickRideSearchResult> directory(String query,LatLng? origin) {
     final term=normalizeQuery(query).replaceAll(' ','');
     if(term.length<3 || origin==null) return [];
     final found=<QuickRideSearchResult>[];
-    for(final (name,address,lat,lng,source) in localPlaces){
+    for(final (name,address,lat,lng,source) in _catalog){
       final point=LatLng(lat,lng);
       final compact=normalizeQuery(name).replaceAll(' ','');
       final qualified=normalizeQuery(name.split(' - ').first+' '+address).replaceAll(' ','');
       if(!compact.contains(term) && !qualified.contains(term) &&
           !normalizeQuery(query).split(' ').every(qualified.contains)) continue;
-      if(const Distance()(origin,point)>35000 && !term.contains('pratapgarh')) continue;
+      final qualifier=normalizeQuery(query).split(' ').where((word)=>word.length>=4 && !compact.contains(word));
+      if(const Distance()(origin,point)>35000 && !qualifier.any(normalizeQuery(address).contains)) continue;
       found.add(QuickRideSearchResult(name:name,address:address,point:point,
         placeId:'$source#$lat,$lng',resultType:'shop',postalCode:_postal(address)));
     }
@@ -313,7 +324,7 @@ class QuickRideMaps {
         point:LatLng(lat,lng),placeId:'pin:$lat,$lng',resultType:'pin')];
     }
     final q = normalizeQuery(query);
-    if(q.isEmpty) return const [];
+    if(q.length<2) return const [];
 
     final fallback = proximity ?? _recentSearchPoint;
     final bias = proximity ?? devicePoint ?? fallback;
@@ -389,9 +400,10 @@ class QuickRideMaps {
         }on StateError{ /* Continue with the unrestricted name query. */ }
         on TimeoutException { /* Retry with the same geographic bias. */ }
       }
+      var failures=0;
       Future<List<QuickRideSearchResult>> bounded(String term,{bool local=false}) async {
         try { return await fetch(term,local:local).timeout(const Duration(seconds:4)); }
-        catch (_) { return <QuickRideSearchResult>[]; }
+        catch (_) { failures++; return <QuickRideSearchResult>[]; }
       }
       final searchLocal=origin!=null && q.length>=3 && tag==null;
       final near=searchLocal?bounded(q,local:true):null;
@@ -429,6 +441,7 @@ class QuickRideMaps {
       } else if(matches.isEmpty && q.length>=5) {
         return fetch(q.substring(0,q.length-1));
       }
+      if(matches.isEmpty && failures>0) throw StateError('Search temporarily unavailable');
       return matches.take(8).toList();
     });
   }
@@ -692,7 +705,7 @@ class PlaceSearch {
     _key=key;
     _until=DateTime.now().add(const Duration(seconds:30));
     return _request=load(client).then((rows){
-      if (identical(client,_client) && rows.isNotEmpty) {
+      if (identical(client,_client) && rows.isNotEmpty && rows.first.resultType!='google') {
         if (_recent.length >= 8) _recent.remove(_recent.keys.first);
         _recent[key]=(DateTime.now().add(const Duration(seconds:30)),rows);
       }
@@ -1141,6 +1154,7 @@ class _LocationRecoveryState extends State<LocationRecovery> {
     final epoch=++_epoch;
     try {
       final enabled=await geo.Geolocator.isLocationServiceEnabled();
+      if(!enabled) QuickRideMaps._fix=null;
       final blocked=await geo.Geolocator.checkPermission()==geo.LocationPermission.deniedForever;
       if(!mounted || epoch!=_epoch) return;
       final retry=enabled && !blocked && (_enabled==false || _blocked);

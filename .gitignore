@@ -19,3 +19,4 @@ coverage/
 **/GoogleService-Info.plist
 **/service-account*.json
 **/*service-account*.json
+__pycache__/

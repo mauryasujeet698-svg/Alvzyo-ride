@@ -65,8 +65,25 @@ src:=replace(src,$a$target:=activity.tool;input:=activity.params;$a$,$b$
    if exists(select 1 from ride_intelligence.chat_turns where turn_id=activity.id and chat is distinct from (args->>'chat')::uuid)
    then return '{"error":"Confirmation belongs to another conversation"}'; end if;
    target:=activity.tool;input:=activity.params;$b$);
+src:=replace(src,$a$then return '{"error":"AI limit reached"}';end if;$a$,$b$then
+    if op='support' then
+      return jsonb_build_object('error','AI limit reached','retryMinutes',case
+        when (select count(*) from ride_intelligence.audit where created_at>now()-interval '24 hours')>=500 then 1440
+        else greatest(1,(select ceil(extract(epoch from min(created_at)+interval '1 hour'-now())/60)::integer
+          from ride_intelligence.audit where actor=actor_id and created_at>now()-interval '1 hour')) end);
+    end if;
+    return '{"error":"AI limit reached"}';end if;$b$);
 src:=replace(src,$a$'confirmed_changes',count(*)$a$,$b$'support_escalations',(select count(*) from ride_intelligence.audit where tool='support' and state='escalated' and created_at>=now()-interval '24 hours'),
+ 'push_rejections_24h',(select coalesce(sum(rejected),0) from ride_intelligence.push_counts where bucket>now()-interval '24 hours'),
+ 'unconfirmed_pushes_24h',(select coalesce(sum(attempts-accepted-rejected),0) from ride_intelligence.push_counts where bucket>now()-interval '24 hours'),
+ 'negative_final_fares_24h',(select count(*) from public.rides where created_at>=now()-interval '24 hours' and final_fare<0),
+ 'matches_over_2m_24h',(select count(*) from public.rides where created_at>=now()-interval '24 hours' and accepted_at>created_at+interval '2 minutes'),
+ 'cancelled_rides_24h',(select count(*) from public.rides where created_at>=now()-interval '24 hours' and status='cancelled'),
+ 'failed_searches_24h',(select count(*) from public.rides where created_at>=now()-interval '24 hours' and status='no_driver_found'),
  'confirmed_changes',count(*)$b$);
-if position('Confirmation belongs' in src)=0 or position('Missing turn identifier' in src)=0 or position('Unknown chat operation' in src)=0 then raise exception 'Gateway revision mismatch';end if;
+src:=replace(src,$a$where p.is_active group by p.pincode$a$,$b$where p.is_active and (nullif(input->>'locality','') is null or p.pincode=input->>'locality' or exists(
+   select 1 from public.service_areas sa where sa.id=p.service_area_id and sa.is_active
+    and lower(input->>'locality') in (lower(sa.city),lower(sa.name)))) group by p.pincode$b$);
+if position('retryMinutes' in src)=0 or position('Confirmation belongs' in src)=0 or position('Missing turn identifier' in src)=0 or position('Unknown chat operation' in src)=0 then raise exception 'Gateway revision mismatch';end if;
 execute src;
 end $patch$;

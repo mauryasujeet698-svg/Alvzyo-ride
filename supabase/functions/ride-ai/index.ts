@@ -202,7 +202,7 @@ Deno.serve(async (req) => {
           await rpc('support', {ticket: input.ticket, message: input.message});
         const ticket = info.ticket ?? String(input.ticket);
         const message = input.turn ? undefined : input.message;
-        if (!info.id) return reply({ manual: true,error:info.error });
+        if (!info.id) return reply({ manual: true,error:info.error,retryMinutes:info.retryMinutes });
         if (!info.previous) {
           const half = Math.floor(info.question.length/2);
           if(info.question.slice(0,half)===info.question.slice(half+1) && info.question[half]===" ")
@@ -228,7 +228,11 @@ Deno.serve(async (req) => {
         } catch(err) {
           console.warn("Support provider",providerError(err));
           // Close the pending turn so the owner can retry, without inventing advice.
-          response={answer:"Gemini could not answer this message. Please retry shortly.",resolved:true,urgent:false};
+          response={answer:"Gemini could not answer. Your request is still open for support.",resolved:false,urgent:false};
+        }
+        if (!response.resolved) {
+          const prior=String(info.previous??"").split(" / ").slice(1).join(" ").replace(/^\[AI\][^·]+·/,"").trim();
+          if(prior) response.answer+="\nPrevious guidance: "+clean(prior).slice(0,240);
         }
         if (info.ride?.fare!=null && /fare|किराया/i.test(info.question) && response.resolved){
           response.answer=String(response.answer).slice(0,800)+"\n"+String(info.ride.currency??'INR')+" "+Number(info.ride.fare).toFixed(2)+" · "+info.ride.status;
@@ -275,7 +279,7 @@ Deno.serve(async (req) => {
           if (!interactive() && firebase && !local && !input.classification) throw Error('Model unavailable');
           parsed = local ?? (interactive() ? await gemini(adminInstruction,{
             question:clean(request),name:branding?.name,tone:branding?.tone,
-            history:clean(JSON.stringify(recent.slice(-4))).slice(-1400),
+            history:clean(JSON.stringify(recent.slice(-4).map(row=>({request:String(row.request).slice(0,200),reply:row.reply,tool:row.tool,state:row.state})))).slice(-1400),
             business:{categories,description:branding?.description,reportStyle:branding?.reportStyle,
               rules:"One pincode per change. All writes require preview. Always fetch current values with tools. Never infer missing rate or area."},
           }) : firebase ? input.classification : await generate(
@@ -348,6 +352,10 @@ Deno.serve(async (req) => {
           const message = e instanceof Error ? e.message : "Clarify scope";
           await rpc("failed", { id, message });
           return reply({ result: message });
+        }
+        if(parsed.name==="get_driver_availability"){
+          const locality=request.match(/(?: in | at | for )([\p{L}0-9 .-]{2,70})[?]?$/iu)?.[1];
+          if(locality)params.locality=locality.trim().replace(/\.$/,"");
         }
         if (["get_quote_conversion","get_notification_health"].includes(parsed.name)) {
           const {data,error} = await db.rpc("ai_metrics",{
