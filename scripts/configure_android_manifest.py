@@ -71,7 +71,8 @@ def main() -> int:
     application = root.find("application")
     if application is None:
         raise SystemExit("Android application element not found")
-    for attribute in ('allowBackup','usesCleartextTraffic','debuggable'):
+    application.attrib.pop(f"{{{ANDROID_NS}}}debuggable", None)
+    for attribute in ('allowBackup','usesCleartextTraffic'):
         application.set(f"{{{ANDROID_NS}}}{attribute}", "false")
     key = os.environ.get("ANDROID_MAPS_KEY_" + role.upper(), "").strip()
     print(role, "map renderer:", "Google Maps SDK" if key else "OpenStreetMap")

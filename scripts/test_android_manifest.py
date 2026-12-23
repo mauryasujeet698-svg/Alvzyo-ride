@@ -21,5 +21,6 @@ for role in APPS:
                             str(path), 'com.alvzyo.ride.'+role.lower()], env=env, check=True)
             assert ('com.google.android.geo.API_KEY' in path.read_text()) == native
             assert APPS[role] in (path.parent/'res/values/firebase.xml').read_text()
-            for attribute in ('allowBackup','usesCleartextTraffic','debuggable'):
+            assert "android:debuggable" not in path.read_text()
+            for attribute in ('allowBackup','usesCleartextTraffic'):
                 assert f'android:{attribute}="false"' in path.read_text()
