@@ -48,6 +48,7 @@ class QuickRideCustomerBootstrap extends StatefulWidget {
 class _QuickRideCustomerBootstrapState
     extends State<QuickRideCustomerBootstrap> {
   bool _ready = false;
+  StreamSubscription<dynamic>? _placesAuth;
   StreamSubscription<dynamic>? _openedSubscription;
   StreamSubscription<dynamic>? _foregroundSubscription;
 
@@ -68,6 +69,11 @@ class _QuickRideCustomerBootstrapState
       final environment = QuickRideEnvironment.fromBuildDefines();
       await QuickRideBackend.initialize(environment);
       if (QuickRideBackend.isInitialized) {
+        await QuickRideCustomerPreferences.switchAccount(QuickRideAuth.currentUser?.id,restored:true);
+        if(!mounted)return;
+        _placesAuth=QuickRideAuth.authStateChanges.listen((_){
+          unawaited(QuickRideCustomerPreferences.switchAccount(QuickRideAuth.currentUser?.id));
+        });
         QuickRideMaps.googlePlaces=(query,point) async {
           final result=await QuickRideBackend.client.functions.invoke('ride-ai',body:{
             'action':'places','query':query,'lat':point.latitude,'lng':point.longitude,
@@ -143,6 +149,7 @@ class _QuickRideCustomerBootstrapState
 
   @override
   void dispose() {
+    _placesAuth?.cancel();
     _openedSubscription?.cancel();
     _foregroundSubscription?.cancel();
     super.dispose();

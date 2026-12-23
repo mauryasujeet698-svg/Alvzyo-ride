@@ -40,6 +40,20 @@ void main() {
     expect(places.value, isEmpty);
   });
 
+  test('Place history does not leak between accounts on one device',()async{
+    SharedPreferences.setMockInitialValues({});
+    await QuickRideCustomerPreferences.switchAccount('first');
+    final stop={'name':'Office','address':'Road','latitude':25.91,'longitude':81.99};
+    await QuickRideCustomerPreferences.addSavedPlace(stop);
+    await QuickRideCustomerPreferences.addRecentPlace(stop);
+    await QuickRideCustomerPreferences.switchAccount('second');
+    expect(QuickRideCustomerPreferences.savedPlaces.value,isEmpty);
+    expect(QuickRideCustomerPreferences.recentPlaces.value,isEmpty);
+    await QuickRideCustomerPreferences.switchAccount('first');
+    expect(QuickRideCustomerPreferences.savedPlaces.value.single['name'],'Office');
+    await QuickRideCustomerPreferences.switchAccount(null);
+    expect(QuickRideCustomerPreferences.recentPlaces.value,isEmpty);
+  });
   test('nearby names outrank distant variants but unrelated results do not', () {
     double score(String name, double distance) => QuickRideMaps.placeScore(
       'market square',
