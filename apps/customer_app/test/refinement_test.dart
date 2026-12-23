@@ -54,13 +54,17 @@ void main() {
           for (final n in [1, 1.0, 2, 3, 4]) jsonEncode(place(n)),
         ],
       });
-      await QuickRideCustomerPreferences.load();
+      await QuickRideCustomerPreferences.switchAccount('restored-customer',restored:true);
       final recents = QuickRideCustomerPreferences.recentPlaces;
       expect(recents.value.map((e) => e['latitude']), [1, 2, 3]);
       await QuickRideCustomerPreferences.addRecentPlace(place(2.000001));
       await QuickRideCustomerPreferences.addRecentPlace(place(5));
       recents.value = [];
       await QuickRideCustomerPreferences.load();
+      expect(recents.value.map((e) => e['latitude']), [5, 2.000001, 1]);
+      await QuickRideCustomerPreferences.switchAccount('another-customer');
+      expect(recents.value,isEmpty);
+      await QuickRideCustomerPreferences.switchAccount('restored-customer');
       expect(recents.value.map((e) => e['latitude']), [5, 2.000001, 1]);
     },
   );
