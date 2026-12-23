@@ -138,3 +138,19 @@ Deno.test("Gemini transient failures pause requests without shortening quota coo
   check(status(75999)==="Gemini HTTP 429");
   check(status(76000)==="ready");
 });
+Deno.test("Admin correction, narrowed category, and a separate pincode never expand bike to all",()=>{
+ const resolve=(text:string,h:string[])=>resolveService(text,h,["bike","auto"]);
+ const broad="I said mark 226001 not servicable for all vehicles";
+ const again="I told you already 226001 and all categories vehicles";
+ const bike="okay mark bike not servicable";
+ for(const result of [resolve(broad,["all categories"]),resolve(again,[broad])]){
+   check(result?.tool==="disable_service" && result.params.pincode==="226001" && String(result.params.vehicles)==="*");
+ }
+ for(const result of [resolve(bike,[broad,again]),resolve("226001",[broad,again,bike]),resolve("226001",[bike])]){
+   check(result?.tool==="disable_service" && result.params.pincode==="226001" && result.params.vehicle==="bike" && !result.params.vehicles);
+ }
+ check(!resolve("226001",["check my pincode"]));
+ check(!resolve("all categories",["is 226001 serviceable"]));
+ check(!resolve("all categories",["disable all except bike in 226001"]));
+ check(!resolve("226001",["do not disable bike"]));
+});

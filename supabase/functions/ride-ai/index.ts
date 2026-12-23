@@ -261,13 +261,22 @@ Deno.serve(async (req) => {
         }
         const { id, error, branding, memory, categories } = turn ?? await rpc("ask", { request,chat:input.chat,nonce:input.nonce });
         if (!id) return reply({ error });
-        const recent=Array.isArray(memory)?memory:[];
+        // Older Admin builds send only recent user questions, without a chat ID.
+        // These can scope a preview, never authorize or confirm an action.
+        const legacy=!input.chat && typeof input.context==="string"
+          ? input.context.slice(0,700).split(" / ").slice(-4).map((request:string)=>({request})) : [];
+        const recent:Record<string,unknown>[]=Array.isArray(memory)?memory:legacy;
         const prior=recent.map(row=>String(row.request));
         const scope=resolveService(request,prior,categories??[]);
         if(/^(yes|confirm|yes,? confirm|ok|हाँ)[.! ]*$/i.test(request)){
           return reply(await rpc("plan",{id,tool:"conversation",params:{answer:"No open confirmation. Review and confirm a specific action in its preview."}}));
         }
-        if(scope) return reply(await rpc("plan",{id,...scope}));
+        if(scope) {
+          const plan=await rpc("plan",{id,...scope});
+          if(plan.error==="Capability disabled" && !input.chat)
+            return reply({result:"Service management is off in AI Controls. No changes were made. Enable it before requesting a change."});
+          return reply(plan);
+        }
         const local = adminRead(request);
         if (!interactive() && firebase && !turn && !local) return reply({turn:id,tools,branding,context:clean(request)});
         let parsed;
@@ -366,7 +375,12 @@ Deno.serve(async (req) => {
           }
           return reply(data);
         }
-        return reply(await rpc("plan", { id, tool: parsed.name, params }));
+        const plan=await rpc("plan", { id, tool: parsed.name, params });
+        if(parsed.name==="get_pincode" && plan.result?.pincode && typeof plan.result.active==="boolean"){
+          const row=plan.result;
+          return reply({result:"Pincode "+row.pincode+(row.label?" ("+row.label+")":"")+" is "+(row.active?"active":"inactive")+". No vehicle settings were changed."});
+        }
+        return reply(plan);
       }
       case "confirm": {
         const id = String(input.id);
