@@ -15,6 +15,39 @@ on:
 permissions:
   contents: read
 jobs:
+  database:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save --ignore-scripts @electric-sql/pglite@0.6.3 @electric-sql/pglite-postgis@0.3.3
+      - run: |
+          node supabase/tests/dispatch.mjs supabase/migrations/20261212120000* supabase/migrations/20261212120100* supabase/migrations/20261212120200* supabase/migrations/20261212130000* supabase/migrations/20261213* supabase/tests/device-fixture.sql supabase/migrations/20261215000100* supabase/migrations/20261216000100* supabase/tests/device-assertions.sql
+      - name: Race two clients in a disposable PostgreSQL cluster
+        run: |
+          set -euo pipefail
+          npm install --no-save --ignore-scripts pg@8
+          export PATH="$(pg_config --bindir):$PATH"
+          export PGHOST="$(mktemp -d)" PGPORT=55438 PGUSER=runner PGDATABASE=alvzyo_test_privacy
+          initdb -D "$PGHOST/data" -A trust -U runner
+          pg_ctl -D "$PGHOST/data" -l "$PGHOST/log" -o "-k $PGHOST -h '' -p $PGPORT" start
+          trap 'pg_ctl -D "$PGHOST/data" stop' EXIT
+          createdb "$PGDATABASE"
+          node supabase/tests/concurrency.mjs supabase/migrations/20261212120000* supabase/migrations/20261213010000* supabase/migrations/20261213090000*
+  live-access:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify deployed session gates without using credentials
+        run: |
+          base=https://czbelhtemzklcmssumpc.supabase.co/functions/v1
+          for fn in ride-ai delete-account ride-booking driver-ride-actions admin-service-areas send-push; do
+            code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$base/$fn")
+            echo "$fn anonymous POST returned $code"
+            test "$code" = 401
+          done
+          code=$(curl --silent --show-error --max-time 15 --head --output /dev/null --write-out '%{http_code}' "$base/ride-ai")
+          echo "Vertex identity presence probe returned $code (204 configured, 503 absent)"
+          test "$code" = 204 || test "$code" = 503
+
   privacy:
     runs-on: ubuntu-latest
     steps:

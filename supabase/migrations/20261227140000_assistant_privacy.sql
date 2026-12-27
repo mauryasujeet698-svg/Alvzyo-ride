@@ -154,7 +154,7 @@ declare
  followup text; prior_answer text; area_id bigint; amount numeric; enabled boolean; stamp timestamptz:=date_trunc('hour',now());
 begin
  select flags,job_token,branding into flags_now,job,brand from ride_intelligence.settings where singleton;
- if op in ('toggle','branding','confirm','plan') then
+ if op in ('toggle','branding','confirm') or (op='plan' and args->>'tool' in ('enable_service','disable_service')) then
   select flags,branding into flags_now,brand from ride_intelligence.settings where singleton for update;
  end if;
  if not exists(select 1 from public.profiles where id=actor_id and account_status='active') then raise exception 'Active account required';end if;
@@ -207,13 +207,19 @@ begin
      if followup is null or prior_answer is null then return '{}';end if;
    elsif exists(select 1 from public.ride_support_messages where ticket_id=t.id) then return '{}';end if;
    cap:=t.app_role;
+   if args->>'appRole' is not null and args->>'appRole'<>cap then raise exception 'Role required';end if;
    if cap not in ('customer','driver') or not exists(select from public.user_roles where user_id=actor_id and role::text=cap) then raise exception 'Role required';end if;
    if not (flags_now->>'master'='true' and flags_now->>cap='true') then return '{}';end if;
    if op='reply' then
      update ride_intelligence.triage set disposition=case when args->>'resolved'='true' then 'resolved' else 'escalated' end
        where ticket=t.id and disposition='pending';
      if not found then return '{}';end if;
-     update ride_intelligence.audit set state=case when args->>'resolved'='true' then 'resolved' else 'escalated' end,result=jsonb_build_object('ticket',t.id,'ride',t.ride_id,'category',t.category,'role',t.app_role,'attempt',case when followup is null then 'triage' else 'follow-up' end,'disposition',left(args->>'answer',500)) where actor=actor_id and tool='support' and request=t.id::text and state='pending';
+     update ride_intelligence.audit set state=case when args->>'resolved'='true' then 'resolved' else 'escalated' end,result=jsonb_build_object('ticket',t.id,'ride',t.ride_id,'category',t.category,'role',t.app_role,'attempt',case when followup is null then 'triage' else 'follow-up' end,'disposition',args->'resolved') where actor=actor_id and tool='support' and request=t.id::text and state='pending';
+     if args->>'topic' in ('booking','tracking','verification','availability','support','service','documents','notifications','cancellation') then
+       insert into ride_intelligence.memory(owner_id,audience,slot,preference,source_id) values(actor_id,cap,case when args->>'resolved'='true' then 'resolution' else 'pending' end,args->>'topic',t.id)
+        on conflict(owner_id,audience,slot) do update set preference=excluded.preference,source_id=excluded.source_id,changed=clock_timestamp();
+       if args->>'resolved'='true' then delete from ride_intelligence.memory where owner_id=actor_id and audience=cap and slot='pending' and source_id=t.id; end if;
+     end if;
      insert into public.ride_support_messages(ticket_id,author_role,body) values(t.id,'admin','[AI] '||(brand->>'name')||' · '||left(args->>'answer',900));
      update public.ride_support_tickets set status=case when args->>'resolved'='true' then 'resolved' else 'open' end,
        priority=case when args->>'urgent'='true' then 'urgent' else priority end,
@@ -357,7 +363,12 @@ begin
    if target='get_security_health' and flags_now->>'security' is distinct from 'true' then
      raise exception 'Security analysis disabled';
    end if;
-   if target='pending_verifications' then
+   if target='ops_overview' then
+     if flags_now->>'operations' is distinct from 'true' then raise exception 'Operations analysis disabled';end if;
+     result_data:=jsonb_build_object('journeys',ride_intelligence.summary(now()-interval '24 hours'),
+     'online_drivers',(select count(*) from public.driver_profiles where verification_status='approved' and availability_status='online'),
+     'open_support',(select count(*) from public.ride_support_tickets where status in ('open','in_progress')));
+   elsif target='pending_verifications' then
      select jsonb_build_object('pending_drivers',count(*) filter(where verification_status::text like 'pending%'),'under_review',count(*) filter(where verification_status::text like '%review%')) into result_data from public.driver_profiles;
    elsif target='notify_drivers' then
      if length(btrim(coalesce(input->>'body',''))) not between 2 and 240 then raise exception 'Specify a short message';end if;
@@ -371,9 +382,9 @@ begin
      current_row:=jsonb_build_object('pincode',input->>'pincode','online_drivers',cardinality(recipients),
        'message',input->>'body','audience_hash',md5(recipients::text));
    elsif target='get_services' then
-     select jsonb_agg(jsonb_build_object('vehicle',v.name,'enabled',sv.is_enabled)) into result_data
+     select jsonb_agg(jsonb_build_object('vehicle',v.name,'active_area',p.is_active,'enabled',sv.is_enabled and p.is_active,'parcel',sv.parcel_enabled and sv.is_enabled and p.is_active)) into result_data
      from public.service_area_pincodes p join public.service_area_pincode_vehicles sv on sv.pincode_id=p.id
-     join public.vehicle_categories v on v.id=sv.vehicle_category_id where p.pincode=input->>'pincode' and v.is_active;
+     join public.vehicle_categories v on v.id=sv.vehicle_category_id where p.pincode=input->>'pincode' and p.archived_at is null and v.is_active;
    elsif target='list_cases' then
      select coalesce(jsonb_agg(to_jsonb(c)),'[]') into result_data from (
        select id,category,app_role,status,priority,created_at from public.ride_support_tickets
@@ -538,3 +549,11 @@ begin
 end;
 $function$
 ;
+-- Existing clients can finish their calls, but AI no longer collects quote amounts.
+create or replace function public.note_quote_view(p_pin text,p_vehicle bigint,p_metres integer,p_fare numeric,p_available boolean)
+ returns void language plpgsql security definer set search_path='' as $$begin return;end;$$;
+alter table ride_intelligence.quote_views enable row level security;
+alter table ride_intelligence.push_counts enable row level security;
+alter table ride_intelligence.place_limits enable row level security;
+revoke all on ride_intelligence.quote_views,ride_intelligence.push_counts,ride_intelligence.place_limits from public,anon,authenticated;
+revoke execute on function public.consume_ai_turn from service_role,public,anon,authenticated;

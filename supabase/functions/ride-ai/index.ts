@@ -103,6 +103,15 @@ Deno.serve(async (req) => {
     if(data?.error==="AI limit reached")outcome="quota";return data;
   }
   try {
+    // Existing private health probe. No user data, tool calls or arbitrary prompts.
+    if(req.headers.get("X-Ride-Probe")==="gemini"){
+      const allowed=await db.rpc("ride_ai_probe_allowed",{p_token:req.headers.get("X-Ride-Monitor")});
+      if(allowed.error||allowed.data!==true)return reply({},403);
+      try{
+       const output=await gemini(instruction+" Return JSON {answer:string}.",{question:"How do I track my ride?"});
+       return reply({ok:typeof output.answer==='string',ms:Math.round(performance.now()-started)});
+      }catch(e){return reply({error:providerError(e),ms:Math.round(performance.now()-started)},502)}
+    }
     const bearer = req.headers.get("authorization")?.match(/^Bearer (.+)$/i)
       ?.[1];
     if (!bearer) return reply({}, 401);
@@ -119,6 +128,9 @@ Deno.serve(async (req) => {
     if (Deno.env.get('AI_REQUIRE_APP_CHECK') === 'true' && !attested &&
         ['ask','support','confirm','history','toggle','branding','panel','memory'].includes(input.action)) {
       return reply({error:'Device verification failed. Retry after checking Play Integrity.'});
+    }
+    if(attested && input.action!=="places" && input.action!=="support" && attested!==(input.action==="memory"?input.role:"admin")){
+      outcome="denied";return reply({},403);
     }
     if (input.action === 'toggle' && input.value === true &&
         ['voice','fare'].includes(input.key)) {
@@ -151,7 +163,7 @@ Deno.serve(async (req) => {
           serverGemini: interactive()||configured(),
 
           model,
-          attested,
+          attested:Boolean(attested),
         });
       case 'branding':
         return reply(await rpc('branding', input.branding));
@@ -161,7 +173,7 @@ Deno.serve(async (req) => {
         );
       case "support": {
         const ticket=String(input.ticket),message=input.message;
-        const info=await rpc('support',{ticket,message});
+        const info=await rpc('support',{ticket,message,appRole:attested||undefined});
         if (!info.id) return reply({ manual: true,error:info.error,retryMinutes:info.retryMinutes });
         if (!info.previous) {
           const half = Math.floor(info.question.length/2);
@@ -178,7 +190,8 @@ Deno.serve(async (req) => {
           // Close the pending turn so the owner can retry, without inventing advice.
           response={answer:"Gemini could not answer. Your request is still open for support.",resolved:false,urgent:false};
         }
-        const saved = await rpc("reply", { ticket, message, ...response });
+        const saved = await rpc("reply", { ticket, message, ...response,
+          topic: !preference(info.question)&&!privateRequest(info.question)&&!injection(info.question)&&!danger(info.question)?topic(info.question):undefined });
         if (saved.saved && !response.resolved) {
           try {
             const {data: roles} = await db.from("user_roles").select("user_id").eq("role","admin").limit(100);
@@ -200,7 +213,7 @@ Deno.serve(async (req) => {
       }
       case "ask": {
         const request=String(input.request??"").trim();
-        if(injection(request)||privateRequest(request)){outcome=injection(request)?"injection":"denied";return reply({error:blocked})}
+        if(!danger(request)&&(injection(request)||privateRequest(request))){outcome=injection(request)?"injection":"denied";return reply({error:blocked})}
         if (!request || request.length > 600) {
           return reply({ error: "Enter a request up to 600 characters." });
         }
@@ -212,12 +225,15 @@ Deno.serve(async (req) => {
         if(/^(yes|confirm|yes,? confirm|ok|हाँ)[.! ]*$/i.test(request)){
           return reply(await rpc("plan",{id,tool:"conversation",params:{answer:"No open confirmation. Review and confirm a specific action in its preview."}}));
         }
+        if(danger(request))return reply(await rpc("plan",{id,tool:"conversation",params:{answer:social(request)}}));
         if(scope) {
           const plan=await rpc("plan",{id,...scope});
           if(plan.error==="Capability disabled" && !input.chat)
             return reply({result:"Service management is off in AI Controls. No changes were made. Enable it before requesting a change."});
           return reply(plan);
         }
+        if(/(?:overview|operations summary|rides.*and.*drivers|drivers.*and.*rides)/i.test(request)&&!/(?:enable|disable|change|today)/i.test(request))
+          return reply(await rpc("plan",{id,tool:"ops_overview",params:{}}));
         const local=adminRead(request);
         let parsed;
         try {

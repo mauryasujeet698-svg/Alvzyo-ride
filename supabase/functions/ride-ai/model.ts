@@ -30,7 +30,7 @@ export async function attest(token: string | null) {
     requiredClaims: ["exp", "sub", "iat"],
   });
   if (!allowed.includes(String(payload.sub))) throw Error("Unknown app");
-  return true;
+  return ({'1:178250171089:android:e62083ff902a4f37dd3bf0':'admin','1:178250171089:android:cdfce726b14193bddd3bf0':'customer','1:178250171089:android:d2166a4207911a3add3bf0':'driver'} as Record<string,string>)[String(payload.sub)]??false;
 }
 function vertexIdentity() {
   const email=Deno.env.get("GEMINI_WIF_SERVICE_ACCOUNT")??"";
