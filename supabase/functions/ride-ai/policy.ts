@@ -119,10 +119,8 @@ export function supportGuard(info: Input) {
     return {resolved:false,urgent:true,answer:"This payment dispute needs a secure review. Contact your bank immediately to protect your account. Do not share a PIN, OTP or card details."};
   }
   if (wantsPerson(text)) {
-    if (Array.isArray(info.ownerHistory) && info.ownerHistory.some(x=>typeof x==="string" && wantsPerson(x))) {
-      return {resolved:false,urgent:false,answer:"Your conversation is now with the support team. You can add more details here."};
-    }
-    return answer("I can help here. To connect with the support team, send “human” once more in this conversation.");
+    return {resolved:false,urgent:false,answer:"Your conversation is now with the support team. You can add more details here."};
+
   }
   return null;
 }

@@ -286,6 +286,7 @@ class _AiScreenState extends State<AiScreen> {
     
     return Scaffold(
       appBar:AppBar(title:const AssistantLabel(), actions:[
+        if(QuickRideBackend.isInitialized) MemoryMenu(role:'admin',invoke:QuickRideBackend.ai),
         IconButton(tooltip:'Chat history',onPressed:busy?null:()=>_openChat(),icon:const Icon(Icons.history)),
 
         IconButton(tooltip:'New conversation',onPressed:busy?null:_newChat,icon:const Icon(Icons.add_comment_outlined)),
@@ -307,7 +308,8 @@ class _AiScreenState extends State<AiScreen> {
           for(final row in history) Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Align(alignment:Alignment.centerRight,child:Card(color:Theme.of(context).colorScheme.primaryContainer,
               child:Padding(padding:const EdgeInsets.all(14),child:Text(row.$1)))),
-            Padding(padding:const EdgeInsets.symmetric(vertical:16),child:_value(row.$2)),
+            const AssistantLabel(),
+            Padding(padding:const EdgeInsets.symmetric(vertical:8),child:_value(row.$2)),
           ]),
           if(older)TextButton(onPressed:busy?null:()=>_openChat(append:true),child:const Text('Older messages')),
           if(history.isEmpty && enabled) const AssistantLabel(prefix:'Ask ',suffix:' about rides, services or support.'),

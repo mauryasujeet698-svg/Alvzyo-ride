@@ -85,7 +85,7 @@ class AlvzyoSupportCentre extends StatelessWidget {
       ),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Help & Support')),
+      appBar: AppBar(title: const Text('Help & Support'),actions:[if(QuickRideBackend.isInitialized && QuickRideAuth.currentUser!=null) MemoryMenu(role:role,invoke:QuickRideBackend.ai)]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -652,7 +652,9 @@ class _ConversationState extends State<AlvzyoSupportRequest>
             ].reversed.toList(),
           ))),
           if(ticket['app_role']=='customer' && RegExp(r'book|बुक',caseSensitive:false).hasMatch(_pending??ticket['description'].toString()))
-            TextButton.icon(icon:const Icon(Icons.local_taxi),label:const Text('Open booking'),onPressed:()=>context.go('/')),
+            TextButton.icon(icon:const Icon(Icons.local_taxi),label:const Text('Open booking'),onPressed:()=>context.push('/book')),
+          if(RegExp(r'track|last ride|history|previous|पिछली|ट्रैक',caseSensitive:false).hasMatch(ticket['description'].toString()))
+            TextButton(onPressed:()=>context.go(ticket['app_role']=='driver'?'/section/rides':'/my-rides'),child:const Text('Open My Rides')),
           if(_error!=null) Padding(padding:const EdgeInsets.all(8),child:Text(_error!)),
           Padding(padding:const EdgeInsets.all(12),child:Row(children:[
             Expanded(child:TextField(

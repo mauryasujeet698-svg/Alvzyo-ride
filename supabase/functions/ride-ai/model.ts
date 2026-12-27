@@ -156,7 +156,7 @@ export async function gemini(instruction:string, input:unknown) {
     body:JSON.stringify({
       systemInstruction:{parts:[{text:instruction}]},
       contents:[{role:"user",parts:[{text:JSON.stringify(input).slice(0,6500)}]}],
-      generationConfig:{responseMimeType:"application/json",maxOutputTokens:768,temperature:0.2}
+      generationConfig:{responseMimeType:"application/json",maxOutputTokens:768,temperature:0.2,...(model==="gemini-3.1-flash-lite"?{thinkingConfig:{thinkingLevel:"minimal"}}:{})}
     })
   });
   gate.record(response.status);

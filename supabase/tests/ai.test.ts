@@ -80,8 +80,8 @@ Deno.test("Analytics requests preserve a bounded reporting period", () => {
 Deno.test("Owner requests are counted across turns, not words or model output",()=>{
   for (const role of ["driver","customer"]) {
     const info={role,category:"ride",question:"human human",length:12};
-    check(supportGuard(info)?.resolved);
-    check(supportGuard({...info,ownerHistory:["hello"]})?.resolved);
+    check(supportGuard(info)?.resolved===false);
+    check(supportGuard({...info,ownerHistory:["hello"]})?.resolved===false);
     check(supportGuard({...info,ownerHistory:["please connect me to a human"]})?.resolved===false);
     check(supportGuard({...info,question:"accident"})?.urgent);
   }

@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - release/device-20261215
+      - release/assistant-privacy-20261227
       - fix/dispatch-registration-ed0114d
     paths:
       - ".github/workflows/android-release-apks.yml"
@@ -18,6 +19,10 @@ permissions:
   contents: read
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [customer, driver, admin]
     runs-on: ubuntu-latest
     env:
       SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://czbelhtemzklcmssumpc.supabase.co' }}
@@ -58,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for app in customer driver admin; do
+          for app in ${{ matrix.app }}; do
             temp_dir="$(mktemp -d)"
             flutter create --empty --project-name "$app" --org com.alvzyo.ride --platforms android "$temp_dir"
             cp -R "$temp_dir/android" "apps/${app}_app/android"
@@ -214,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for app in customer driver admin; do
+          for app in ${{ matrix.app }}; do
             case "$app" in
               customer) firebase_app_id="$FIREBASE_APP_ID_CUSTOMER" ;;
               driver) firebase_app_id="$FIREBASE_APP_ID_DRIVER" ;;
@@ -304,42 +309,67 @@ jobs:
             fi
             cp "$source" "$output"
             echo "Built ${output} ($(stat -c%s "$output") bytes)"
+            mkdir -p "dist/$app/abi" "dist/$app/bundle"
+            (
+              cd "apps/${app}_app"
+              flutter build apk --split-per-abi --release \
+                --build-name="1.0.${GITHUB_RUN_NUMBER}" \
+                --build-number="${GITHUB_RUN_NUMBER}" \
+                --obfuscate --split-debug-info="build/symbols/split-${app}" \
+                --dart-define-from-file=build/quick_ride.defines.json
+            )
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              split="apps/${app}_app/build/app/outputs/flutter-apk/app-$abi-release.apk"
+              "$build_tools" verify --print-certs "$split" | grep 'certificate SHA-256 digest'
+              "$(dirname "$build_tools")/aapt" dump badging "$split" > "$RUNNER_TEMP/$app-$abi.badging"
+              grep -F "package: name='com.alvzyo.ride.${app}'" "$RUNNER_TEMP/$app-$abi.badging"
+              if grep -q '^application-debuggable' "$RUNNER_TEMP/$app-$abi.badging"; then exit 1; fi
+              cp "$split" "dist/$app/abi/alvzyo-$app-$abi.apk"
+            done
+            (
+              cd "apps/${app}_app"
+              flutter build appbundle --release \
+                --build-name="1.0.${GITHUB_RUN_NUMBER}" \
+                --build-number="${GITHUB_RUN_NUMBER}" \
+                --obfuscate --split-debug-info="build/symbols/bundle-${app}" \
+                --dart-define-from-file=build/quick_ride.defines.json
+            )
+            bundle="apps/${app}_app/build/app/outputs/bundle/release/app-release.aab"
+            jarsigner -verify "$bundle" > "$RUNNER_TEMP/$app-verify.txt"
+            grep -i 'jar verified' "$RUNNER_TEMP/$app-verify.txt"
+            cp "$bundle" "dist/$app/bundle/alvzyo-$app.aab"
+            python3 - "$output" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for item in sorted(z.infolist(),key=lambda f:-f.compress_size)[:12]:
+                  print('APK contribution',item.filename,item.compress_size)
+          PY
           done
-      - name: Write release checksums and version report
-        shell: bash
+      - name: Verify release files and checksums
         run: |
-          set -euo pipefail
-          {
-            echo "Alvzyo Android release build"
-            echo "Version: 1.0.${GITHUB_RUN_NUMBER} (${GITHUB_RUN_NUMBER})"
-            echo "Signing: configured release keystore"
-            find dist -type f -name '*.apk' -printf '%p %s bytes\n' | sort
-          } > dist/RELEASE_INFO.txt
-          (cd dist && find . -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum) > dist/SHA256SUMS.txt
-          cat dist/RELEASE_INFO.txt dist/SHA256SUMS.txt
+          cd dist/${{ matrix.app }}
+          find . -type f \( -name '*.apk' -o -name '*.aab' \) -printf '%p %s bytes\n' | sort | tee RELEASE_INFO.txt
+          echo "Version 1.0.$GITHUB_RUN_NUMBER ($GITHUB_RUN_NUMBER)" | tee -a RELEASE_INFO.txt
+          find . -type f \( -name '*.apk' -o -name '*.aab' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: alvzyo-customer-release
-          path: dist/customer/alvzyo-customer.apk
+          name: alvzyo-${{ matrix.app }}-release
+          path: dist/${{ matrix.app }}/alvzyo-${{ matrix.app }}.apk
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: alvzyo-driver-release
-          path: dist/driver/alvzyo-driver.apk
+          name: alvzyo-${{ matrix.app }}-abi
+          path: dist/${{ matrix.app }}/abi/*.apk
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: alvzyo-admin-release
-          path: dist/admin/alvzyo-admin.apk
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: alvzyo-release-checksums
+          name: alvzyo-${{ matrix.app }}-bundle-and-checksums
           path: |
-            dist/RELEASE_INFO.txt
-            dist/SHA256SUMS.txt
+            dist/${{ matrix.app }}/bundle/*.aab
+            dist/${{ matrix.app }}/*.txt
           if-no-files-found: error
           retention-days: 7
