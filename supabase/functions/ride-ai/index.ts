@@ -165,7 +165,8 @@ Deno.serve(async (req) => {
         if (!info.id) return reply({ manual: true,error:info.error,retryMinutes:info.retryMinutes });
         if (!info.previous) {
           const half = Math.floor(info.question.length/2);
-          if(info.question.slice(0,half)===info.question.slice(half+1) && info.question[half]===" ")
+          if(info.question.startsWith(String(info.question).slice(0,100)+" "+String(info.question).slice(0,100))) info.question=info.question.slice(101);
+          else if(info.question.slice(0,half)===info.question.slice(half+1) && info.question[half]===" ")
             info.question=info.question.slice(0,half);
         }
         let response;

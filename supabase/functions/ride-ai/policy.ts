@@ -141,9 +141,6 @@ export function adminRead(request:string) {
   if (/requests?.*fail|failed requests/.test(q)) return {name:"get_failed_searches",args:{}};
   if (/completed.*cancel|cancel.*completed/.test(q)) return {name:"get_ride_summary",args:{}};
   if (pins.length===1 && /service|available/.test(q))return {name:"get_services",args:{pincode:pins[0]}};
-  if(pins.length===1 && vehicles.length===1) return {name:"get_fares",args:{pincode:pins[0],vehicle:vehicles[0]}};
-    return null;
-  }
   if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
   if(/ai activity|audit history/.test(q)) return {name:"get_ai_activity",args:{}};
   if(/yesterday|last week|this month/.test(q)) return null;
