@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/mapbox-three-app-redesign, feature/operations-110]
+    branches: [main, feature/mapbox-three-app-redesign, feature/operations-110, feature/assistant-privacy]
   workflow_dispatch:
     inputs:
       check_maps:
