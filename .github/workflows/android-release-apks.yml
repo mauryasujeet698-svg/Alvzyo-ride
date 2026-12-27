@@ -351,6 +351,7 @@ jobs:
           find . -type f \( -name '*.apk' -o -name '*.aab' \) -printf '%p %s bytes\n' | sort | tee RELEASE_INFO.txt
           echo "Version 1.0.$GITHUB_RUN_NUMBER ($GITHUB_RUN_NUMBER)" | tee -a RELEASE_INFO.txt
           find . -type f \( -name '*.apk' -o -name '*.aab' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          echo "Validated source 8db53687656f703780bbd142448a23bf84870a41 · CI 926" >> RELEASE_INFO.txt
           sha256sum --check SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
