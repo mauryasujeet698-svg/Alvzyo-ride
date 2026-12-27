@@ -26,11 +26,11 @@ class _HistoryState extends State<ChatHistory>{
   void dispose(){debounce?.cancel();search.dispose();super.dispose();}
   Future<void> load({bool append=false}) async {
     final current=++epoch;
-    setState((){loading=true;failed=false;if(!append) rows.clear();});
+    setState((){loading=true;failed=false;});
     try{
-      final page=await chatRows('list',search:search.text.trim(),offset:rows.length);
+      final page=await chatRows('list',search:search.text.trim(),offset:append?rows.length:0);
       if(!mounted||epoch!=current)return;
-      rows.addAll(page);more=page.length==20;
+      if(!append) rows.clear(); rows.addAll(page);more=page.length==20;
     } catch(_){if(current==epoch)failed=true;}
     finally{if(mounted && current==epoch)setState(()=>loading=false);}
   }
@@ -39,7 +39,7 @@ class _HistoryState extends State<ChatHistory>{
     String title=row['title'];
     final agreed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(deleting?'Delete this conversation?':'Rename conversation'),
-      content:deleting?const Text('The administrative audit trail will be retained.'):
+      content:deleting?const Text('The conversation and associated memories will be removed. Action audit metadata is retained.'):
         TextFormField(initialValue:title,maxLength:80,onChanged:(value)=>title=value.trim()),
       actions:[
         TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
@@ -55,16 +55,16 @@ class _HistoryState extends State<ChatHistory>{
   }
   @override
   Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Chat history'),actions:[
+    appBar:AppBar(title:const AssistantLabel(suffix:' · History'),actions:[
       IconButton(tooltip:'New chat',onPressed:()=>Navigator.pop(context,''),icon:const Icon(Icons.add_comment_outlined))]),
-    body:SafeArea(child:ListView(padding:const EdgeInsets.all(12),children:[
+    body:SafeArea(child:RefreshIndicator(onRefresh:()=>load(),child:ListView(physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(12),children:[
       TextField(controller:search,maxLength:100,decoration:const InputDecoration(hintText:'Search conversations',prefixIcon:Icon(Icons.search)),onChanged:(_){
         debounce?.cancel();debounce=Timer(const Duration(milliseconds:400),()=>load());
       }),
       for(final row in rows)ListTile(
         title:Text(row['title'],maxLines:1,overflow:TextOverflow.ellipsis),
         subtitle:Text("${MaterialLocalizations.of(context).formatMediumDate(DateTime.parse(row['changed']).toLocal())} · ${row['preview']??''}",maxLines:2,overflow:TextOverflow.ellipsis),
-        onTap:()=>Navigator.pop(context,row['id']),
+        onTap:loading||row['id'] is! String?null:()=>Navigator.pop<String>(context,row['id'] as String),
         trailing:PopupMenuButton<String>(onSelected:(action)=>edit(row,action),itemBuilder:(_)=>const [
           PopupMenuItem(value:'rename',child:Text('Rename')),
           PopupMenuItem(value:'delete',child:Text('Delete'))])),
@@ -72,5 +72,5 @@ class _HistoryState extends State<ChatHistory>{
       else if(failed)TextButton(onPressed:()=>load(),child:const Text('Retry loading history'))
       else if(more)TextButton(onPressed:()=>load(append:true),child:const Text('Load older conversations'))
       else if(rows.isEmpty)const Center(child:Text('No conversations found')),
-    ])));
+    ]))));
 }

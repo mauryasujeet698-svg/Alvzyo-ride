@@ -132,13 +132,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       appBar: AppBar(
         title: const Text('Admin dashboard'),
         actions: [
-          if (signedIn)
-            IconButton(
-              tooltip: 'Refresh dashboard',
-              onPressed: _loading ? null : _load,
-              icon: const Icon(Icons.refresh),
-            )
-          else
+          if (!signedIn)
             IconButton(
               tooltip: 'Sign in with Google',
               onPressed: _signInBusy ? null : _signIn,
@@ -150,6 +144,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(18),
           children: [
             Text('Platform overview', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),

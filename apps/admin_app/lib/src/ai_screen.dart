@@ -18,7 +18,6 @@ const capabilities = {
   'monitor': '24-hour ride monitoring',
   'alerts': 'Operations alerts',
   'assistant': 'Admin AI Assistant',
-  'fare': 'Fare management',
   'pincode': 'Pincode management',
   'service': 'Service management',
   'notification': 'Notifications to online drivers',
@@ -38,26 +37,34 @@ class _AiScreenState extends State<AiScreen> {
 
   String chat=const Uuid().v4();
   bool older=false;
+  bool restored=false;
+  String? pendingNonce,pendingQuestion;
+  bool dirty=false;
+  void refreshSettings(){
+   if(!mounted)return;
+   if(busy){dirty=true;return;}
+   unawaited(_call('panel'));
+  }
   String? problem;
   void _newChat(){
-    setState((){chat=const Uuid().v4();history.clear();prompt.clear();older=false;problem=null;});
+    setState((){chat=const Uuid().v4();restored=false;pendingNonce=null;history.clear();prompt.clear();older=false;problem=null;});
   }
-  Future<void> _openChat({bool append=false}) async {
-    final selected=append?chat:await Navigator.of(context).push<String>(MaterialPageRoute(builder:(_)=>const ChatHistory()));
-    if(!mounted || selected==null)return;
+  Future<void> _openChat({bool append=false,String? retry}) async {
+    final selected=append?chat:retry??await Navigator.of(context).push<String>(MaterialPageRoute(builder:(_)=>const ChatHistory()));
+    if(!mounted || selected==null||account!=QuickRideAuth.currentUser?.id)return;
     if(selected.isEmpty){_newChat();return;}
     setState(()=>busy=true);
     try{
       final rows=await chatRows('open',chat:selected,offset:append?history.length:0);
       if(!mounted || account!=QuickRideAuth.currentUser?.id)return;
-      if(!append){history.clear();prompt.clear();chat=selected;problem=null;}
+      if(!append){history.clear();prompt.clear();chat=selected;problem=null;restored=true;pendingNonce=null;}
       for(final row in rows){
         final Object result=row['result']??row['state']??'Unavailable';
         history.add((row['request'].toString(),row['state']=='proposed'?
           'Previous preview only. Send the request again to confirm a fresh preview.':result));
       }
       older=rows.length==40;
-    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Conversation unavailable.')));}
+    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:const Text('Could not load this conversation.'),action:SnackBarAction(label:'Retry',onPressed:()=>_openChat(append:append,retry:selected))));}
     finally{if(mounted)setState(()=>busy=false);}
   }
   int? _lastRequestMs;
@@ -76,11 +83,13 @@ class _AiScreenState extends State<AiScreen> {
           Navigator.of(context).maybePop();
       });
     }
+    AssistantIdentity.revision.addListener(refreshSettings);
     _call('panel');
   }
 
   @override
   void dispose() {
+    AssistantIdentity.revision.removeListener(refreshSettings);
     auth?.cancel();
     prompt.dispose();
     super.dispose();
@@ -104,6 +113,7 @@ class _AiScreenState extends State<AiScreen> {
       _lastRequestMs=elapsed.elapsedMilliseconds;
       if (response['error'] != null) {
         final error=response['error'].toString();
+        if(action=='ask' && (error.contains('Gemini')||error.contains('Already submitted')))pendingNonce=null;
         _needsPermission=error=='Capability disabled'||error.endsWith('analysis disabled');
         final service=RegExp(r'servic|disable|enable',caseSensitive:false).hasMatch(prompt.text);
         setState(() => problem = _needsPermission
@@ -112,6 +122,7 @@ class _AiScreenState extends State<AiScreen> {
         return;
       }
       if (action == 'ask') {
+        pendingNonce=null;restored=true;
         final id = response['confirmation'];
         if (id != null) {
           final ok = await showDialog<bool>(
@@ -177,6 +188,8 @@ class _AiScreenState extends State<AiScreen> {
         setState(()=>problem='Could not refresh settings. ${next["error"]}');
         return;
       }
+      dirty=false;
+      if(next['branding']?['name'] is String)AssistantIdentity.name.value=next['branding']['name'];
       setState(() => panel = next);
       if (action == 'toggle' || action == 'branding') {
         final verified = response['saved'] == true && (action == 'toggle'
@@ -195,7 +208,10 @@ class _AiScreenState extends State<AiScreen> {
               'Could not complete the request. Tap to refresh the server settings and check activity before retrying.',
         );
     } finally {
-      if (mounted && generation == _generation) setState(() => busy = false);
+      if (mounted && generation == _generation) {
+        setState(() => busy = false);
+        if(dirty){dirty=false;refreshSettings();}
+      }
     }
   }
 
@@ -206,9 +222,6 @@ class _AiScreenState extends State<AiScreen> {
     }
     if(value is Map && value.containsKey('requests') && value.containsKey('completed')){
       return Text("${value['requests']} ride requests · ${value['completed']} completed · ${value['cancelled']??0} cancelled");
-    }
-    if(value is Map && value['per_km_rate']!=null){
-      return Text("Base fare ₹${value['base_fare']} · ₹${value['per_km_rate']}/km · Minimum ₹${value['minimum_fare']}");
     }
     if(value is bool)return Text(value?'Yes':'No');
     if (value is List)
@@ -260,28 +273,31 @@ class _AiScreenState extends State<AiScreen> {
     if(accepted==true && mounted) await _call('branding',{'branding':fields});
   }
 
-  String _redact(String text) => text.replaceAll(
-    RegExp(r'\b\S+@\S+|\d{7,}|\b\d{4}\b|https?://\S+'), '[removed]');
-
   void _send() {
-    if(busy || prompt.text.trim().isEmpty) return;
-    _call('ask',{'request':prompt.text.trim(),'chat':chat,'nonce':const Uuid().v4(),'history':[
-      for(final row in history.take(4).toList().reversed)
-        [_redact(row.$1),_redact(row.$2.toString().characters.take(800).toString())],
-    ]});
+    if(busy || prompt.text.trim().isEmpty)return;
+    final question=prompt.text.trim();
+    if(pendingQuestion!=question)pendingNonce=null;
+    pendingQuestion=question;
+    pendingNonce??=const Uuid().v4();
+    _call('ask',{'request':question,'chat':chat,'nonce':pendingNonce,'continuing':restored});
   }
 
   Widget _chat(bool enabled) {
-    final brand=panel['branding'] as Map? ?? {};
+    
     return Scaffold(
-      appBar:AppBar(title:Text(brand['name'] ?? 'Alvzyo AI'), actions:[
+      appBar:AppBar(title:const AssistantLabel(), actions:[
         IconButton(tooltip:'Chat history',onPressed:busy?null:()=>_openChat(),icon:const Icon(Icons.history)),
-        IconButton(tooltip:'Refresh settings',onPressed:busy?null:()=>_call('panel'),icon:const Icon(Icons.refresh)),
+
         IconButton(tooltip:'New conversation',onPressed:busy?null:_newChat,icon:const Icon(Icons.add_comment_outlined)),
       ]),
       body:SafeArea(child:Column(children:[
         if(busy) const LinearProgressIndicator(),
-        Expanded(child:ListView(reverse:true,padding:const EdgeInsets.all(16),children:[
+        if(busy&&prompt.text.isNotEmpty) const Text('Checking your request…'),
+        Expanded(child:RefreshIndicator(onRefresh:()async{
+          if(busy)return;
+          await _call('panel');
+          if(mounted&&restored&&prompt.text.isEmpty)await _openChat(retry:chat);
+        },child:ListView(physics:const AlwaysScrollableScrollPhysics(),reverse:true,padding:const EdgeInsets.all(16),children:[
           if(problem!=null) ListTile(title:Text(problem!),trailing:_needsPermission?TextButton(onPressed:busy?null:()async{
             await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AiScreen(controls:true)));
             if(mounted) await _call('panel');
@@ -294,13 +310,13 @@ class _AiScreenState extends State<AiScreen> {
             Padding(padding:const EdgeInsets.symmetric(vertical:16),child:_value(row.$2)),
           ]),
           if(older)TextButton(onPressed:busy?null:()=>_openChat(append:true),child:const Text('Older messages')),
-          if(history.isEmpty && enabled && brand['admin']!=null) Text(brand['admin']),
+          if(history.isEmpty && enabled) const AssistantLabel(prefix:'Ask ',suffix:' about rides, services or support.'),
           if(panel.isNotEmpty && !enabled) const Text('Enable Master AI and Admin AI Assistant in AI Controls.'),
-        ])),
+        ]))),
         Padding(padding:const EdgeInsets.all(12),child:TextField(
           controller:prompt,enabled:enabled && !busy,maxLength:600,minLines:1,maxLines:4,
           textInputAction:TextInputAction.send,onSubmitted:(_)=>_send(),
-          decoration:InputDecoration(hintText:'Message ${brand["name"] ?? "Alvzyo AI"}',border:const OutlineInputBorder(),
+          decoration:InputDecoration(hintText:'Message ${AssistantIdentity.name.value}',border:const OutlineInputBorder(),
             suffixIcon:IconButton(tooltip:'Send',onPressed:enabled && !busy?_send:null,icon:const Icon(Icons.send))),
         )),
       ])),
@@ -334,12 +350,15 @@ class _AiScreenState extends State<AiScreen> {
             if (panel.isNotEmpty) ...[
               Text(
                 panel['configured'] == true
-                    ? (panel['serverGemini']==true ? 'Gemini · ${panel['model']} (server)' : 'Firebase AI Logic · gemini-3.1-flash-lite')
+                    ? (panel['serverGemini']==true ? 'Gemini · ${panel['model']} (server)' : 'Local assistant guidance')
                     : 'Gemini identity missing. Manual operations remain available.',
               ),
               if(_lastRequestMs!=null) Text('Last server request · ${_lastRequestMs} ms'),
               if (panel['monitoringConfigured'] == false)
-                const Text('Scheduled reports require a separate server identity.'),
+                const Text('Hourly monitoring job is unavailable. Check the server schedule.'),
+              ListTile(title:Text(flags['monitor']==true && flags['master']==true && panel['monitoringConfigured']==true?'Monitoring enabled':'Monitoring inactive'),
+                subtitle:Text('Last successful check · ${DateTime.tryParse(panel["report"]?["checked"].toString()??"")?.toLocal()??"None yet"}')),
+              if(panel['report']!=null)_value(panel['report']),
               if (panel['attested'] != true)
                 Text(
                   panel['deviceToken']==true
@@ -347,7 +366,7 @@ class _AiScreenState extends State<AiScreen> {
                     : 'Play Integrity did not provide an App Check token. Install via Google Play testing and refresh. Settings remain available.',
                 ),
               const Divider(),
-              ListTile(title:Text(panel['branding']?['name'] ?? 'Alvzyo AI'), subtitle:const Text('Edit identity and greetings'), trailing:const Icon(Icons.edit), onTap:busy?null:_identity),
+              ListTile(title:Text(panel['branding']?['name'] ?? AssistantIdentity.fallback), subtitle:const Text('Edit identity and greetings'), trailing:const Icon(Icons.edit), onTap:busy?null:_identity),
               ...[
                 for (final entry in capabilities.entries)
                   SwitchListTile(
@@ -364,7 +383,7 @@ class _AiScreenState extends State<AiScreen> {
                           }),
                   ),
                 const Text(
-                  'Master AI overrides every switch. Every write needs confirmation. Service changes can include multiple categories in one pincode.',
+                  'Master AI overrides every switch. Explicit single-vehicle changes can run immediately. Area and multi-service changes require confirmation.',
                 ),
                 ExpansionTile(
                   title: const Text('AI Activity · recent commands and results'),

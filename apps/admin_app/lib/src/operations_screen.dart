@@ -787,17 +787,13 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
             icon: const Icon(Icons.menu),
           ),
         ),
-        actions: [
-          IconButton(
-            onPressed: _busy ? null : _refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
+        
       ),
       bottomNavigationBar: const AdminBottomNavigationBar(currentIndex: 1),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
             if (!widget.supportOnly) ...[
@@ -868,11 +864,6 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                       'Verified detail changes',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Refresh reviews',
-                    onPressed: _busy ? null : _refresh,
-                    icon: const Icon(Icons.refresh),
                   ),
                 ],
               ),
@@ -1507,7 +1498,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                                                 ? (entry['body']
                                                           .toString()
                                                           .startsWith('[AI] ')
-                                                      ? 'Alvzyo AI'
+                                                      ? AssistantIdentity.name.value
                                                       : 'Alvzyo Support')
                                                 : customer,
                                           ),

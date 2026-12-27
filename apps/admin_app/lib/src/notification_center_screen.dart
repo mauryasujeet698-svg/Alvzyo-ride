@@ -157,7 +157,10 @@ class _AdminNotificationCenterScreenState
       drawer: const AdminNavigationDrawer(),
       appBar: AppBar(title: const Text('Notification centre')),
       bottomNavigationBar: const AdminBottomNavigationBar(currentIndex: 3),
-      body: ListView(
+      body: RefreshIndicator(onRefresh:()async{
+        final receipt=_result?['receipt'];
+        if(receipt is String) await _receipts(receipt);
+      },child:ListView(physics:const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(18),
         children: [
           Card(
@@ -201,7 +204,7 @@ class _AdminNotificationCenterScreenState
                           );
                       }
                     },
-                    icon: const Icon(Icons.refresh),
+                    icon: const Icon(Icons.app_registration),
                     label: const Text('Register this device'),
                   ),
                   DropdownButtonFormField<String>(
@@ -416,7 +419,7 @@ class _AdminNotificationCenterScreenState
             ),
           ],
         ],
-      ),
+      )),
     );
   }
 }

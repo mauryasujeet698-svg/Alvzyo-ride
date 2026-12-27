@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_ride_auth/quick_ride_auth.dart';
@@ -92,7 +93,7 @@ class AlvzyoSupportCentre extends StatelessWidget {
             Card(
               child: ListTile(
                 leading: Icon(icon),
-                title: Text(label),
+                title: icon==Icons.chat_outlined?const AssistantLabel(prefix:'Chat with '):Text(label),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: action,
               ),
@@ -166,6 +167,7 @@ class _RequestFormState extends State<_RequestForm> {
     final description = _description.text.trim();
     final subject = String.fromCharCodes(description.runes.take(100)).replaceAll(RegExp(r'\s+'),' ');
     if (_busy || user == null) return;
+    if (_unsafe(description)){setState(()=>_error=_privacy);return;}
     if (subject.length < 2 || description.length < 2) {
       setState(() => _error = 'Write a message to begin.');
       return;
@@ -231,7 +233,7 @@ class _RequestFormState extends State<_RequestForm> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Chat with Alvzyo')),
+    appBar: AppBar(title: const AssistantLabel(prefix:'Chat with ')),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -472,7 +474,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
 
   Future<(Map<String, dynamic>, List<Map<String, dynamic>>)> _load() async {
     final loaded=await (
-      _db().from('ride_support_tickets').select('subject,description,status,ride_id,attachment_path,created_at').eq('id',widget.id).single(),
+      _db().from('ride_support_tickets').select('subject,description,status,ride_id,attachment_path,created_at,app_role').eq('id',widget.id).single(),
       _db().from('ride_support_messages').select('id,author_role,body,created_at').eq('ticket_id',widget.id).order('created_at')
     ).wait;
     final result=(loaded.$1,chronologicalMessages(loaded.$2));
@@ -522,6 +524,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
   Future<void> _send(bool reopen, {bool followUp = false}) async {
     if (_busy) return;
     final reply = _reply.text.trim();
+    if (_unsafe(reply)){setState(()=>_error=_privacy);return;}
     if (reply.length<2) {
       setState(()=>_error='Write a short message before sending.');
       return;
@@ -563,7 +566,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
         decoration:BoxDecoration(color:mine ? colors.primaryContainer : colors.surfaceContainerHigh,
           borderRadius:BorderRadius.circular(18)),
         child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-          if(!mine) Text(ai?'Alvzyo AI':'Alvzyo Support',style:Theme.of(context).textTheme.labelMedium),
+          if(!mine) ai?AssistantLabel(style:Theme.of(context).textTheme.labelMedium):Text('Alvzyo Support',style:Theme.of(context).textTheme.labelMedium),
           SelectableText(ai?body.replaceFirst(RegExp(r'^\[AI\] [^·]+ · '),''):body),
           Text(time==null?'Sending…':'$day · ${TimeOfDay.fromDateTime(time).format(context)}',style:Theme.of(context).textTheme.labelSmall),
         ]),
@@ -592,7 +595,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Chat with Alvzyo')),
+    appBar: AppBar(title: const AssistantLabel(prefix:'Chat with ')),
     body: FutureBuilder(
       future: _data,
       initialData: _cache[_key],
@@ -648,6 +651,8 @@ class _ConversationState extends State<AlvzyoSupportRequest>
               if(!_busy && !automated) Center(child:Text(supportStatus(ticket['status']))),
             ].reversed.toList(),
           ))),
+          if(ticket['app_role']=='customer' && RegExp(r'book|बुक',caseSensitive:false).hasMatch(_pending??ticket['description'].toString()))
+            TextButton.icon(icon:const Icon(Icons.local_taxi),label:const Text('Open booking'),onPressed:()=>context.go('/')),
           if(_error!=null) Padding(padding:const EdgeInsets.all(8),child:Text(_error!)),
           Padding(padding:const EdgeInsets.all(12),child:Row(children:[
             Expanded(child:TextField(
@@ -663,3 +668,6 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     ),
   );
 }
+
+const _privacy='Remove passwords, tokens, card details and verification codes before sending.';
+bool _unsafe(String text)=>RegExp(r'(?:otp|password|token|passcode|ride pin|pickup pin|cvv|पासवर्ड|ओटीपी)\s*(?:is|hai|:|=)?\s*[a-z0-9_-]{3,}|(?:\d[ -]?){13,}|[a-z0-9_-]{32,}',caseSensitive:false).hasMatch(text);

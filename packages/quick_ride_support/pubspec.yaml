@@ -4,6 +4,7 @@ environment:
   sdk: ^3.12.0
 resolution: workspace
 dependencies:
+  go_router: ^18.1.3
   flutter:
     sdk: flutter
   quick_ride_backend:

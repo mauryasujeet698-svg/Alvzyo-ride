@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'firebase_turn.dart';
+export 'firebase_turn.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
 import 'package:quick_ride_core/quick_ride_core.dart';
@@ -30,6 +31,7 @@ class QuickRideBackend {
       ),
     );
     _client = Supabase.instance.client;
+    AssistantIdentity.bind(client);
     return true;
   }
 
@@ -63,7 +65,7 @@ class QuickRideBackend {
       try {
         res = await client.functions.invoke(
         'ride-ai',
-        body: {...body, 'provider': 'firebase'},
+        body: body,
         headers: {if (token != null) 'X-Firebase-AppCheck': token},
       ).timeout(const Duration(seconds: 22));
       } on FunctionException catch (e) {
@@ -77,28 +79,9 @@ class QuickRideBackend {
       return Map<String, dynamic>.from(res.data as Map);
     }
 
-    final payload = Map<String,dynamic>.of(request);
-    final history = payload.remove('history');
-    if (history is List && history.isNotEmpty) {
-      final questions = history.whereType<List>().where((row)=>row.isNotEmpty)
-          .map((row)=>row.first.toString()).join(' / ');
-      payload['context']=String.fromCharCodes(questions.runes.take(700));
-    }
-    final first = await send(payload);
-    if (request['action']=='panel') first['deviceToken'] = token?.isNotEmpty == true;
-    if (first['turn'] == null) return first;
-    if (account != client.auth.currentUser?.id) throw StateError('Session changed');
-    String? failure;
-    final decision = await classifyTurn({...first,'history':history}, onFailure:(reason)=>failure=reason);
-    final result = await send({
-      'action': request['action'],
-      'area': request['area'],
-      'turn': first['turn'],
-      'classification': decision,
-    });
-    if (failure!=null && request['action']=='ask' && result['error']!=null) {
-      result['error']=failure;
-    }
+    final result=await send(request);
+    if(account!=client.auth.currentUser?.id) throw StateError('Session changed');
+    if(request['action']=='panel')result['deviceToken']=token?.isNotEmpty==true;
     return result;
   }
 

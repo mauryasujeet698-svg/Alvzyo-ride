@@ -52,12 +52,8 @@ class AdminNavigationDrawer extends StatelessWidget {
               '/info/profile',
             ),
             if (user != null) ...[
-              _entry(
-                context,
-                Icons.auto_awesome_outlined,
-                'AI Assistant',
-                '/assistant',
-              ),
+              ValueListenableBuilder<String>(valueListenable:AssistantIdentity.name,
+                builder:(_,name,_)=>_entry(context,Icons.auto_awesome_outlined,name,'/assistant')),
               _entry(context, Icons.tune, 'AI Controls', '/ai-controls'),
             ],
             _entry(
@@ -278,20 +274,16 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
       drawer: const AdminNavigationDrawer(),
       appBar: AppBar(
         title: const Text('Admin control centre'),
-        actions: [
-          IconButton(
-            tooltip: 'Recheck administrator access',
-            onPressed: () =>
-                setState(() => _authorization = AdminAccess.verify()),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
+
       ),
       body: FutureBuilder<bool>(
         future: _authorization,
         builder: (context, snapshot) {
           final authorized = snapshot.data == true;
-          return ListView(
+          return RefreshIndicator(onRefresh:()async{
+            setState(()=>_authorization=AdminAccess.verify());
+            await _authorization;
+          },child:ListView(physics:const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(18),
             children: [
               Card(
@@ -415,7 +407,7 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                 '/info/support',
               ),
             ],
-          );
+          ));
         },
       ),
     );

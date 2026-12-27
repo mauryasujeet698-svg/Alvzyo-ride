@@ -1245,10 +1245,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
         title: Text(_sections[widget.section] ?? 'Service areas & fares'),
         actions: [
           IconButton(
-            onPressed: busy ? null : load,
-            icon: const Icon(Icons.refresh),
-          ),
-          IconButton(
             onPressed: QuickRideAuth.signOut,
             icon: const Icon(Icons.logout),
           ),
@@ -1258,6 +1254,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       body: RefreshIndicator(
         onRefresh: load,
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(20),
           children: [
             if (errorText != null)
