@@ -502,7 +502,7 @@ begin
      result_data:=current_row;
    end if;
    update ride_intelligence.audit set state=case when cap='notification' then 'sending' else 'success' end,result=case when target='get_case' then input else result_data end where id=activity.id;
-   return jsonb_build_object('result',result_data,'recipients',recipients,'summarize',target in ('get_ride_summary','get_matching_performance'),'send',coalesce(cap='notification',false));
+   return jsonb_build_object('result',result_data,'assistantName',brand->>'name','recipients',recipients,'summarize',target in ('get_ride_summary','get_matching_performance'),'send',coalesce(cap='notification',false));
  exception when others then
    update ride_intelligence.audit set state='failed',result=jsonb_build_object('code',sqlstate,'reason',case when sqlstate='P0001' then sqlerrm else 'Validation failed' end) where id=activity.id;
    return jsonb_build_object('error',case when sqlstate='P0001' then sqlerrm else 'Validation failed. Check the selected data.' end);

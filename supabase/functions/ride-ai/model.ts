@@ -148,7 +148,7 @@ const gate = providerGate();
 export const interactive = () => Boolean(Deno.env.get("GEMINI_API_KEY")?.trim());
 export async function gemini(instruction:string, input:unknown) {
   const apiKey=Deno.env.get("GEMINI_API_KEY")?.trim();
-  if(!apiKey) throw Error("Gemini key missing");
+  if(!apiKey) return await generate(instruction,input);
   gate.check();
   const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
     method:"POST",signal:AbortSignal.timeout(15000),
@@ -156,7 +156,7 @@ export async function gemini(instruction:string, input:unknown) {
     body:JSON.stringify({
       systemInstruction:{parts:[{text:instruction}]},
       contents:[{role:"user",parts:[{text:JSON.stringify(input).slice(0,6500)}]}],
-      generationConfig:{responseMimeType:"application/json",maxOutputTokens:1024,temperature:0.2}
+      generationConfig:{responseMimeType:"application/json",maxOutputTokens:768,temperature:0.2}
     })
   });
   gate.record(response.status);

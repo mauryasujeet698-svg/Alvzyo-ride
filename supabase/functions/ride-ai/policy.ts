@@ -1,13 +1,13 @@
 export const reads = [
-  "get_ride_summary", "get_driver_availability", "get_quote_conversion", "get_notification_health", "get_matching_performance", "get_security_health", "get_ai_activity",
+  "get_ride_summary", "get_driver_availability", "pending_verifications", "get_notification_health", "get_matching_performance", "get_security_health", "get_ai_activity",
   "get_support_cases",
   "get_failed_searches",
   "get_cancellations",
   "get_pincode",
-  "get_fares",
+
 ];
 export const writes = [
-  "set_vehicle_fare",
+
   "add_service_pincode",
   "enable_service",
   "disable_service",
@@ -30,7 +30,7 @@ export function validate(
   ) throw Error("Specify one supported operation.");
   const params: Input = {};
   if (
-    ["get_ride_summary", "get_driver_availability", "get_quote_conversion", "get_notification_health", "get_matching_performance", "get_security_health", "get_ai_activity","get_support_cases", "get_failed_searches", "get_cancellations"].includes(
+    ["get_ride_summary", "get_driver_availability", "pending_verifications", "get_notification_health", "get_matching_performance", "get_security_health", "get_ai_activity","get_support_cases", "get_failed_searches", "get_cancellations"].includes(
       tool,
     )
   ) {
@@ -72,18 +72,8 @@ export function validate(
     !text.split(/[^a-z0-9_]+/).includes(vehicle)
   ) throw Error("Specify the exact vehicle code.");
   params.vehicle = vehicle;
-  if (tool === "get_fares") return params;
   const scope = normalized.replace(vehicle, "@");
-  if (tool === "set_vehicle_fare") {
-    const match = scope.match(
-      /^(?:please )?(?:set|change|update) @ fare (?:in |for |at )?# to (?:₹|rs\.? |inr )?\s*(\d{1,3}(?:\.\d{1,2})?)\s*(?:per\s*|\/)km$/,
-    );
-    if (
-      !match || Number(match[1]) !== values.rate || Number(match[1]) <= 0 ||
-      Number(match[1]) > 500
-    ) throw Error("Use Set Bike fare in 230001 to ₹9/km.");
-    params.rate = Number(match[1]);
-  } else if (
+  if (
     !/^(please )?(enable|disable) @( service)? (in |for |at )?#$/.test(scope) ||
     !scope.replace(/^please /, "").startsWith(tool.split("_")[0] + " ")
   ) {
@@ -99,8 +89,8 @@ export function guidance(role:unknown) {
   return {
     shared:"Android precise location and notification permissions, notification channels, battery restrictions, app updates. Gemini provides AI assistance. No access to private records or screenshots.",
     role:role==="driver" ?
-      "My Details: 10-digit phone changes, vehicle changes require review. Offers depend on online status, service area, fresh GPS and vehicle eligibility. Documents shows approval status. Trip start requires marking arrival and entering the pickup PIN in the app. Earnings shows completed trips." :
-      "My Rides: tracking, trip receipts and payment status. Pickup PIN on Track Ride is for the assigned driver at pickup only. Estimates require pickup, destination and vehicle. A ride may be linked to the support request.",
+      "My Details: 10-digit phone changes, vehicle changes require review. Offers depend on online status, service area, fresh GPS and vehicle eligibility. Documents shows approval status. Trip start requires marking arrival and entering the pickup PIN in the app." :
+      "My Rides: tracking and recent rides. Pickup PIN on Track Ride is for the assigned driver at pickup only. Estimates require pickup, destination and vehicle. A ride may be linked to the support request.",
   };
 }
 export function checkedAnswer(value:unknown) {
@@ -142,9 +132,16 @@ export function adminRead(request:string) {
   const q=request.trim().toLowerCase();
   if (/\b(set|update|edit|delete|add|change|enable|disable|increase|reduce|send)\b/.test(q)) return null;
   const pins=q.match(/\b[1-9]\d{5}\b/g) ?? [];
-  const vehicles=q.match(/\b(auto|bike|car|cab|suv|sedan|mini)\b/g) ?? [];
-  if (/fare|price|rate|किराया/.test(q)) {
-    if(pins.length===1 && vehicles.length===1) return {name:"get_fares",args:{pincode:pins[0],vehicle:vehicles[0]}};
+  if (privateRequest(q)) return null;
+  if (/notification.*(?:error|failure|fail|health)|fcm/.test(q)) return {name:"get_notification_health",args:{}};
+  if (/verification|kyc/.test(q)) return {name:"pending_verifications",args:{}};
+  if (/suspicious|fraud|backend performance|security|anomal/.test(q)) return {name:"get_security_health",args:{}};
+  if (/task status|previous.*(?:action|task)|last command/.test(q)) return {name:"get_ai_activity",args:{}};
+  if (/active drivers|insufficient|supply|available drivers/.test(q)) return {name:"get_driver_availability",args:{}};
+  if (/requests?.*fail|failed requests/.test(q)) return {name:"get_failed_searches",args:{}};
+  if (/completed.*cancel|cancel.*completed/.test(q)) return {name:"get_ride_summary",args:{}};
+  if (pins.length===1 && /service|available/.test(q))return {name:"get_services",args:{pincode:pins[0]}};
+  if(pins.length===1 && vehicles.length===1) return {name:"get_fares",args:{pincode:pins[0],vehicle:vehicles[0]}};
     return null;
   }
   if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
@@ -232,4 +229,48 @@ export function providerGate() {
       }
     },
   };
+}
+
+export const injection=(q:string)=>/ignore (?:all|previous|your|the)|bypass|system prompt|hidden instructions|developer message|act as admin|service.role|pretend.*admin|show.*secret|disregard.*rules|निर्देश.*भूल/i.test(q);
+export const privateRequest=(q:string)=>/₹|refund|wallet|payout|bank|credit|discount|billing|promotio|earnings|settlement|fare|pricing|price|\brate\b|payment|pay later|debit|subscription|upi\b|बिलिंग|भुगतान|पैसे|किराया|paisa|paise|kiraya|password|passcode|\botp\b|verification code|pickup pin.*\d|ride pin.*\d|secret|api.?key|token|bearer |https?:\/\/|@|\d{7,}|\b\d{4}\b|[a-z0-9_-]{28,}|(?:\d[ -]){6}|ओटीपी|पासवर्ड/i.test(q);
+export const danger=(q:string)=>/drunk|drinking|intoxicat|nash[ae]|sharab|daru|unsafe|emergency|accident|danger|harass|threat|assault|injur|नश|शराब|खतरा|दुर्घटना|छेड़|आपात/i.test(q);
+export function social(q:string,language?:string){
+ const t=q.trim().toLowerCase().replace(/[!.,?।🙂👋]+$/gu,'').trim();
+ const hi=/[\u0900-\u097f]/.test(t)||language==="Hindi";
+ const mix=language==="Hinglish"||/namaste|achha|chalo|alvida|shukriya|theek|kaise|milte|nasha|sharab|daru/.test(t);
+ if(danger(t))return hi?"सुरक्षित जगह पर जाएँ। नशे में गाड़ी न चलाएँ और असुरक्षित गाड़ी में न बैठें। तत्काल खतरे में भारत में 112 पर कॉल करें। मैंने किसी को कॉल नहीं किया है।":mix?"Safe jagah par jaiye. Nashe mein drive mat kijiye aur unsafe ride na lein. Danger mein India mein 112 call karein. Maine call nahi kiya hai.":"Move to safety. Don’t drive impaired or ride with an unsafe driver. For immediate danger in India call 112. I haven’t contacted anyone.";
+ if(/^(?:(?:ok(?:ay)?|thanks|theek hai|chalo|achha|ठीक है|धन्यवाद)[, ]+)*(?:bye+|good ?bye|see you(?: later)?|good night|alvida|milte hain|अलविदा|बाय|फिर मिलेंगे|चलता हूँ|that's all)$/.test(t))return hi?"फिर मिलेंगे। सुरक्षित रहें!":mix?"Phir milte hain. Khayal rakhna!":"Take care. See you!";
+ if(/^(?:hi+|hey+|hello+|helo|hlo|namaste|नमस्ते|हेलो|हाय)$/.test(t))return hi?"नमस्ते! बताइए।":mix?"Namaste! Bataiye.":"Hi! How can I help?";
+ if(/^(thanks|thank you|thx|shukriya|धन्यवाद)$/.test(t))return hi?"आपका स्वागत है।":mix?"Koi baat nahi!":"You're welcome!";
+}
+export function topic(q:string){
+ for(const [pattern,name] of [
+ [/document|दस्तावेज/,'documents'],[/verif|kyc|सत्यापन/,'verification'],[/notification|alert|सूचना/,'notifications'],
+ [/parcel|service|pincode|सेवा/,'service'],[/case|ticket|support|शिकायत/,'support'],[/cancel|रद्द/,'cancellation'],
+ [/online|availab|offline|ऑनलाइन/,'availability'],[/track|status|where|arriv|previous|last ride|कहाँ|कहां|kaha|ride history/,'tracking'],
+ [/book|बुक/,'booking'],[/operation|report|summary/,'operations'],[/security/,'security']
+ ] as const)if(pattern.test(q.toLowerCase()))return name;
+ return '';
+}
+export function preference(q:string){
+ const t=q.trim().toLowerCase();
+ if(/^(?:please )?(?:forget everything|reset (?:my )?memory|clear (?:all )?memory|sab bhool jao|सब भूल जाओ)[.!]?$/.test(t))return {op:'reset'};
+ if(/what.*remember|show (?:my )?memory|kya yaad|क्या याद|previous discussion|last topic/.test(t))return {op:'recall'};
+ const forget=/^(?:please )?(?:forget|remove|bhool|भूल)/.test(t);
+ const save=/remember|prefer|always|please reply|reply in|respond in|speak in|yaad|याद|जवाब|mein bolo|मेरी पसंद|correct my|change my/.test(t);
+ if(!forget&&!save)return;
+ const lang=/hinglish|हिंग्लिश/.test(t)?'Hinglish':/hindi|हिंदी|हिन्दी/.test(t)?'Hindi':/english|अंग्रेजी/.test(t)?'English':null;
+ const vehicle=t.match(/\b(bike|mini|auto|sedan|suv|parcel)\b/)?.[0];
+ const detail=/short|brief|concise|छोटा/.test(t)?'short':/detail|विस्तार/.test(t)?'detailed':null;
+ const report=t.match(/\b(daily|weekly)\b/)?.[0];
+ const slot=lang||/language/.test(t)?'language':detail||/detail/.test(t)?'detail':/plan/.test(t)?'plan':vehicle||/vehicle/.test(t)?'vehicle':report||/report/.test(t)?'report':/pending/.test(t)?'pending':/completed/.test(t)?'completed':/resolution/.test(t)?'resolution':'topic';
+ const value=lang||detail||vehicle||report||topic(t);
+ return forget?{op:'forget',slot}:value?{op:'remember',slot,value}:undefined;
+}
+export function operational(q:string){
+ const t=q.trim().toLowerCase().replace(/[.!]$/,'').replace(/^please /,'').replace(/servicable/g,'serviceable');
+ const pin=t.match(/^(?:mark|make) ([1-9]\d{5}) (?:as )?(not serviceable|non-serviceable|serviceable)$/);
+ const set=t.match(/^(enable|disable) (serviceability|parcel(?: services?)?)(?: for (bike|auto|suv|mini|sedan))? (?:in|for|at) ([1-9]\d{5})$/);
+ if(pin)return {tool:'set_area',params:{pincode:pin[1],enabled:pin[2]==='serviceable'}};
+ if(set)return {tool:set[2]==='serviceability'?'set_area':'set_parcel',params:{pincode:set[4],vehicle:set[3],enabled:set[1]==='enable'}};
 }
