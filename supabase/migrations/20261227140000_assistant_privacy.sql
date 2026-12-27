@@ -180,7 +180,7 @@ begin
      'parcel',coalesce(bool_or(pv.parcel_enabled and pv.is_enabled and v.is_active and s.is_active and a.is_active),false)) into result_data
      from public.service_area_pincodes s join public.service_areas a on a.id=s.service_area_id
      left join public.service_area_pincode_vehicles pv on pv.pincode_id=s.id left join public.vehicle_categories v on v.id=pv.vehicle_category_id
-     where s.archived_at is null and s.pincode=args->>'pincode' group by s.id,a.is_active;
+     where s.archived_at is null and s.pincode=args->>'pincode' group by s.id,s.is_active,a.is_active;
     elsif args->>'topic'='support' then
      select jsonb_agg(to_jsonb(x)) into result_data from (select status,created_at from public.ride_support_tickets where submitted_by=actor_id and app_role::text=cap and id<>(args->>'source')::uuid order by created_at desc limit 4)x;
     elsif cap='driver' and args->>'topic' in ('documents','verification','availability') then
@@ -196,7 +196,6 @@ begin
    return jsonb_build_object('saved',true,'memory',ride_intelligence.recall(actor_id,cap,coalesce(args->>'topic','all')));
  end if;
  if op in ('support','reply') then
-    if args->>'topic'='service' and args->>'pincode' ~ '^[1-9][0-9]{5} then
    select * into t from public.ride_support_tickets where id=(args->>'ticket')::uuid and submitted_by=actor_id for update;
    if not found or t.status not in ('open','in_progress') or t.assigned_to is not null or t.admin_responded_at is not null or coalesce(t.updated_at,t.created_at)<now()-interval '10 minutes'
      then return '{}';end if;
