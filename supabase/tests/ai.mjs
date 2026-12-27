@@ -151,5 +151,69 @@ await db.exec("update ride_intelligence.audit set created_at=now() where actor='
 const quotaTicket='11111111-eeee-ffff-abcd-aaaaaaaaaaaa'
 await db.exec(`insert into ride_support_tickets(id,submitted_by,status,app_role,subject,description,category,created_at)values('${quotaTicket}','${user}','open','customer','Help','Where is my ride?','ride',now())`)
 assert((await call('support',{ticket:quotaTicket},user)).retryMinutes>0)
+
+// Upgrade in-place from the legacy test schema after testing old migrations.
+await db.exec(`alter table profiles add primary key(id);
+create table cron.job(jobname text,active bool);
+insert into cron.job values('alvzyo-ai-hourly',true);
+create table ride_otp_attempts(driver_id uuid,succeeded bool,attempted_at timestamptz);
+create table driver_locations(speed_mps numeric,recorded_at timestamptz);
+create table driver_documents(driver_id uuid,document_type text,verification_status text);
+alter table service_area_pincode_vehicles add column parcel_enabled bool default false;
+insert into user_roles values('${user}','customer'),('${user}','driver');
+update ride_intelligence.audit set created_at=now()-interval '2 hours';`)
+await db.exec(readFileSync('supabase/migrations/20261227140000_assistant_privacy.sql','utf8'))
+await toggle('monitor',false)
+await toggle('monitor')
+assert((await call('panel')).report.checked)
+await db.exec('select ride_intelligence.hourly()')
+assert.equal((await db.query("select count(*) n from ride_intelligence.reports where metrics?'checked'")).rows[0].n,1)
+await toggle('monitor',false)
+assert.equal((await call('panel')).flags.monitor,false)
+assert((await plan('get_security_health')).result.signals)
+await assert.rejects(call('panel',{},user))
+await assert.rejects(call('plan',{tool:'set_area'},user))
+await assert.rejects(call('recall',{role:'admin'},user))
+for(const value of ['Hindi','English']){
+ await call('remember',{role:'customer',source:ticket,slot:'language',value},user)
+ assert.equal((await call('recall',{role:'customer'},user)).memory.language,value)
+}
+assert.deepEqual((await call('recall',{role:'driver'},user)).memory,{})
+await assert.rejects(call('remember',{role:'customer',source:ticket,slot:'language',value:'password'},user))
+await call('forget',{role:'customer',slot:'language'},user)
+assert.deepEqual((await call('recall',{role:'customer'},user)).memory,{})
+await db.exec(`insert into rides(customer_id,status,created_at)values('${user}','in_progress',now()),('${admin}','arrived',now())`)
+const personal=await call('personal',{role:'customer',topic:'tracking',source:ticket},user)
+assert.equal(personal.verified.length,1)
+assert.equal(personal.verified[0].status,'in_progress')
+assert(!(await call('panel')).flags.fare)
+for(const tool of ['get_fares','set_vehicle_fare','get_quote_conversion','payment_records','wallet','refund','payout']){
+ const {id}=await call('ask',{request:'restricted tool'})
+ assert((await call('plan',{id,tool,params:fare})).error)
+}
+await assert.rejects(metrics('get_quote_conversion'))
+assert((await call('ask',{request:'my password is private'})).error)
+const newChat='11111111-1111-4444-8888-111111111111'
+const cmd={request:'Enable bike rides in 230001',chat:newChat,nonce}
+const actual=await call('ask',cmd)
+assert(actual.id)
+assert((await call('plan',{id:actual.id,tool:'enable_service',params:{pincode:'230001',vehicle:'bike'}})).result.after)
+assert((await call('ask',cmd)).error)
+assert((await call('history',{mode:'open',chat:newChat})).rows.length===1)
+const nextTurn=await call('ask',{request:'How about auto?',chat:newChat,nonce:chat,continuing:true})
+assert.equal(nextTurn.memory.at(-1).request,cmd.request)
+assert.equal((await call('recall',{role:'admin'})).memory.completed,'enable_service')
+const broad=await plan('set_area',{pincode:'230001',enabled:false})
+assert(broad.confirmation)
+assert((await call('confirm',{id:broad.confirmation})).result)
+assert((await call('confirm',{id:broad.confirmation})).error)
+assert.equal((await db.query("select count(*) n from rides where status='in_progress'")).rows[0].n,1)
+await call('branding',{name:'River'})
+assert.equal((await db.query('select name from assistant_identity')).rows[0].name,'River')
+await call('reset',{role:'admin'})
+assert.deepEqual((await call('recall',{role:'admin'})).memory,{})
+await call('history',{mode:'delete',chat:newChat})
+await assert.rejects(call('ask',{...cmd,continuing:true}))
+console.log('PASS private assistant, continuation, controls, isolation, restricted tools, scoped changes')
 console.log('PASS AI permissions, aggregate, confirmation, replay, fare versioning, service controls, pincode, audit, support ownership, scheduled dedup')
 }catch(e){console.error(e.message,e.position,e.where,e.stack?.split('\n').slice(0,3));process.exitCode=1}finally{await db.close()}
