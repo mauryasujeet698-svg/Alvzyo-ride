@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { attest, configured, model, interactive, gemini } from "./model.ts";
-import { routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
+import { areaIntent, routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
 const url = Deno.env.get("SUPABASE_URL")!,
   key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db = createClient(url, key, {
@@ -18,7 +18,7 @@ const shield=(q:string)=>privateRequest(q)||injection(q)?"[private]":clean(q).sl
 const blocked="Use the authorized app screen or official support for this request.";
 const answerSafe=(v:unknown)=>{
  const s=String(v??"").trim();
- if(!s||privateRequest(s)||injection(s)||/I(?:'ve| have)? (?:called|contacted|booked|cancelled|enabled|disabled|updated|changed|sent|arranged)|(?:is|was|has been) (?:booked|changed|enabled|disabled|contacted)|कर दिया|भेज दिया|kar diya|systemInstruction|service_role|supabase/i.test(s))return "I can’t verify that. Please check the relevant screen.";
+ if(!s||/confirm|disable_service|enable_service|tool_result|set_area/i.test(s)||privateRequest(s)||injection(s)||/I(?:'ve| have)? (?:called|contacted|booked|cancelled|enabled|disabled|updated|changed|sent|arranged)|(?:is|was|has been) (?:booked|changed|enabled|disabled|contacted)|कर दिया|भेज दिया|kar diya|systemInstruction|service_role|supabase/i.test(s))return "I can’t verify that. Please check the relevant screen.";
  return s.slice(0,880);
 };
 type Rpc=(op:string,args?:Record<string,unknown>)=>Promise<any>;
@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
     const raw = await req.text();
     if (raw.length > 3000) return reply({}, 413);
     const input = JSON.parse(raw);
-    kind=['ask','support','history','confirm'].includes(input.action)?input.action:'';
+    kind=input.action==="dialog"&&input.mode==="send"?"support":["ask",'support','history','confirm'].includes(input.action)?input.action:'';
     // App Check is monitored during sideload testing. Supabase authentication,
     // ownership, admin grants and gateway quotas apply on every request.
     if (Deno.env.get('AI_REQUIRE_APP_CHECK') === 'true' && !attested &&
@@ -279,10 +279,13 @@ Deno.serve(async (req) => {
         const recent:Record<string,unknown>[]=Array.isArray(memory)?memory:[];
         const prior=recent.map(row=>String(row.request));
         const scope=operational(request)??resolveService(request.replace(/ rides in /i," in "),prior,categories??[]);
-        if(/^(yes|confirm|yes,? confirm|ok|हाँ)[.! ]*$/i.test(request)){
-          return reply(await rpc("plan",{id,tool:"conversation",params:{answer:"No open confirmation. Review and confirm a specific action in its preview."}}));
+        const intent=areaIntent(request);
+        if(intent&&input.chat){
+          const {op,...args}=intent;
+          const response=await db.rpc("shruti_area",{actor_id:uid,op,args:{id,...args}});
+          if(response.error)return reply({error:"Unable to verify that operation. Check its status before retrying."});
+          return reply(response.data);
         }
-
         if(scope) {
           const plan=await rpc("plan",{id,...scope});
           if(plan.error==="Capability disabled" && !input.chat)
@@ -435,7 +438,7 @@ Deno.serve(async (req) => {
   } catch (err) {
     outcome="denied";const reason = err instanceof Error ? err.message : "";
     if (["Administrator required","Active account required","Invalid identity","Invalid control",
-         "AI database operation failed","Expired turn"].includes(reason)) {
+         "AI database operation failed","AI limit reached","Expired turn"].includes(reason)) {
       return reply({error: reason});
     }
     return reply({error: "AI service unavailable. Check activity before retrying."}, 503);

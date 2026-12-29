@@ -279,3 +279,22 @@ export function routing(text:string) {
  const mute=/stop (?:ai|responding)|human only|no bot/i.test(text)?true:/resume ai|keep helping/i.test(text)?false:undefined;
  return {withdraw,request,concern,urgent:!!concern,mute};
 }
+
+export function areaIntent(raw:string){
+ const q=raw.trim().toLowerCase().replace(/[.!?]+$/,'').replace(/servicable/g,'serviceable').replace(/^please /,'');
+ if(/^(yes|confirm|yes,? confirm|ok|हाँ|proceed|do it|haan)$/.test(q))return {op:'confirm'};
+ if(/what.s the update|what is the update|did you complete it|temporarily disabled|which commands failed|what tasks are pending|when will \d{6} become active|what did you change|show changes|last instruction/.test(q))
+ return {op:'status',pin:q.match(/\b[1-9]\d{5}\b/)?.[0],all:!/update|complete it/.test(q)};
+ const timing=q.match(/(?:^| )(?:change it to |for )?(?:next )?(a|one|two|seven|\d{1,3}) (hours?|days?|weeks?)$/);
+ let hours;
+ if(timing){
+ hours=(({a:1,one:1,two:2,seven:7} as Record<string,number>)[timing[1]]??Number(timing[1]))*({h:1,d:24,w:168} as Record<string,number>)[timing[2][0]];
+ if(hours<1||hours>2160)return;
+ }
+ const base=q.slice(0,timing?.index??q.length);
+ if((!base&&hours)||/^(all categories|all vehicles|just mark not serve|enable it again)$/.test(base))return {op:'edit',hours,enabled:base==='enable it again'?true:base==='just mark not serve'?false:undefined};
+ const cmd=base.match(/^(?:mark|make) ([1-9]\d{5}) (?:as )?(not serviceable|non-serviceable|serviceable)$/);
+ if(cmd)return {op:'preview',pin:cmd[1],enabled:cmd[2]==='serviceable',hours};
+ const toggle=base.match(/^(enable|disable|pause) (?:pincode )?([1-9]\d{5})$/);
+ if(toggle)return {op:'preview',pin:toggle[2],enabled:toggle[1]==='enable',hours};
+}

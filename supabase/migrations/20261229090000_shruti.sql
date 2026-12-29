@@ -136,3 +136,79 @@ begin
 end $$;
 revoke all on function public.shruti_dialog from public,anon,authenticated;
 grant execute on function public.shruti_dialog to service_role;
+
+create table ride_intelligence.area_orders(
+ id uuid primary key, actor uuid not null, chat uuid not null, last_turn uuid not null,
+ pin text not null, enabled bool not null, hours int check(hours between 1 and 2160),
+ original bool not null, revision text not null, created timestamptz default now(),
+ status text default 'pending', started timestamptz, ends timestamptz);
+alter table ride_intelligence.area_orders enable row level security;
+revoke all on ride_intelligence.area_orders from public,anon,authenticated;
+create index orders_chat on ride_intelligence.area_orders(actor,chat,created desc);
+create unique index orders_active on ride_intelligence.area_orders(pin) where status='active';
+
+create function ride_intelligence.restore_orders() returns void language plpgsql security definer set search_path='' as $$
+declare o ride_intelligence.area_orders%rowtype; restored bool;
+begin
+ update ride_intelligence.area_orders set status='expired' where status='pending' and created<=now()-interval '5 minutes';
+ for o in select * from ride_intelligence.area_orders where status='active' and ends<=now() order by ends limit 100 for update skip locked loop
+  begin
+   update public.service_area_pincodes set is_active=o.original where pincode=o.pin and archived_at is null and xmin::text=o.revision and is_active=o.enabled returning is_active into restored;
+   if found and restored is distinct from o.original then raise exception 'Restore failed';end if;
+   update ride_intelligence.area_orders set status=case when restored=o.original then 'restored' else 'manual change preserved' end where id=o.id;
+  exception when others then
+   update ride_intelligence.area_orders set status='failed' where id=o.id;
+  end;
+ end loop;
+end $$;
+revoke all on function ride_intelligence.restore_orders from public,anon,authenticated;
+select cron.schedule('shruti-restore','* * * * *','select ride_intelligence.restore_orders()');
+
+create function public.shruti_area(actor_id uuid,op text,args jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+ a ride_intelligence.audit%rowtype; o ride_intelligence.area_orders%rowtype;
+ cid uuid; prev uuid; answer text; pin_code text:=args->>'pin'; current_value bool; rev text;
+begin
+ perform pg_advisory_xact_lock(hashtext(actor_id::text));
+ if not exists(select from public.user_roles u join public.profiles p on p.id=u.user_id where p.id=actor_id and p.account_status='active' and u.role='admin') then raise exception 'Administrator required';end if;
+ select * into a from ride_intelligence.audit where actor=actor_id and id=(args->>'id')::uuid and state='pending' and tool='ask' and created_at>now()-interval '5 minutes' for update;
+ select chat into cid from ride_intelligence.chat_turns where turn_id=a.id;
+ if cid is null or a.id<>(select turn_id from ride_intelligence.chat_turns where chat=cid order by seq desc limit 1) then raise exception 'Invalid control';end if;
+ select turn_id into prev from ride_intelligence.chat_turns where chat=cid order by seq desc offset 1 limit 1;
+ select * into o from ride_intelligence.area_orders where actor=actor_id and chat=cid order by created desc limit 1 for update;
+ if not exists(select from ride_intelligence.settings where flags @> '{"master":true,"assistant":true,"service":true}' for share) then
+ answer:='Service management is off in AI Controls.';
+ elsif op='status' then
+ select string_agg(line,E'\n') into answer from (select pin||case when enabled then ' · enable' else ' · disable' end||' · '||status||
+ coalesce(' · end '||to_char(ends at time zone 'Asia/Kolkata','DD Mon YYYY HH24:MI')||' IST','') as line
+ from ride_intelligence.area_orders where actor=actor_id and (pin_code is null or pin=pin_code) and (chat=cid or args->>'all'='true' or pin_code is not null)
+ order by created desc limit 10) x;
+ answer:=coalesce(answer,'No recorded pincode changes here.');
+ elsif op='preview' or (op='edit' and o.last_turn=prev and o.status='pending' and o.created>now()-interval '5 minutes') then
+ pin_code:=coalesce(pin_code,o.pin);
+ select is_active,xmin::text into current_value,rev from public.service_area_pincodes where pincode=pin_code and archived_at is null;
+ if not found then answer:='Pincode unavailable.';
+ elsif exists(select from ride_intelligence.area_orders where pin=pin_code and status='active') then answer:='A temporary change is already active here.';
+ else
+ update ride_intelligence.area_orders set status='replaced' where actor=actor_id and chat=cid and status='pending';
+ insert into ride_intelligence.area_orders(id,actor,chat,last_turn,pin,enabled,hours,original,revision)
+ values(a.id,actor_id,cid,a.id,pin_code,coalesce((args->>'enabled')::bool,o.enabled),coalesce((args->>'hours')::int,case when op='edit' then o.hours end),current_value,rev) returning * into o;
+ answer:=case when o.enabled then 'Enable' else 'Disable' end||' new bookings in '||o.pin||' across all categories'||coalesce(' for '||o.hours||' hours','')||'? Reply Yes within five minutes.';
+ end if;
+ elsif op='confirm' and o.last_turn=prev and o.status='pending' and o.created>now()-interval '5 minutes' then
+ begin
+ update public.service_area_pincodes set is_active=o.enabled where pincode=o.pin and archived_at is null and xmin::text=o.revision and is_active=o.original returning is_active,xmin::text into current_value,rev;
+ if current_value is distinct from o.enabled then raise exception 'Changed';end if;
+ update ride_intelligence.area_orders set started=now(),ends=now()+hours*interval '1 hour',revision=rev,status=case when hours is null then 'completed' else 'active' end where id=o.id returning * into o;
+ answer:=o.pin||case when o.enabled then ' enabled' else ' disabled' end||coalesce(' until '||to_char(o.ends at time zone 'Asia/Kolkata','DD Mon YYYY HH24:MI')||' IST','')||'. Existing rides are unaffected.';
+ exception when others then
+ update ride_intelligence.area_orders set status='failed' where id=o.id;
+ answer:='Could not verify the change. Request a fresh preview.';
+ end;
+ else answer:='No current pincode preview in this chat. Nothing changed.';
+ end if;
+ update ride_intelligence.audit set tool='area_order',result=to_jsonb(answer),state='success' where id=a.id;
+ return jsonb_build_object('result',answer);
+end $$;
+revoke all on function public.shruti_area from public,anon,authenticated;
+grant execute on function public.shruti_area to service_role;

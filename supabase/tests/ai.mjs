@@ -236,6 +236,21 @@ assert(!(await dialogCall('send',hand)).notify)
 assert.equal((await agent('accept')).phase,'HUMAN_ACTIVE')
 assert(!(await dialogCall('finish',{dialog,nonce:hand.nonce,text:'late'})).messages.some(x=>x.body==='late'))
 assert.equal((await agent('resolve')).phase,'RESOLVED')
+await db.exec("insert into service_area_pincodes values(456,'226001',1,true);update ride_intelligence.audit set created_at=now()-interval '2 hours'")
+const cid2=crypto.randomUUID()
+const order=async(request,op,args={})=>{
+ const {id}=await call('ask',{request,chat:cid2,nonce:crypto.randomUUID()})
+ assert(id)
+ return (await db.query('select shruti_area($1,$2,$3) result',[admin,op,JSON.stringify({id,...args})])).rows[0].result.result
+}
+assert.match(await order('mark 226001 not servicable for next one week','preview',{pin:'226001',enabled:false,hours:168}),/168 hours/)
+assert.match(await order('all categories','edit'),/226001.*168 hours/)
+assert.match(await order('yes','confirm'),/disabled until/)
+assert.match(await order('yes','confirm'),/Nothing changed/)
+assert.match(await order("What's the update?",'status'),/active/)
+await db.exec("update ride_intelligence.area_orders set ends=now();select ride_intelligence.restore_orders()")
+assert.match(await order("What's the update?",'status'),/restored/)
+assert((await db.query("select is_active from service_area_pincodes where pincode='226001'")).rows[0].is_active)
 console.log('PASS private assistant, continuation, controls, isolation, restricted tools, scoped changes')
 console.log('PASS AI permissions, aggregate, confirmation, replay, fare versioning, service controls, pincode, audit, support ownership, scheduled dedup')
 }catch(e){console.error(e.message,e.position,e.where,e.stack?.split('\n').slice(0,3));process.exitCode=1}finally{await db.close()}

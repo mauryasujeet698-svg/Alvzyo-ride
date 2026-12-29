@@ -178,3 +178,14 @@ Deno.test("Financial topics and complaints do not request ownership",()=>{
  check(routing("driver is harassing me").urgent);
  check(!routing("driver is harassing me").request);
 });
+import {areaIntent} from "../functions/ride-ai/policy.ts";
+Deno.test('Scoped confirmation for screenshot commands',()=>{
+ for(const q of ['mark 226001 not servicable for next one week','Disable 226001 for one week']){
+ const cmd=areaIntent(q);
+ check(cmd?.hours===168&&cmd.pin==='226001'&&cmd.enabled===false);
+ }
+ check(areaIntent('All categories')?.op==='edit');
+ check(areaIntent('Yes')?.op==='confirm');
+ check(areaIntent("What's the update?")?.op==='status');
+ check(!areaIntent("Is 226001 disabled?"));
+});
