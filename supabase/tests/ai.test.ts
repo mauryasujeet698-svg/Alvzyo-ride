@@ -170,3 +170,11 @@ Deno.test("No sensitive tools or ambiguous area changes",()=>{
  check(!operational("Disable serviceability in 226001 and 226002"));
  check(adminRead("Show active drivers")?.name==="get_driver_availability");
 });
+
+import {routing} from "../functions/ride-ai/policy.ts";
+Deno.test("Financial topics and complaints do not request ownership",()=>{
+ for(const q of ["refund","support","payment","I am unhappy","I don't want a human","driver","account problem"])check(!routing(q).request);
+ check(routing("I want to speak to a person").request);
+ check(routing("driver is harassing me").urgent);
+ check(!routing("driver is harassing me").request);
+});

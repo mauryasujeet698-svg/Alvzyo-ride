@@ -1,3 +1,4 @@
+import 'package:quick_ride_backend/dialog.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -1386,6 +1387,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
               'Support requests',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            ListTile(title:const Text('Live support and concerns'),onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const SupportDialog(role:'admin')))),
             DropdownButtonFormField<String>(
               initialValue: _supportRole,
               decoration: const InputDecoration(labelText: 'Audience'),

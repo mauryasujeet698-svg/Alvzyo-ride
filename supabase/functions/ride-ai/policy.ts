@@ -269,3 +269,13 @@ export function operational(q:string){
  if(pin)return {tool:'set_area',params:{pincode:pin[1],enabled:pin[2]==='serviceable'}};
  if(set)return {tool:set[2]==='serviceability'?'set_area':'set_parcel',params:{pincode:set[4],vehicle:set[3],enabled:set[1]==='enable'}};
 }
+
+export function routing(text:string) {
+ const withdraw=/cancel (?:my )?(?:human|agent) request|no longer need (?:a )?human/i.test(text);
+ const request=!withdraw&&!/\b(not|don't|never|without|no)\b.{0,32}(human|agent|person|admin)/i.test(text)&&
+ /^(human|agent|representative|admin)( please)?[!. ]*$|(?:connect|transfer|speak|talk|chat|need|want|request|call).{0,25}\b(human|agent|person|representative|support executive|admin)\b|(?:insaan|agent|admin) se baat|(?:इंसान|एजेंट|अधिकारी) से बात/i.test(text);
+ const concern=danger(text)&&!/^(how|what|where).*(report|avoid|prevent)/i.test(text)?'safety':
+ /account (?:was |is )?(hacked|compromised)|unauthori[sz]ed transaction|stolen card|scammed me/i.test(text)?'security':undefined;
+ const mute=/stop (?:ai|responding)|human only|no bot/i.test(text)?true:/resume ai|keep helping/i.test(text)?false:undefined;
+ return {withdraw,request,concern,urgent:!!concern,mute};
+}

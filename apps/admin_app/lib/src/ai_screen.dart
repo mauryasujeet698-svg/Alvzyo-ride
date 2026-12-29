@@ -216,6 +216,7 @@ class _AiScreenState extends State<AiScreen> {
   }
 
   Widget _value(dynamic value) {
+    if(value is Map && value.length==1 && value['message']!=null)return Text(value['message'].toString());
     if(value is Map && value['categories'] is List && value['pincode']!=null){
       final rows=value['categories'] as List;
       return Text("Pincode ${value['pincode']}\n${rows.map((r)=>"${r['name']} · ${r['before']==true?'Enabled':'Disabled'} → ${r['after']==true?'Enabled':'Disabled'}").join('\n')}");

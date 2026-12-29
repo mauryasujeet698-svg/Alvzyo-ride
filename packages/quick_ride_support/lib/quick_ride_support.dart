@@ -1,3 +1,4 @@
+import 'package:quick_ride_backend/dialog.dart';
 import 'dart:async';
 import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
@@ -60,7 +61,7 @@ class AlvzyoSupportCentre extends StatelessWidget {
       ),
     );
     if (id == null || !context.mounted) return;
-    await _open<void>(context, AlvzyoSupportRequest(id:id,startTurn:true));
+    await _open<void>(context, AlvzyoSupportRequest(id:id,startTurn:false));
   }
 
   @override
@@ -69,13 +70,13 @@ class AlvzyoSupportCentre extends StatelessWidget {
       (
         Icons.chat_outlined,
         'Chat with Alvzyo',
-        () => _raise(context),
+        () => _open<void>(context,SupportDialog(role:role)),
       ),
       for (final entry in _topics.entries)
         (
           Icons.help_outline,
           entry.value,
-          () => _raise(context,category:entry.key),
+          () => _open<void>(context,SupportDialog(role:role)),
         ),
       (Icons.edit_note, 'Raise a concern', () => _raise(context)),
       (

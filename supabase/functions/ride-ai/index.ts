@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { attest, configured, model, interactive, gemini } from "./model.ts";
-import { social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
+import { routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
 const url = Deno.env.get("SUPABASE_URL")!,
   key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db = createClient(url, key, {
@@ -131,10 +131,10 @@ Deno.serve(async (req) => {
     // App Check is monitored during sideload testing. Supabase authentication,
     // ownership, admin grants and gateway quotas apply on every request.
     if (Deno.env.get('AI_REQUIRE_APP_CHECK') === 'true' && !attested &&
-        ['ask','support','confirm','history','toggle','branding','panel','memory'].includes(input.action)) {
+        ['dialog','ask','support','confirm','history','toggle','branding','panel','memory'].includes(input.action)) {
       return reply({error:'Device verification failed. Retry after checking Play Integrity.'});
     }
-    if(attested && input.action!=="places" && input.action!=="support" && attested!==(input.action==="memory"?input.role:"admin")){
+    if(attested && input.action!=="places" && input.action!=="support" && attested!==(["memory","dialog"].includes(input.action)?input.role:"admin")){
       outcome="denied";return reply({},403);
     }
     if (input.action === 'toggle' && input.value === true &&
@@ -176,6 +176,49 @@ Deno.serve(async (req) => {
         return reply(
           await rpc("toggle", { key: input.key, value: input.value }),
         );
+      case "dialog": {
+        const {role,mode,dialog,nonce,before,offset}=input;
+        if(!(['customer','driver'].includes(role)?['read','new','send']:role==='admin'?['queue','read','accept','resolve','review','reply']:[]).includes(mode))return reply({},403);
+        const text=String(input.text??'').trim();
+        if(['send','reply'].includes(mode)&&(!text||text.length>600||!nonce||injection(text)||/https?:|@|password|passcode|secret|token|bearer|otp|cvv|\bpin\b|upi id|card number|account number|ओटीपी|पासवर्ड|₹|\d{3,}|(?:\d[ -]){3}|[a-z0-9_-]{28,}/i.test(text)))
+          return reply({error:"Remove private details, codes and links before sending."});
+        const route=routing(text);
+        async function dialogCall(op:string,args:Record<string,unknown>){
+          const {data,error}=await db.rpc("shruti_dialog",{actor_id:uid,op,args:{role,dialog,nonce,...args}});
+          if(error)throw Error(error.message==="AI limit reached"?"AI limit reached":"Invalid identity");
+          if(data.notify){
+            const notify=async()=>{
+              const {data:roles}=await db.from("user_roles").select("user_id").eq("role","admin").limit(100);
+              const {data:admins}=await db.from("profiles").select("id").eq("account_status","active").in("id",(roles??[]).map(x=>x.user_id));
+              if(admins?.length)await fetch(url+"/functions/v1/send-push",{method:"POST",signal:AbortSignal.timeout(5000),headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({appRole:"admin",userIds:admins.map(x=>x.id),title:"Support",body:data.urgent?"Urgent concern in Help & support.":"Human assistance requested. Open Help & support.",data:{type:"support_escalation"}})});
+            };
+            const task=notify().catch(()=>console.warn("Support push unavailable"));
+            const runtime=(globalThis as any).EdgeRuntime;
+            if(runtime)runtime.waitUntil(task);else await task;
+          }
+          return data;
+        }
+        let data=await dialogCall(mode,{text,before,offset,...route});
+        if(data.generate){
+          let answer=route.concern==='security'?"Secure your account and contact official support. Never share verification codes.":social(text);
+          let concern=route.concern;
+          if(!answer&&/^refund[.!? ]*$/i.test(text))answer="What happened? Was your ride cancelled, or were you charged incorrectly?";
+          if(!answer&&route.request)answer="I can keep helping while you wait. You can also say “stop AI”.";
+          if(!answer)try{
+            const context=await contextFor(rpc,role,text,dialog,true);
+            answer=context.local;
+            if(!answer){
+              const result=await gemini(instruction+" Return JSON {answer:string,concern:'none'|'service'|'technical'|'security'|'safety'}. Flag only genuine service complaints, repeated unresolved failures or serious current threats. Give guidance only. Never claim a handover or action, request sensitive details, promise refunds, assess eligibility or report balances. Only verified data describes account facts.",{role,identity:data.branding.name,question:text,history:data.messages.slice(-9,-1).map((x:any)=>[x.speaker,x.body.slice(0,300)]),preferences:context.preferences,verified:context.verified,facts:guidance(role)});
+              if(/refund.{0,40}(initiated|eligible|guaranteed|processed|approved)|eligible for|balance is|service_role|supabase|₹|bank details|card details|verification code|kar diya|कर दिया/i.test(result.answer))throw Error();
+              answer=checkedAnswer(result.answer).answer;
+              if(['technical','service','security','safety'].includes(result.concern))concern=result.concern;
+            }
+          }catch{outcome='provider_error';answer="I couldn't answer that safely right now. Try again or ask to speak to a person."}
+          data=await dialogCall("finish",{text:answer,concern});
+        }
+        const {messages,phase,muted,items,error}=data;
+        return reply({messages,phase,muted,items,error,dialog:data.dialog});
+      }
       case "support": {
         const ticket=String(input.ticket),message=input.message;
         const info=await rpc('support',{ticket,message,appRole:attested||undefined});
