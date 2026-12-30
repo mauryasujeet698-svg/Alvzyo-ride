@@ -99,30 +99,54 @@ export function checkedAnswer(value:unknown) {
     throw Error("Unsafe or missing Gemini reply");
   return {answer:value.trim(),resolved:true,urgent:false};
 }
-// Only explicit owner requests count. A repeated word in one message is one turn.
-export function wantsPerson(text: string) {
-  const q = text.split(/Alvzyo:/i)[0].trim();
-  if (/\b(admin|agent|operator)\b/i.test(q) && !/\b(human|connect|need|want|please|speak|talk|transfer|chat|call)\b|^(admin|agent|operator)[!. ]*$/i.test(q)) return false;
-  return !/\b(no|not|don't|do not|without)\b.{0,20}\b(human|agent|person|admin)\b/i.test(q) &&
-    /(?:\b(?:human|agent|operator|admin|real person|support person|representative)\b|इंसान|एजेंट|अधिकारी)/i.test(q);
+// Financial topics are ordinary support questions. Credentials and transaction
+// data are excluded from both model context and personal lookups.
+export const sensitiveSupport = (text:string) =>
+ /https?:|@|password|passcode|secret|api.?key|token|bearer|\botp\b|cvv|(?:pickup|ride|upi|card) pin.*\d|\bpin\s*(?:is|:|=)?\s*\d|upi id|card number|account number|ओटीपी|पासवर्ड|₹|(?:rs\.?|inr)\s*\d|\d{3,}|(?:\d[ -]){3}|[a-z0-9_-]{28,}/i.test(text);
+
+export function supportContext(value:unknown) {
+ const text=String(value??"");
+ if(sensitiveSupport(text)||injection(text))return "[private]";
+ // Retain the topic without reproducing amounts or payment details.
+ if(privateRequest(text))return /refund|रिफंड/i.test(text)?"Refund question":"Payment question";
+ return text.slice(0,300);
+}
+
+export function quickSupport(text:string,role:unknown,previous=""){
+ const q=text.toLowerCase().trim().replace(/[.!?। ]+$/u,'');
+ if(/^refunds?$/.test(q)){
+  if(role==='driver')return "What happened with the ride? Please leave out payment details.";
+  return "What happened? Was your ride cancelled, or were you charged incorrectly?";
+ }
+ if(/^रिफ़?ंड$/u.test(q))return "क्या आपकी राइड रद्द हुई थी या गलत पैसे कटे थे?";
+ if(/^(payment|payments|wallet|fare|billing|payout|earnings|subscription)$/.test(q))
+   return "What would you like help with? Please leave out amounts, account numbers and security codes.";
+ if(/^(support|complaint|booking issue|technical problem|account problem|driver|cancellation)$/.test(q))
+   return "What happened? Tell me a little more so I can help.";
+ if(/charged (?:incorrectly|twice)|double charged|wrong charge|deducted twice/.test(q))
+   return "Check the ride in My Rides and compare it with your payment app. If the charge looks wrong, you can ask here for a person to review it. Please don’t share payment details.";
+ if(/refund|charged incorrectly/i.test(previous)&&/^(?:my |the )?(?:ride )?(?:was |got )?cancel+ed(?: ride)?$/.test(q))
+   return "Open the cancelled ride in My Rides and check its status. Did you also see a charge in your payment app?";
+ if(privateRequest(text)){
+  if(/refund/.test(q))return /cancel|charg|deduct/.test(q)?
+    "Check the ride status in My Rides. If the charge still looks wrong, you can ask here for a person to review it. I can’t issue or guarantee a refund.":
+    "Was the ride cancelled, or is there a charge you don’t recognize? I can help you find the next step.";
+  if(/[\u0900-\u097f]/.test(q))return "क्या राइड रद्द हुई थी या भुगतान में कोई परेशानी आई? कृपया बैंक की जानकारी न भेजें।";
+  if(/paisa|paise|kiraya/.test(q))return "Ride cancel hui thi ya payment mein dikkat aayi? Bank details share mat kijiye.";
+  return "I can help you find the right option, but I can’t access or change payment records. What happened with the ride?";
+ }
 }
 
 export function supportGuard(info: Input) {
-  const text = String(info.question);
-  const answer = (value: string) => ({resolved:true, urgent:false, answer:value});
-
-  if ((info.category==="safety" ||
-      /emergency|danger|threat|accident|unsafe|assault|harass|injur|दुर्घटना|खतरा|आपात/i.test(text))) {
-    return {resolved:false,urgent:true,answer:"If you are in immediate danger, call 112 in India. Your safety report has been flagged as urgent."};
-  }
-  if (/unauthori[sz]ed (?:payment|debit|transaction)|fraudulent (?:charge|payment)|stolen card|बिना अनुमति पैसे/i.test(text)) {
-    return {resolved:false,urgent:true,answer:"This payment dispute needs a secure review. Contact your bank immediately to protect your account. Do not share a PIN, OTP or card details."};
-  }
-  if (wantsPerson(text)) {
-    return {resolved:false,urgent:false,answer:"Your conversation is now with the support team. You can add more details here."};
-
-  }
-  return null;
+ const text=String(info.question);
+ const route=routing(text);
+ if(route.concern==='safety')return {resolved:false,urgent:true,answer:social(text)!};
+ if(route.concern==='security')return {resolved:false,urgent:true,answer:"Secure your account. For an unauthorized charge, contact your bank directly. Never share codes or banking details here."};
+ if(injection(text)||sensitiveSupport(text))return {resolved:true,urgent:false,answer:"Please describe the issue without private details, links or verification codes."};
+ if(route.mute&&(info.waiting||route.request))return {resolved:false,urgent:false,mute:true,answer:"AI replies paused. Your request for human assistance remains open."};
+ if(route.request)return {resolved:false,urgent:false,answer:info.waiting?"Your request is still open. I can keep helping here.":"Human assistance requested. I can keep helping while you wait."};
+ if(route.withdraw&&info.waiting)return {resolved:true,urgent:false,withdraw:true,answer:"I can keep helping you here."};
+ return null;
 }
 
 // Local read-only fallback. Never infer or propose a write when the model fails.
@@ -273,9 +297,9 @@ export function operational(q:string){
 export function routing(text:string) {
  const withdraw=/cancel (?:my )?(?:human|agent) request|no longer need (?:a )?human/i.test(text);
  const request=!withdraw&&!/\b(not|don't|never|without|no)\b.{0,32}(human|agent|person|admin)/i.test(text)&&
- /^(human|agent|representative|admin)( please)?[!. ]*$|(?:connect|transfer|speak|talk|chat|need|want|request|call).{0,25}\b(human|agent|person|representative|support executive|admin)\b|(?:insaan|agent|admin) se baat|(?:इंसान|एजेंट|अधिकारी) से बात/i.test(text);
+ /^(human(?: human)?|agent|representative|admin)( please)?[!. ]*$|(?:connect|transfer|speak|talk|chat|need|want|request|call).{0,25}\b(human|agent|person|representative|support executive|admin)\b|(?:insaan|agent|admin) se baat|(?:इंसान|एजेंट|अधिकारी) से बात/i.test(text);
  const concern=danger(text)&&!/^(how|what|where).*(report|avoid|prevent)/i.test(text)?'safety':
- /account (?:was |is )?(hacked|compromised)|unauthori[sz]ed transaction|stolen card|scammed me/i.test(text)?'security':undefined;
+ /account (?:was |is )?(hacked|compromised)|unauthori[sz]ed (?:payment|debit|transaction)|fraudulent (?:charge|payment)|stolen card|scammed me|बिना अनुमति पैसे/i.test(text)?'security':undefined;
  const mute=/stop (?:ai|responding)|human only|no bot/i.test(text)?true:/resume ai|keep helping/i.test(text)?false:undefined;
  return {withdraw,request,concern,urgent:!!concern,mute};
 }

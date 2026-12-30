@@ -58,6 +58,7 @@ jobs:
       - run: |
           deno check --config supabase/functions/ride-ai/deno.json supabase/functions/ride-ai/index.ts
           deno test supabase/tests/ai.test.ts
+          deno run --allow-env --config supabase/functions/ride-ai/deno.json supabase/tests/installed-support.ts
       - run: |
           npm install --no-save --ignore-scripts @electric-sql/pglite@0.6.3
           node supabase/tests/ai.mjs supabase/migrations/202612110838* supabase/migrations/20261214140000_ai_operations.sql supabase/migrations/20261215000200_ai_handoff.sql supabase/migrations/20261216000200_ai_analysis.sql supabase/migrations/20261216000300_firebase_ai_turn.sql supabase/migrations/20261216000400_bounded_metrics.sql supabase/migrations/20261216160000_assistant.sql supabase/migrations/20261218112000_ai_settings_scope.sql supabase/migrations/20261218130000_support_followups.sql supabase/migrations/20261218143000_ai_health.sql supabase/migrations/20261218150000_place_limits.sql supabase/migrations/20261218153000_generated_replies.sql supabase/migrations/20261220100000_service_scope.sql supabase/migrations/20261221120000_chat_history.sql

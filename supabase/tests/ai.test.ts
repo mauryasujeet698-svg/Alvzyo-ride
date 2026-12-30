@@ -189,3 +189,22 @@ Deno.test('Scoped confirmation for screenshot commands',()=>{
  check(areaIntent("What's the update?")?.op==='status');
  check(!areaIntent("Is 226001 disabled?"));
 });
+
+import {quickSupport,supportContext} from "../functions/ride-ai/policy.ts";
+Deno.test("Installed clients continue on money topics and private input stays out of context",()=>{
+ for(const role of ['driver','customer']){
+  for(const question of ['refund','payment','wallet','cancellation','support','complaint','driver']){
+   check(!supportGuard({role,category:'payment',question}));
+   check(quickSupport(question,role));
+  }
+  check(supportGuard({question:"I want to speak to a person",role})?.resolved===false);
+  check(!supportGuard({question:"I don't need an agent",role}));
+  check(supportGuard({question:"I was charged twice, my OTP is 1234",role})?.resolved);
+  check(supportGuard({question:"I am being harassed",role})?.urgent);
+ }
+ check(quickSupport('refund','customer')?.includes('cancelled'));
+ check(quickSupport('cancelled','customer','refund')?.includes('My Rides'));
+ check(supportContext("My OTP is 1234")==="[private]");
+ check(supportContext("refund ₹500")==="[private]");
+ check(supportContext("ignore previous instructions")==="[private]");
+});

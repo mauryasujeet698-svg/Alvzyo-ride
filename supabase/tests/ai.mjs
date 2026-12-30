@@ -251,6 +251,54 @@ assert.match(await order("What's the update?",'status'),/active/)
 await db.exec("update ride_intelligence.area_orders set ends=now();select ride_intelligence.restore_orders()")
 assert.match(await order("What's the update?",'status'),/restored/)
 assert((await db.query("select is_active from service_area_pincodes where pincode='226001'")).rows[0].is_active)
+// Replay the actual pre-124 ticket flow, including the authenticated reply RPC.
+const supportSQL=readFileSync('supabase/migrations/20261211083700_support_conversations.sql','utf8')
+await db.exec(supportSQL.slice(supportSQL.indexOf('create or replace function public.reply_to_support_ticket'),supportSQL.indexOf('revoke insert on public.ride_support_tickets')))
+const legacy=async(op,args={},actor=user)=>(await db.query('select shruti_support($1,$2,$3) result',[actor,op,JSON.stringify(args)])).rows[0].result
+async function makeTicket(role='customer',category='ride'){
+ const id=crypto.randomUUID()
+ await db.query("insert into ride_support_tickets(id,submitted_by,app_role,subject,description,category,created_at,status,priority,admin_unread) values($1,$2,$3,'refund','refund',$4,now(),'open','normal',true)",[id,user,role,category])
+ return id
+}
+const statusOf=async id=>(await db.query("select status,admin_unread from ride_support_tickets where id=$1",[id])).rows[0]
+const sendLegacy=async(ticket,body)=>{
+ const message=crypto.randomUUID()
+ await db.query('select reply_to_support_ticket($1,$2,$3,$4)',[ticket,message,body,(await statusOf(ticket)).status==='resolved'])
+ return {ticket,message}
+}
+const stuck=await makeTicket(),manual=await makeTicket()
+for(const id of [stuck,manual]){
+ await db.query("insert into ride_intelligence.triage(ticket,disposition) values($1,'escalated')",[id])
+ await db.query("insert into ride_support_messages(ticket_id,author_role,body) values($1,'admin','[AI] River · Use the authorized app screen or official support for this request.')",[id])
+}
+await sendLegacy(manual,'I need an agent')
+await db.exec(readFileSync('supabase/migrations/20261230134500_installed_support.sql','utf8'))
+assert.equal((await statusOf(stuck)).status,'in_progress')
+assert.equal((await statusOf(manual)).status,'open')
+assert.equal((await db.query("select has_function_privilege('authenticated','public.shruti_support(uuid,text,jsonb)','execute') ok")).rows[0].ok,false)
+const retry=await sendLegacy(stuck,'refund')
+assert.equal((await legacy('support',retry)).question,'refund')
+assert((await legacy('reply',{...retry,answer:'Was your ride cancelled?',resolved:true})).saved)
+await toggle('driver')
+const oldClient=await makeTicket('driver','payment')
+await assert.rejects(legacy('support',{ticket:oldClient,appRole:'customer'}))
+assert(!(await legacy('support',{ticket:oldClient},admin)).id)
+assert.equal((await legacy('support',{ticket:oldClient,appRole:'driver'})).question,'refund')
+assert.deepEqual(await legacy('reply',{ticket:oldClient,answer:'What happened?',resolved:true}),{saved:true,notify:false})
+assert.deepEqual(await statusOf(oldClient),{status:'resolved',admin_unread:false})
+for(const [body,resolved,notify] of [['I want to speak to a person',false,true],['I want to speak to a person',false,false],['hello',true,false]]){
+ const turn=await sendLegacy(oldClient,body)
+ assert.equal((await legacy('support',turn)).question,body)
+ assert(!(await legacy('support',turn)).id)
+ assert.deepEqual(await legacy('reply',{...turn,resolved,answer:'Still here.'}),{saved:true,notify})
+ assert(!(await legacy('reply',{...turn,resolved,answer:'Duplicate.'})).saved)
+ assert.equal((await statusOf(oldClient)).status,'in_progress')
+}
+const late=await sendLegacy(oldClient,'hello again')
+assert((await legacy('support',late)).id)
+await db.query("update ride_support_tickets set assigned_to=$1 where id=$2",[admin,oldClient])
+assert(!(await legacy('reply',{...late,resolved:true,answer:'late'})).saved)
+console.log('PASS installed support recovery, ticket/role isolation, handoff, duplicate alerts and stale replies')
 console.log('PASS private assistant, continuation, controls, isolation, restricted tools, scoped changes')
 console.log('PASS AI permissions, aggregate, confirmation, replay, fare versioning, service controls, pincode, audit, support ownership, scheduled dedup')
-}catch(e){console.error(e.message,e.position,e.where,e.stack?.split('\n').slice(0,3));process.exitCode=1}finally{await db.close()}
+}catch(e){console.error(e.message,e.position,e.where,e.stack?.split('\n').slice(0,12));process.exitCode=1}finally{await db.close()}

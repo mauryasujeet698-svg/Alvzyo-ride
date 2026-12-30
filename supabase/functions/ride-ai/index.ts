@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { attest, configured, model, interactive, gemini } from "./model.ts";
-import { areaIntent, routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
+import { quickSupport, sensitiveSupport, supportContext, areaIntent, routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
 const url = Deno.env.get("SUPABASE_URL")!,
   key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db = createClient(url, key, {
@@ -39,12 +39,12 @@ async function contextFor(rpc:Rpc,role:string,question:string,source:string,pers
  return {subject,preferences,local,verified:data?.verified};
 }
 async function supportTurn(info:Record<string,any>,rpc:Rpc,ticket:string){
- const question=String(info.question);
+ const question=String(info.question).trim();
  const role=info.role;
  const guard=supportGuard(info);
- if(danger(question))return {answer:social(question)!,resolved:false,urgent:true};
  if(guard)return guard;
- if(privateRequest(question)||injection(question)||info.category==='payment')return {answer:blocked,resolved:false,urgent:false};
+ const fast=quickSupport(question,role,info.previous)??social(question);
+ if(fast)return {answer:fast,resolved:true,urgent:false};
  const {local,subject,preferences,verified}=await contextFor(rpc,role,question,ticket,true);
  if(local)return {answer:local,resolved:true,urgent:false};
  if(!info.attachment&&/^(?:who are you|your name|what(?:'s| is) your name|tumhara naam kya hai|आपका नाम क्या है)[?.! ]*$/i.test(question))
@@ -54,8 +54,8 @@ async function supportTurn(info:Record<string,any>,rpc:Rpc,ticket:string){
  }
  if(!info.attachment&&subject&&subject!=='security'&&subject!=='operations'&&!/forget|remember|yaad|भूल/i.test(question))
   await rpc('remember',{role,slot:'topic',value:subject,source:ticket});
- const recent:string[]=Array.isArray(info.ownerHistory)?info.ownerHistory.slice(-3).map((x:unknown)=>shield(String(x)).slice(0,180)):[];
- const payload={role,question:shield(question),recent,previous:shield(String(info.previous??"")),preferences,verified,linkedStatus:info.ride?.status,identity:info.branding?.name,facts:guidance(role)};
+ const recent:string[]=Array.isArray(info.ownerHistory)?info.ownerHistory.slice(-3).map((x:unknown)=>supportContext(x).slice(0,180)):[];
+ const payload={role,question:supportContext(question),recent,previous:supportContext(info.previous),preferences,verified,linkedStatus:info.ride?.status,identity:info.branding?.name,facts:guidance(role)};
  try{
  const result=await gemini(instruction+" Return JSON {answer:string}. Give guidance only. Only verified and linkedStatus are live facts, recent rides are newest first. Never ask for ride identifiers. Never perform bookings, ride actions or account changes. Never provide admin or security reports. Do not infer status from preferences. Direct booking requests to Home. No URLs.",payload);
  return checkedAnswer(answerSafe(result.answer));
@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
   let kind="", outcome="ok";
   let uid: string | null = null;
   async function rpc(op: string, args: Record<string, unknown> = {}) {
-    const { data, error } = await db.rpc("ride_ai_gateway", {
+    const { data, error } = await db.rpc(op==="support"||op==="reply"?"shruti_support":"ride_ai_gateway", {
       actor_id: uid,
       op,
       args,
@@ -180,7 +180,7 @@ Deno.serve(async (req) => {
         const {role,mode,dialog,nonce,before,offset}=input;
         if(!(['customer','driver'].includes(role)?['read','new','send']:role==='admin'?['queue','read','accept','resolve','review','reply']:[]).includes(mode))return reply({},403);
         const text=String(input.text??'').trim();
-        if(['send','reply'].includes(mode)&&(!text||text.length>600||!nonce||injection(text)||/https?:|@|password|passcode|secret|token|bearer|otp|cvv|\bpin\b|upi id|card number|account number|ओटीपी|पासवर्ड|₹|\d{3,}|(?:\d[ -]){3}|[a-z0-9_-]{28,}/i.test(text)))
+        if(['send','reply'].includes(mode)&&(!text||text.length>600||!nonce||injection(text)||sensitiveSupport(text)))
           return reply({error:"Remove private details, codes and links before sending."});
         const route=routing(text);
         async function dialogCall(op:string,args:Record<string,unknown>){
@@ -202,13 +202,13 @@ Deno.serve(async (req) => {
         if(data.generate){
           let answer=route.concern==='security'?"Secure your account and contact official support. Never share verification codes.":social(text);
           let concern=route.concern;
-          if(!answer&&/^refund[.!? ]*$/i.test(text))answer="What happened? Was your ride cancelled, or were you charged incorrectly?";
+          if(!answer&&!route.request)answer=quickSupport(text,role,data.messages.at(-2)?.body);
           if(!answer&&route.request)answer="I can keep helping while you wait. You can also say “stop AI”.";
           if(!answer)try{
             const context=await contextFor(rpc,role,text,dialog,true);
             answer=context.local;
             if(!answer){
-              const result=await gemini(instruction+" Return JSON {answer:string,concern:'none'|'service'|'technical'|'security'|'safety'}. Flag only genuine service complaints, repeated unresolved failures or serious current threats. Give guidance only. Never claim a handover or action, request sensitive details, promise refunds, assess eligibility or report balances. Only verified data describes account facts.",{role,identity:data.branding.name,question:text,history:data.messages.slice(-9,-1).map((x:any)=>[x.speaker,x.body.slice(0,300)]),preferences:context.preferences,verified:context.verified,facts:guidance(role)});
+              const result=await gemini(instruction+" Return JSON {answer:string,concern:'none'|'service'|'technical'|'security'|'safety'}. Flag only genuine service complaints, repeated unresolved failures or serious current threats. Give guidance only. Never claim a handover or action, request sensitive details, promise refunds, assess eligibility or report balances. Only verified data describes account facts.",{role,identity:data.branding.name,question:text,history:data.messages.slice(-9,-1).map((x:any)=>[x.speaker,supportContext(x.body)]),preferences:context.preferences,verified:context.verified,facts:guidance(role)});
               if(/refund.{0,40}(initiated|eligible|guaranteed|processed|approved)|eligible for|balance is|service_role|supabase|₹|bank details|card details|verification code|kar diya|कर दिया/i.test(result.answer))throw Error();
               answer=checkedAnswer(result.answer).answer;
               if(['technical','service','security','safety'].includes(result.concern))concern=result.concern;
@@ -223,12 +223,6 @@ Deno.serve(async (req) => {
         const ticket=String(input.ticket),message=input.message;
         const info=await rpc('support',{ticket,message,appRole:attested||undefined});
         if (!info.id) return reply({ manual: true,error:info.error,retryMinutes:info.retryMinutes });
-        if (!info.previous) {
-          const half = Math.floor(info.question.length/2);
-          if(info.question.startsWith(String(info.question).slice(0,100)+" "+String(info.question).slice(0,100))) info.question=info.question.slice(101);
-          else if(info.question.slice(0,half)===info.question.slice(half+1) && info.question[half]===" ")
-            info.question=info.question.slice(0,half);
-        }
         let response;
         try {
           if(injection(info.question))outcome='injection';
@@ -236,11 +230,11 @@ Deno.serve(async (req) => {
         } catch(err) {
           outcome="provider_error";
           // Close the pending turn so the owner can retry, without inventing advice.
-          response={answer:"Gemini could not answer. Your request is still open for support.",resolved:false,urgent:false};
+          response={answer:"I couldn’t answer just now. Please try again or ask to speak to a person.",resolved:true,urgent:false};
         }
         const saved = await rpc("reply", { ticket, message, ...response,
           topic: !preference(info.question)&&!privateRequest(info.question)&&!injection(info.question)&&!danger(info.question)?topic(info.question):undefined });
-        if (saved.saved && !response.resolved) {
+        if (saved.saved && saved.notify) {
           const notify=async()=>{
           try {
             const {data: roles} = await db.from("user_roles").select("user_id").eq("role","admin").limit(100);
@@ -261,7 +255,7 @@ Deno.serve(async (req) => {
           const runtime=(globalThis as unknown as {EdgeRuntime?:{waitUntil:(p:Promise<unknown>)=>void}}).EdgeRuntime;
           if(runtime) runtime.waitUntil(notify()); else await notify();
         }
-        return reply(saved);
+        return reply({saved:saved.saved===true});
       }
       case "ask": {
         const request=String(input.request??"").trim();
