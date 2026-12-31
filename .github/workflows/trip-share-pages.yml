@@ -20,11 +20,20 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
+      - name: Test account controls before publishing
+        run: node web/test-account.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/trip-share
       - id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify the public deletion and recovery route
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          for path in index.html account.js; do
+            curl --retry 4 --retry-all-errors --fail --max-time 15 --silent --show-error "${SITE%/}/account/$path" -o "$RUNNER_TEMP/$path"
+            cmp "web/trip-share/account/$path" "$RUNNER_TEMP/$path"
+          done
