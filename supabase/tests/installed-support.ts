@@ -15,6 +15,15 @@ globalThis.fetch = async (input, init) => {
   calls.push(path);
   if (path === "/rest/v1/rpc/assistant_health") return Response.json({});
   if (path === "/auth/v1/user") return Response.json({ id: uid });
+  if (path === "/rest/v1/rpc/ride_ai_gateway") {
+    const { actor_id, op, args } = JSON.parse(String(init?.body));
+    assert.equal(actor_id,uid);
+    assert.equal(args.role,role);
+    assert.equal(args.topic,"tracking");
+    assert.equal(args.source,ticket);
+    assert.ok(op==="recall"||op==="personal");
+    return Response.json(op==="personal"?{verified:[{status:"in_progress",notes:"private"}]}:{memory:{}});
+  }
   if (path === "/rest/v1/rpc/shruti_support") {
     const { actor_id, op, args } = JSON.parse(String(init?.body));
     assert.equal(actor_id, uid);
@@ -66,3 +75,10 @@ assert.equal(calls.filter((x) => !x.endsWith("assistant_health")).length, 18);
 console.log(
   "PASS installed request shape, 6 responses, no model/financial requests",
 );
+
+for (role of ["customer","driver"]) {
+  const before=calls.length;
+  assert.equal((await send("What's my ride status?")).answer,"Latest ride · in progress.");
+  assert.equal(calls.slice(before).filter(x=>x.endsWith('ride_ai_gateway')).length,2);
+}
+console.log("PASS both roles answer explicit status requests without sending ride data to a model");

@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { attest, configured, model, interactive, gemini } from "./model.ts";
-import { displayResult, quickSupport, sensitiveSupport, supportContext, areaIntent, routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
+import { rideStatusReply, displayResult, quickSupport, sensitiveSupport, supportContext, areaIntent, routing, social, preference, danger, privateRequest, injection, topic, operational, resolveService, guidance, checkedAnswer, supportGuard, adminRead, tools, validate } from "./policy.ts";
 const url = Deno.env.get("SUPABASE_URL")!,
   key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db = createClient(url, key, {
@@ -36,7 +36,7 @@ async function contextFor(rpc:Rpc,role:string,question:string,source:string,pers
  const local=edit?(memory.saved!==true?"Memory unavailable.":edit.op==='recall'?
    Object.entries(preferences).map(([key,value])=>key+" · "+value).join("\n")||"No saved preferences.":
    edit.op==='remember'?"Remembered "+edit.slot+" · "+edit.value:"Memory updated."):social(question,preferences.language);
- return {subject,preferences,local,verified:data?.verified};
+ return {subject,preferences,local:local??(personal?rideStatusReply(question,data?.verified,preferences.language):undefined),verified:data?.verified};
 }
 async function supportTurn(info:Record<string,any>,rpc:Rpc,ticket:string){
  const question=String(info.question).trim();
@@ -49,9 +49,6 @@ async function supportTurn(info:Record<string,any>,rpc:Rpc,ticket:string){
  if(local)return {answer:local,resolved:true,urgent:false};
  if(!info.attachment&&/^(?:who are you|your name|what(?:'s| is) your name|tumhara naam kya hai|आपका नाम क्या है)[?.! ]*$/i.test(question))
    return {answer:String(info.branding?.name??'Assistant'),resolved:true,urgent:false};
- if(!info.attachment&&verified&&Array.isArray(verified)&&verified.length&&/^(?:my )?(?:current |last )?ride status[?.! ]*$/i.test(question)){
-  return {answer:"Latest ride · "+String(verified[0].status).replaceAll('_',' '),resolved:true,urgent:false};
- }
  if(!info.attachment&&subject&&subject!=='security'&&subject!=='operations'&&!/forget|remember|yaad|भूल/i.test(question))
   await rpc('remember',{role,slot:'topic',value:subject,source:ticket});
  const recent:string[]=Array.isArray(info.ownerHistory)?info.ownerHistory.slice(-3).map((x:unknown)=>supportContext(x).slice(0,180)):[];
@@ -60,7 +57,7 @@ async function supportTurn(info:Record<string,any>,rpc:Rpc,ticket:string){
  const result=await gemini(instruction+" Return JSON {answer:string}. Give guidance only. Only verified and linkedStatus are live facts, recent rides are newest first. Never ask for ride identifiers. Never perform bookings, ride actions or account changes. Never provide admin or security reports. Do not infer status from preferences. Direct booking requests to Home. No URLs.",payload);
  return checkedAnswer(answerSafe(result.answer));
  }catch(err){
- if(verified)return {answer:"Latest verified information · "+JSON.stringify(verified).slice(0,740),resolved:true,urgent:false};
+ if(role==='customer'&&verified&&subject==='tracking')return {answer:"I couldn’t explain the status just now. Open My Rides to see the latest trip.",resolved:true,urgent:false};
  throw err;
  }
 }

@@ -121,7 +121,7 @@ export function quickSupport(text:string,role:unknown,previous=""){
   const help=role==='driver'?"Park safely before checking the vehicle. Report the missing item through Help & Support.":"If you’re still riding, ask the driver to stop somewhere safe so you can check the seat and floor. If the ride ended, open Help & Support → Raise a concern and select that ride.";
   return help+(/compensat|reimburse/.test(q)?" I can’t promise compensation, but support can review what happened.":"");
  }
- if(/^(?:maine|main ne) .*(?:khayi|khai|khaayi|khaya|khaaya)$/.test(q))
+ if(/^(?:maine|main ne) .*(?:tophi|toffee|tofi|candy|chocolate|mithai) (?:khayi|khai|khaayi|khaya|khaaya)$/.test(q))
    return /khatti|khat[t]?i/.test(q)?"Achha! Kitni khatti thi? 😄":"Achha, kaisa laga?";
  if(/^refunds?$/.test(q)){
   if(role==='driver')return "What happened with the ride? Please leave out payment details.";
@@ -276,7 +276,7 @@ export function topic(q:string){
  for(const [pattern,name] of [
  [/document|दस्तावेज/,'documents'],[/verif|kyc|सत्यापन/,'verification'],[/notification|alert|सूचना/,'notifications'],
  [/parcel|service|pincode|सेवा/,'service'],[/case|ticket|support|शिकायत/,'support'],[/cancel|रद्द/,'cancellation'],
- [/online|availab|offline|ऑनलाइन/,'availability'],[/track|status|where|arriv|previous|last ride|कहाँ|कहां|kaha|ride history/,'tracking'],
+ [/online|availab|offline|ऑनलाइन/,'availability'],[/track|status|where|arriv|previous|last ride|कहाँ|कहां|kaha|ride history|राइड का स्टेटस/,'tracking'],
  [/book|बुक/,'booking'],[/operation|report|summary/,'operations'],[/security/,'security']
  ] as const)if(pattern.test(q.toLowerCase()))return name;
  return '';
@@ -345,4 +345,30 @@ export function displayResult(tool:string,data:any) {
  if(tool==='get_security_health'&&typeof data==='string'&&data.startsWith('Historical action'))
   return "This security report was hidden for privacy. Ask for a fresh fraud check.";
  return data;
+}
+
+
+// The personal read RPC returns newest first. Never forward arbitrary fields,
+// timestamps, identifiers or an unrecognized status in an outage response.
+const rideStates:Record<string, readonly string[]> = {
+  requested:['requested','अनुरोध मिला है','request mili hai'],
+  searching:['looking for a driver','ड्राइवर की तलाश जारी है','driver ki talaash jaari hai'],
+  offered:['waiting for a driver to accept','ड्राइवर की स्वीकृति का इंतज़ार है','driver ke accept karne ka intezaar hai'],
+  accepted:['accepted','स्वीकार हो गई है','accept ho gayi hai'],
+  driver_arriving:['driver on the way','ड्राइवर रास्ते में है','driver raaste mein hai'],
+  arrived:['driver arrived','ड्राइवर पहुँच गया है','driver pahunch gaya hai'],
+  in_progress:['in progress','जारी है','chal rahi hai'],
+  completed:['completed','पूरी हो गई है','poori ho gayi hai'],
+  cancelled:['cancelled','रद्द हो गई है','cancel ho gayi hai'],
+  cancelled_by_customer:['cancelled by customer','ग्राहक ने रद्द की','customer ne cancel ki hai'],
+  cancelled_by_driver:['cancelled by driver','ड्राइवर ने रद्द की','driver ne cancel ki hai'],
+  expired:['request expired','अनुरोध की समय सीमा खत्म हो गई','request expire ho gayi hai'],
+};
+export function rideStatusReply(question:string, verified:unknown, language?:string){
+  const q=question.toLowerCase().trim().replace(/[.?!। ]+$/u,'');
+  if(!/^(?:(?:what(?:'s| is) |show |check )?(?:my |the )?(?:(?:current|last|latest) )?ride status|(?:meri )?ride ka status(?: kya hai| batao)?|(?:मेरी )?राइड का स्टेटस(?: क्या है| बताओ)?)$/.test(q))return;
+  const status=Array.isArray(verified)?verified[0]?.status:null;
+  if(typeof status!=='string'||!Object.hasOwn(rideStates,status))return;
+  const i=/राइड/.test(q)?1:/ride ka/.test(q)?2:language==='Hindi'?1:language==='Hinglish'?2:0;
+  return ['Latest ride','सबसे हाल की राइड','Sabse recent ride'][i]+' · '+rideStates[status][i]+'.';
 }

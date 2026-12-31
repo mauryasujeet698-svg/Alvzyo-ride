@@ -218,3 +218,16 @@ Deno.test('Physical wallet, topic change and verified Admin follow-ups',()=>{
  check(displayResult('get_security_health',{today:true,signals:[]}).includes('IST'));
  check(areaIntent('mark 226001 pincode not servicable')?.enabled===false);
 });
+
+import {rideStatusReply} from '../functions/ride-ai/policy.ts';
+Deno.test('Fresh ride status is scoped to explicit questions and never echoes fields',()=>{
+ const rows=[{status:'in_progress',notes:'private'}, {status:'cancelled'}];
+ check(rideStatusReply("What's my ride status?",rows)==='Latest ride · in progress.');
+ check(rideStatusReply('मेरी राइड का स्टेटस क्या है?',rows)?.includes('जारी'));
+ check(rideStatusReply('meri ride ka status batao',rows)?.includes('chal rahi'));
+ check(!rideStatusReply('What about my support case?',rows));
+ check(!rideStatusReply('ride status',[{status:'constructor'}]));
+ check(!rideStatusReply('ride status',[]));
+ check(!rideStatusReply('ride status',[{status:'redacted message'}]));
+ check(!quickSupport('Maine aaj dawai khayi','customer'));
+});
