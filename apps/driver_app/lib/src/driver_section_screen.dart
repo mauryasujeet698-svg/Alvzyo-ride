@@ -1,3 +1,5 @@
+import 'package:url_launcher/url_launcher.dart';
+import 'package:quick_ride_backend/account_window.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import 'driver_strings.dart';
@@ -90,6 +92,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       details: [
         'Account and vehicle details are used for driver onboarding and identity verification.',
         'Location is shared while online and during active trips. When you open the driver dashboard while offline or switch to offline, a single foreground GPS fix can be used to match nearby offers for up to 15 minutes.',
+        'Google Gemini may process AI messages and relevant ride context. You can report replies in chat. To delete your account, use Settings. You can restore it within 48 hours by signing back in.',
         'Driver documents are stored for verification and reviewed by authorized operations staff.',
         'Ride, fare and settlement records are used for trip history and operational accounting.',
         'Push notification tokens are used for ride offers and account alerts.',
@@ -334,7 +337,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete your Alvzyo Driver account?'),
         content: const Text(
-          'This permanently blocks sign-in across Alvzyo Ride, including Customer access. If your account has ride, payment, safety or support history, those records are retained where required and your personal profile is anonymized. This action cannot be undone.',
+          'Both Driver and Customer access will pause now. Sign in and choose Restore account within 48 hours to cancel. After that, deletion starts automatically without approval. Required trip, transaction and safety records may be retained.',
         ),
         actions: [
           TextButton(
@@ -351,7 +354,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => _deletingAccount = true);
     try {
-      await QuickRideBackend.invoke('delete-account', body: const {});
+      final result=await accountWindow('request');
+      if(result['state']!='pending')throw StateError('Account unavailable');
       _cache.clear();
       await QuickRideAuth.signOut();
       if (mounted) context.go('/');
@@ -978,7 +982,7 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
               subtitle: const Text(
-                'Permanently block sign-in and request account deletion',
+                'Recover your account within 48 hours',
               ),
               trailing: _deletingAccount
                   ? const SizedBox(
@@ -1140,6 +1144,8 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
                             widget.section == 'support' ||
                             widget.section == 'privacy' ||
                             widget.section == 'about') ...[
+                          if(widget.section=='privacy'&&const String.fromEnvironment('PRIVACY_POLICY_URL').startsWith('https://'))
+                            TextButton(onPressed:()=>launchUrl(Uri.parse(const String.fromEnvironment('PRIVACY_POLICY_URL')),mode:LaunchMode.externalApplication),child:const Text('Full privacy policy')),
                           ...page.details.map(
                             (detail) => Padding(
                               padding: const EdgeInsets.only(bottom: 13),

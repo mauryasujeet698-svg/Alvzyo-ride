@@ -26,12 +26,25 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  async function cleanup(uid:string,paths:string[]){
-    const {error:ban}=await admin.auth.admin.updateUserById(uid,{ban_duration:"876000h",user_metadata:{}});
-    if(ban) return false;
-    for(let i=0;i<paths.length;i+=100){
-      const {error}=await admin.storage.from("driver-documents").remove(paths.slice(i,i+100));
-      if(error) return false;
+  async function cleanup(job:{uid:string,paths:string[],support?:string[]}){
+    const {uid}=job;
+    const {data,error:lookup}=await admin.auth.admin.getUserById(uid);
+    if(lookup && lookup.status!==404)return false;
+    if(data?.user&&!data.user.deleted_at){
+      const {error}=await admin.auth.admin.updateUserById(uid,{ban_duration:"876000h"});
+      if(error)return false;
+    }
+    for(const [bucket,paths] of [["driver-documents",job.paths],["ride-support",job.support??[]]] as const){
+      if(!paths.every(path=>path.startsWith(uid+"/")&&!path.split("/").includes("..")))return false;
+      for(let i=0;i<paths.length;i+=100){
+        const {error}=await admin.storage.from(bucket).remove(paths.slice(i,i+100));
+        if(error)return false;
+      }
+    }
+    // Remove login identities while keeping the opaque FK for protected ride records.
+    if(data?.user&&!data.user.deleted_at){
+      const {error}=await admin.auth.admin.deleteUser(uid,true);
+      if(error)return false;
     }
     const {error}=await admin.rpc("account_cleanup_job",{p_user:uid,done:true});
     return !error;
@@ -41,7 +54,7 @@ Deno.serve(async (req: Request) => {
     const {data:job,error}=await admin.rpc("account_cleanup_job",{p_user:null,done:false,proof});
     if(error) return response(403,{});
     if(!job) return response(200,{});
-    return response(await cleanup(job.uid,job.paths)?200:503,{});
+    return response(await cleanup(job).catch(()=>false)?200:503,{});
   }
   const authorization = req.headers.get("Authorization");
   if (!authorization?.startsWith("Bearer ")) return response(401, { error: "AUTHENTICATION_REQUIRED" });
@@ -54,8 +67,11 @@ Deno.serve(async (req: Request) => {
   const user = data.user;
   if (error || !user) return response(401, { error: "INVALID_SESSION" });
 
-  const {data:job,error:close}=await admin.rpc("close_ride_account",{p_user:user.id});
-  if(close) return response(409,{error:close.message.includes("ACTIVE_RIDE_EXISTS")?"ACTIVE_RIDE_EXISTS":"ACCOUNT_NOT_ELIGIBLE"});
-  const complete=await cleanup(user.id,job.paths).catch(()=>false);
-  return response(complete?200:202,{mode:"anonymized_retained_records",cleanup_pending:!complete});
+  const body=await req.json().catch(()=>null);
+  if(!body||Array.isArray(body)||typeof body!=="object")return response(400,{error:"INVALID_ACTION"});
+  const action=Object.keys(body).length===0?"request":body.action;
+  if(!["request","restore","status"].includes(action))return response(400,{error:"INVALID_ACTION"});
+  const {data:window,error:close}=await admin.rpc("account_window",{p_user:user.id,p_action:action});
+  if(close)return response(409,{error:close.message.includes("ACTIVE_RIDE_EXISTS")?"ACTIVE_RIDE_EXISTS":"ACCOUNT_NOT_ELIGIBLE"});
+  return response(200,{...window,mode:"anonymized_retained_records",cleanup_pending:window.state==="pending"});
 });

@@ -75,6 +75,10 @@ def main() -> int:
     for attribute in ('allowBackup','usesCleartextTraffic'):
         application.set(f"{{{ANDROID_NS}}}{attribute}", "false")
     key = os.environ.get("ANDROID_MAPS_KEY_" + role.upper(), "").strip()
+    if role == 'admin' or os.environ.get('GOOGLE_MAPS_ENABLED')!='true':
+        key=''
+    elif not key:
+        raise SystemExit("Missing restricted Android Maps key")
     print(role, "map renderer:", "Google Maps SDK" if key else "OpenStreetMap")
     if key:
         if not re.fullmatch(r"AIza[A-Za-z0-9_-]{35}", key):

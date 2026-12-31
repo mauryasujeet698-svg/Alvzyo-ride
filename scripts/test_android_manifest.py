@@ -15,11 +15,11 @@ for role in APPS:
             env = dict(PATH=os.environ['PATH'], FIREBASE_PROJECT_ID=PROJECT,
                        FIREBASE_MESSAGING_SENDER_ID=SENDER, FIREBASE_API_KEY='fixture')
             env.update({'FIREBASE_APP_ID_'+k:v for k,v in APPS.items()})
-            if native:
-                env['ANDROID_MAPS_KEY_'+role] = 'AIza'+'x'*35
+            env['GOOGLE_MAPS_ENABLED']='true' if native else 'false'
+            env['ANDROID_MAPS_KEY_'+role] = 'AIza'+'x'*35
             subprocess.run([sys.executable, 'scripts/configure_android_manifest.py',
                             str(path), 'com.alvzyo.ride.'+role.lower()], env=env, check=True)
-            assert ('com.google.android.geo.API_KEY' in path.read_text()) == native
+            assert ('com.google.android.geo.API_KEY' in path.read_text()) == (native and role!="ADMIN")
             assert APPS[role] in (path.parent/'res/values/firebase.xml').read_text()
             assert "android:debuggable" not in path.read_text()
             for attribute in ('allowBackup','usesCleartextTraffic'):

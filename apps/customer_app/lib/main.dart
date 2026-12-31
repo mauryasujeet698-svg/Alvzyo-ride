@@ -1,3 +1,4 @@
+import 'package:quick_ride_backend/account_window.dart';
 import 'package:quick_ride_support/quick_ride_support.dart';
 import 'dart:async';
 
@@ -310,6 +311,7 @@ class QuickRideCustomerApp extends StatelessWidget {
     builder: (context, themeMode, _) => ValueListenableBuilder<Locale>(
       valueListenable: QuickRideCustomerPreferences.locale,
       builder: (context, locale, __) => MaterialApp.router(
+        builder:(_,child)=>AccountWindow(signOut:QuickRideAuth.signOut,child:child!),
         scaffoldMessengerKey: messengerKey,
         title: 'Alvzyo Ride',
         theme: QuickRideTheme.light(),

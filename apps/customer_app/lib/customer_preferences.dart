@@ -149,6 +149,14 @@ class QuickRideCustomerPreferences {
     );
   }
 
+  static Future<void> erasePlaces(String uid) async {
+    if (_scope==uid) {savedPlaces.value=const [];recentPlaces.value=const [];}
+    final prefs=await SharedPreferences.getInstance();
+    for(final kind in ['recent','saved']){
+      await prefs.remove('customer_${kind}_places_$uid');
+    }
+  }
+
   static Future<void> clearRecentPlaces() async {
     recentPlaces.value = const [];
     final dst=_storage('recent');

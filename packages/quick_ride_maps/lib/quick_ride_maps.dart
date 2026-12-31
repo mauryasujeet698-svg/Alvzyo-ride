@@ -313,7 +313,7 @@ class QuickRideMaps {
 
   static Future<List<QuickRideSearchResult>> searchSuggestions({
     required String query, LatLng? proximity, String language = defaultLanguage,
-    required PlaceSearch session,
+    required PlaceSearch session, bool forStorage=false,
   }) async {
     final pin = RegExp(r'^([+-]?\d{1,2}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)$').firstMatch(query.trim());
     if (pin != null) {
@@ -328,12 +328,12 @@ class QuickRideMaps {
 
     final fallback = proximity ?? _recentSearchPoint;
     final bias = proximity ?? devicePoint ?? fallback;
-    final key = '$q:$language:${bias?.latitude.toStringAsFixed(3)}:${bias?.longitude.toStringAsFixed(3)}';
+    final key = '$forStorage:$q:$language:${bias?.latitude.toStringAsFixed(3)}:${bias?.longitude.toStringAsFixed(3)}';
     return session.run(key, (client) async {
       final origin = proximity ?? devicePoint ?? await _searchOrigin(fallback);
       final indexed=directory(q,origin);
       final lookup=googlePlaces;
-      if (const bool.fromEnvironment('USE_GOOGLE_MAPS') && defaultTargetPlatform==TargetPlatform.android &&
+      if (!forStorage && const bool.fromEnvironment('USE_GOOGLE_MAPS') && defaultTargetPlatform==TargetPlatform.android &&
           origin!=null && lookup!=null && q.length>=3) {
         try {
           final raw=await lookup(q,origin).timeout(const Duration(seconds:4));

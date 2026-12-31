@@ -506,7 +506,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete driver account?'),
         content: const Text(
-          'This permanently deletes the driver login and private verification files only when the account has no ride or support history. Accounts with history must be suspended instead.',
+          'This schedules deletion in 48 hours for accounts without ride or support history. The owner can restore access during that time. Accounts with history must be suspended instead.',
         ),
         actions: [
           TextButton(

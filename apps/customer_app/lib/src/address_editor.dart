@@ -39,7 +39,7 @@ class _AddressEditorState extends State<AddressEditor> {
     });
     try {
       final rows = await QuickRideMaps.searchSuggestions(
-        query: term, session: search, proximity: QuickRideMaps.devicePoint,
+        query: term, forStorage:true, session: search, proximity: QuickRideMaps.devicePoint,
       );
       results = rows;
       if (rows.isEmpty) message = 'No matches. Try a nearby landmark.';

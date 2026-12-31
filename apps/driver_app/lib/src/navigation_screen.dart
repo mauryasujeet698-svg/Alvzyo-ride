@@ -1,3 +1,4 @@
+import 'location_notice.dart';
 import 'driver_strings.dart';
 import 'driver_location.dart';
 import 'driver_theme.dart';
@@ -151,6 +152,7 @@ class _DriverRideNavigationScreenState
           : ride['pickup_address']?.toString();
 
       await _initializeVoiceGuidance();
+      if(!mounted||!await LocationNotice.allow(context,interactive:true))throw StateError("Location access is needed to navigate.");
       final current = await QuickRideMaps.currentPosition(forceRefresh: true);
       if (!mounted) return;
       final origin = LatLng(current.latitude, current.longitude);

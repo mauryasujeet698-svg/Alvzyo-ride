@@ -299,6 +299,16 @@ assert((await legacy('support',late)).id)
 await db.query("update ride_support_tickets set assigned_to=$1 where id=$2",[admin,oldClient])
 assert(!(await legacy('reply',{...late,resolved:true,answer:'late'})).saved)
 console.log('PASS installed support recovery, ticket/role isolation, handoff, duplicate alerts and stale replies')
+await db.exec(readFileSync('supabase/migrations/20261231101000_assistant_review.sql','utf8'))
+const today=await plan('get_security_health',{period:'today'})
+assert.equal(today.result.today,true)
+assert(today.result.since)
+const testSeq=(await db.query("insert into ride_intelligence.dialog_messages(dialog,speaker,body) values($1,'ai','Example') returning seq",[dialog])).rows[0].seq
+const report=async role=>(await db.query("select report_assistant_reply($1,$2,$3,$4) ok",[user,role,dialog,testSeq])).rows[0].ok
+assert.equal(await report('driver'),false)
+assert(await report('customer'))
+assert(await report('customer'))
+assert.equal((await db.query("select count(*) n from ride_support_tickets where subject='Reported AI reply'")).rows[0].n,1)
 console.log('PASS private assistant, continuation, controls, isolation, restricted tools, scoped changes')
 console.log('PASS AI permissions, aggregate, confirmation, replay, fare versioning, service controls, pincode, audit, support ownership, scheduled dedup')
 }catch(e){console.error(e.message,e.position,e.where,e.stack?.split('\n').slice(0,12));process.exitCode=1}finally{await db.close()}

@@ -861,22 +861,10 @@ Deno.serve(async (req: Request) => {
       if ((rideCount ?? 0) > 0 || (ticketCount ?? 0) > 0) {
         return fail(409, "This driver has ride or support history. Suspend the account instead to preserve required records.");
       }
-      const { data: docs, error: docsError } = await admin.from("driver_documents")
-        .select("storage_bucket,object_path").eq("driver_id", driverId);
-      if (docsError) return fail(500, "Unable to load driver document records");
-      const buckets = new Map<string, string[]>();
-      for (const doc of docs ?? []) {
-        const bucket = String(doc.storage_bucket ?? "driver-documents");
-        buckets.set(bucket, [...(buckets.get(bucket) ?? []), String(doc.object_path)]);
-      }
-      for (const [bucket, paths] of buckets) {
-        const { error } = await admin.storage.from(bucket).remove(paths);
-        if (error) return fail(500, "Unable to securely remove driver verification files");
-      }
-      const { error: deleteError } = await admin.auth.admin.deleteUser(driverId);
-      if (deleteError) return fail(400, "Unable to delete driver account");
-      await audit("driver_account.deleted", "driver_profiles", driverId, driver, null);
-      return response(200, { deleted: true });
+      const {error:closeError}=await admin.rpc("close_unused_driver",{p_user:driverId,p_admin:user.id});
+      if(closeError)return fail(409,"This account has activity or is protected. Review the driver profile.");
+      await audit("driver_account.cleanup_requested","driver_profiles",driverId,null,null);
+      return response(200,{cleanup_pending:true});
     }
 
     if (action === "review_driver_document") {

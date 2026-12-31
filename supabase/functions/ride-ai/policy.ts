@@ -114,6 +114,15 @@ export function supportContext(value:unknown) {
 
 export function quickSupport(text:string,role:unknown,previous=""){
  const q=text.toLowerCase().trim().replace(/[.!?। ]+$/u,'');
+ const item=/(?:wallet|purse|bag|phone|चाबी|पर्स|बैग|फोन)/i.test(q);
+ const lost=/\b(?:dropped|lost|left|forgot|forgotten|missing|misplaced|fell|gir gaya|kho gaya|chhoot gaya)\b|छूट|गिर ग|खो ग/.test(q);
+ if(item&&lost&&!/app wallet|wallet balance|digital wallet|wallet (?:cash|money|funds|amount|credits)|balance (?:dropped|fell)/.test(q)){
+  if(/[\u0900-\u097f]/.test(q))return "सुरक्षित जगह पर रुककर सीट और नीचे की जगह जाँचें। राइड खत्म हो गई हो तो Help & Support में उस राइड को चुनकर सामान खोने की सूचना दें। मुआवज़े की गारंटी नहीं दे सकती।";
+  const help=role==='driver'?"Park safely before checking the vehicle. Report the missing item through Help & Support.":"If you’re still riding, ask the driver to stop somewhere safe so you can check the seat and floor. If the ride ended, open Help & Support → Raise a concern and select that ride.";
+  return help+(/compensat|reimburse/.test(q)?" I can’t promise compensation, but support can review what happened.":"");
+ }
+ if(/^(?:maine|main ne) .*(?:khayi|khai|khaayi|khaya|khaaya)$/.test(q))
+   return /khatti|khat[t]?i/.test(q)?"Achha! Kitni khatti thi? 😄":"Achha, kaisa laga?";
  if(/^refunds?$/.test(q)){
   if(role==='driver')return "What happened with the ride? Please leave out payment details.";
   return "What happened? Was your ride cancelled, or were you charged incorrectly?";
@@ -162,6 +171,7 @@ export function adminRead(request:string) {
   if (/active drivers|insufficient|supply|available drivers/.test(q)) return {name:"get_driver_availability",args:{}};
   if (/requests?.*fail|failed requests/.test(q)) return {name:"get_failed_searches",args:{}};
   if (/completed.*cancel|cancel.*completed/.test(q)) return {name:"get_ride_summary",args:{}};
+  if(pins.length===1 && /^(?:what about|and|how about|aur) (?:pincode )?[1-9]\d{5}[?!. ]*$/.test(q))return {name:"get_pincode",args:{pincode:pins[0]}};
   if (pins.length===1 && /service|available/.test(q))return {name:"get_services",args:{pincode:pins[0]}};
   if(pins.length===1 && /pin\s*code|service area/.test(q)) return {name:"get_pincode",args:{pincode:pins[0]}};
   if(/ai activity|audit history/.test(q)) return {name:"get_ai_activity",args:{}};
@@ -317,8 +327,22 @@ export function areaIntent(raw:string){
  }
  const base=q.slice(0,timing?.index??q.length);
  if((!base&&hours)||/^(all categories|all vehicles|just mark not serve|enable it again)$/.test(base))return {op:'edit',hours,enabled:base==='enable it again'?true:base==='just mark not serve'?false:undefined};
- const cmd=base.match(/^(?:mark|make) ([1-9]\d{5}) (?:as )?(not serviceable|non-serviceable|serviceable)$/);
+ const cmd=base.replace(/^(mark|make) ([1-9]\d{5}) pin ?code /,'$1 $2 ').match(/^(?:mark|make) ([1-9]\d{5}) (?:as )?(not serviceable|non-serviceable|serviceable)$/);
  if(cmd)return {op:'preview',pin:cmd[1],enabled:cmd[2]==='serviceable',hours};
  const toggle=base.match(/^(enable|disable|pause) (?:pincode )?([1-9]\d{5})$/);
  if(toggle)return {op:'preview',pin:toggle[2],enabled:toggle[1]==='enable',hours};
+}
+
+export function displayResult(tool:string,data:any) {
+ if(tool==='get_pincode'&&typeof data?.active==='boolean'&&data.pincode)
+  return "Pincode "+data.pincode+" was "+(data.active?"active":"inactive")+" at the time of this check. No settings changed.";
+ if(tool==='get_security_health'&&Array.isArray(data?.signals)){
+  const period=data.today?"Today (IST)":"Last 24 hours";
+  const indicators=data.signals.filter((x:any)=>!/provider_error|FCM rejected|unsuccessful searches/.test(x.evidence));
+  const findings=indicators.map((x:any)=>String(x.evidence).replaceAll('_',' ')+" · "+x.count).join("\n");
+  return period+(findings?" · Signals to review. These do not establish fraud.\n"+findings:" · No suspicious patterns met the monitored thresholds. This does not rule out fraud.");
+ }
+ if(tool==='get_security_health'&&typeof data==='string'&&data.startsWith('Historical action'))
+  return "This security report was hidden for privacy. Ask for a fresh fraud check.";
+ return data;
 }

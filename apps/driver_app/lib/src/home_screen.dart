@@ -1,3 +1,4 @@
+import 'location_notice.dart';
 import 'package:quick_ride_notifications/quick_ride_notifications.dart';
 import 'driver_strings.dart';
 import 'driver_location.dart';
@@ -619,6 +620,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     try {
       final fix = <String, dynamic>{};
       if (online) {
+        if(!await LocationNotice.allow(context,interactive:true))return;
         final position = await QuickRideMaps.currentPosition(forceRefresh: true);
         if (!mounted || uid != _session) return;
         setState(() {
@@ -760,6 +762,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Future<void> _detectCurrentPosition({bool silent=false}) async {
     try {
+      if(!await LocationNotice.allow(context))return;
       final position = await QuickRideMaps.currentPosition();
       if (!mounted) return;
       setState(() {
@@ -859,7 +862,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     ),
   );
 
-  void _startLocationUpdates() {
+  void _startLocationUpdates() async {
+    if(!mounted||!await LocationNotice.allow(context)||!mounted||!_online)return;
     if (_locationSubscription != null) return;
     _locationSubscription = QuickRideMaps.watchDriverPosition(active: _onTrip)
         .listen(
@@ -908,6 +912,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         values['deliveryCode'] = _otp.text.trim();
         if (_otp.text.isEmpty) {
           try {
+            if(!mounted||!await LocationNotice.allow(context,interactive:true))return;
             final fix = await QuickRideMaps.currentPosition(forceRefresh: true);
             await _invoke('update_location', {
               'longitude': fix.longitude,

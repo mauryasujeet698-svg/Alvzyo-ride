@@ -321,7 +321,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         _suggestions = const [];
         _searching = false;
       });
-      await QuickRideCustomerPreferences.addRecentPlace({
+      if(suggestion.resultType!='google')await QuickRideCustomerPreferences.addRecentPlace({
         'name': place.name,
         'address': place.address,
         'latitude': place.point.latitude,

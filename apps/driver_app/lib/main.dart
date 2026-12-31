@@ -1,3 +1,4 @@
+import 'package:quick_ride_backend/account_window.dart';
 import 'src/driver_strings.dart';
 import 'package:quick_ride_support/quick_ride_support.dart';
 import 'dart:async';
@@ -233,7 +234,7 @@ class QuickRideDriverApp extends StatelessWidget {
       builder: (_, child) => DriverLanguage(
         child: Listener(
           onPointerDown: (_) => _driverInteraction(),
-          child: child,
+          child: AccountWindow(signOut:QuickRideAuth.signOut,child:child!),
         ),
       ),
       scaffoldMessengerKey: messengerKey,

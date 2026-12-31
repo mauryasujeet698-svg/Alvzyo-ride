@@ -1,3 +1,4 @@
+import 'package:quick_ride_backend/account_window.dart';
 import 'address_editor.dart';
 import 'dart:async';
 
@@ -674,8 +675,8 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
       builder: (dialogContext) => AlertDialog(
         title: Text(_t('Delete your account?', 'अपना खाता हटाएं?')),
         content: Text(_t(
-          'This permanently disables future sign-in and removes your profile details where possible. Ride, payment, safety and legally required records may need to be retained in an anonymized form. This action cannot be undone.',
-          'इससे आगे साइन-इन स्थायी रूप से बंद हो जाएगा और जहां संभव हो आपकी प्रोफ़ाइल जानकारी हटाई जाएगी। आवश्यक राइड, भुगतान, सुरक्षा या कानूनी रिकॉर्ड अनाम रूप में सुरक्षित रखे जा सकते हैं। यह कार्रवाई वापस नहीं ली जा सकती।',
+          'Your Customer and Driver access will pause now. Sign in and choose Restore account within 48 hours to cancel. After that, deletion starts automatically without approval. Required ride, safety and transaction records may be retained. Saved and recent places on this device will be cleared now.',
+          'कस्टमर और ड्राइवर खाते अभी रोक दिए जाएंगे। 48 घंटे में साइन इन करके Restore account चुनें। इसके बाद बिना अनुमति के खाता अपने आप हट जाएगा। ज़रूरी राइड, सुरक्षा और लेनदेन रिकॉर्ड रखे जा सकते हैं। इस डिवाइस के सहेजे गए और हाल के स्थान अभी हटेंगे।',
         )),
         actions: [
           TextButton(
@@ -694,27 +695,18 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
 
     setState(() => _deleting = true);
     try {
-      await QuickRideNotifications.unregisterCurrentDevice();
-      final resultResponse = await QuickRideBackend.invoke('delete-account', body: const {});
-      final result = Map<String, dynamic>.from(resultResponse.data as Map);
+      final uid=QuickRideAuth.currentUser!.id;
+      final result=await accountWindow('request');
+      if(result['state']!='pending')throw StateError('Request unavailable');
+      await QuickRideCustomerPreferences.erasePlaces(uid);
       await QuickRideAuth.signOut();
-      if (!mounted) return;
-      final retained = result['mode'] == 'anonymized_retained_records';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(retained
-              ? _t(
-                  'Your account is disabled and profile details were removed. Some required records were retained.',
-                  'आपका खाता बंद कर दिया गया है और प्रोफ़ाइल जानकारी हटाई गई है। कुछ आवश्यक रिकॉर्ड सुरक्षित रखे गए हैं।',
-                )
-              : _t('Your account has been deleted.', 'आपका खाता हटा दिया गया है।')),
-        ),
-      );
+      if(!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_t('Deletion scheduled in 48 hours. Sign in to restore.','खाता 48 घंटे बाद हटेगा। वापसी के लिए साइन इन करें।'))));
       context.go('/');
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('Account deletion failed. Please try again.', 'खाता हटाने में विफल। कृपया फिर प्रयास करें।'))),
+          SnackBar(content: Text(error.toString().contains('ACTIVE_RIDE_EXISTS')?'Finish or cancel your pending ride first.':'Check your account status before retrying. Sign in to restore a pending request.')),
         );
       }
     } finally {
@@ -862,7 +854,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                   _t('Delete account', 'खाता हटाएं'),
                   style: TextStyle(color: colors.error, fontWeight: FontWeight.w700),
                 ),
-                subtitle: Text(_t('Permanently disable your Alvzyo Ride account', 'अपना Alvzyo Ride खाता स्थायी रूप से बंद करें')),
+                subtitle: Text(_t('Restore within 48 hours before deletion', 'खाता 48 घंटे में वापस पा सकते हैं')),
                 trailing: _deleting
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.chevron_right),
@@ -896,7 +888,7 @@ class CustomerInformationScreen extends StatelessWidget {
             ('Service providers', 'Alvzyo Ride uses Google sign-in for authentication, Supabase for account and ride services, OpenStreetMap, Photon, Nominatim and OSRM for map and location services, and Firebase Cloud Messaging for push notifications. These services process the information needed to provide their respective functions.'),
             ('Sharing and safety', 'Ride details are made available to the assigned driver when needed to fulfil a booking. Information may also be processed by service providers that operate authentication, maps, hosting and notifications. Information connected with a support request or safety report is used to review and respond to that issue.'),
             ('Saved places and preferences', 'Recent places, saved addresses, favourites, language and theme preferences are stored on your device by the app. You can remove saved places from the app. Clearing app data or uninstalling the app may remove locally stored preferences and places.'),
-            ('Retention and account deletion', 'You can request account deletion from Settings. The account-deletion process disables future sign-in and removes profile information where possible. Ride, payment, safety or legally required records may be retained in an anonymized form where necessary for platform operations or legal obligations.'),
+            ('Retention and account deletion', 'You can request account deletion from Settings. Sign in and select Restore account within 48 hours to cancel. Otherwise deletion starts automatically. AI chats may be processed by Google Gemini. Report an AI reply from its chat bubble. Ride, payment, safety or legally required records may be retained with a record identifier where necessary for platform operations or legal obligations.'),
             ('Your choices', 'You can edit profile details, remove saved places, change location and notification permissions in device settings, sign out, or request account deletion from Settings.'),
             ('Contact and policy updates', 'For questions or requests about your account, use Help & Support in the app. This policy should be updated when Alvzyo Ride changes its data practices or service providers.'),
           ]
@@ -930,6 +922,8 @@ class CustomerInformationScreen extends StatelessWidget {
             Text(section.$2, style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.5)),
             const SizedBox(height: 20),
           ],
+          if(page=='privacy'&&const String.fromEnvironment('PRIVACY_POLICY_URL').startsWith('https://'))
+            TextButton(onPressed:()=>launchUrl(Uri.parse(const String.fromEnvironment('PRIVACY_POLICY_URL')),mode:LaunchMode.externalApplication),child:const Text('Full privacy policy')),
           if (page == 'privacy' || page == 'terms')
             Text(
               'Last reviewed: November 2026',

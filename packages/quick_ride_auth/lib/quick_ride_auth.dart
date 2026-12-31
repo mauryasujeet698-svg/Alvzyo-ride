@@ -82,7 +82,7 @@ class QuickRideAuth {
         accessToken: authorization?.accessToken,
       );
     } catch (error, stack) {
-      debugPrint('Alvzyo Google sign-in failed (${error.runtimeType}): $error');
+      debugPrint('Alvzyo Google sign-in failed (${error.runtimeType} )');
       debugPrintStack(stackTrace: stack);
       _googleInitialization = null;
       rethrow;
