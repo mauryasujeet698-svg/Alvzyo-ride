@@ -88,10 +88,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       await AdminAccess.signIn();
     } catch (error) {
       if (mounted) {
-        final details = error.toString();
-        final safeDetails = details.length > 180 ? details.substring(0, 180) : details;
+        final safeDetails = QuickRideAuth.signInError(error);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Google sign-in failed: $safeDetails')),
+          SnackBar(content: Text(safeDetails)),
         );
       }
     } finally {

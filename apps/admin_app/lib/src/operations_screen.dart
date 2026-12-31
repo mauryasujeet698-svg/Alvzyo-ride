@@ -682,13 +682,10 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
                       await AdminAccess.signIn();
                     } catch (error) {
                       if (!context.mounted) return;
-                      final details = error.toString();
-                      final safeDetails = details.length > 140
-                          ? details.substring(0, 140)
-                          : details;
+                      final safeDetails = QuickRideAuth.signInError(error);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text('Admin sign-in failed: $safeDetails'),
+                          content: Text(safeDetails),
                         ),
                       );
                     }
@@ -788,7 +785,7 @@ class _AdminOperationsScreenState extends State<AdminOperationsScreen> {
             icon: const Icon(Icons.menu),
           ),
         ),
-        
+
       ),
       bottomNavigationBar: const AdminBottomNavigationBar(currentIndex: 1),
       body: RefreshIndicator(

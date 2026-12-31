@@ -55,7 +55,9 @@ class _AccountWindowState extends State<AccountWindow> with WidgetsBindingObserv
    if(!mounted||generation!=run)return;
    setState(()=>pending=['pending','expired','deleted'].contains(data['state'])?data:null);
   }catch(_){
-   if(mounted&&generation==run)setState(()=>error='Could not verify your account. Check your connection and retry.');
+   // A transient status outage must not interrupt an active ride.
+   // Protected records remain guarded by the server even on older clients.
+   if(mounted&&generation==run&&pending!=null)setState(()=>error='Could not verify your account. Check your connection and retry.');
   }finally{
    if(mounted&&generation==run)setState(()=>busy=false);
   }

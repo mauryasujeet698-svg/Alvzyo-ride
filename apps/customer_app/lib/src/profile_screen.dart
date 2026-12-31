@@ -314,14 +314,11 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                               redirectTo: 'in.quickride.customer://login-callback',
                             );
                           } catch (error) {
-                            final details = error.toString();
-                            final safeDetails = details.length > 140
-                                ? details.substring(0, 140)
-                                : details;
-                            debugPrint('Alvzyo Ride Google sign-in failed (${error.runtimeType}): $safeDetails');
+                            final safeDetails = QuickRideAuth.signInError(error);
+
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Google sign-in failed: $safeDetails')),
+                                SnackBar(content: Text(safeDetails)),
                               );
                             }
                           }

@@ -69,12 +69,9 @@ class DriverNavigationDrawer extends StatelessWidget {
                           );
                         } catch (error) {
                           if (context.mounted) {
-                            final details = error.toString();
-                            final safeDetails = details.length > 140
-                                ? details.substring(0, 140)
-                                : details;
+                            final safeDetails = QuickRideAuth.signInError(error);
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Google sign-in failed: $safeDetails')),
+                              SnackBar(content: Text(safeDetails)),
                             );
                           }
                         }

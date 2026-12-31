@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:quick_ride_backend/quick_ride_backend.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -81,12 +80,17 @@ class QuickRideAuth {
         idToken: idToken,
         accessToken: authorization?.accessToken,
       );
-    } catch (error, stack) {
-      debugPrint('Alvzyo Google sign-in failed (${error.runtimeType} )');
-      debugPrintStack(stackTrace: stack);
+    } catch (error) {
       _googleInitialization = null;
-      rethrow;
+      throw AuthException(signInError(error));
     }
+  }
+
+  static String signInError(Object error) {
+    final message=error.toString().toLowerCase();
+    if(message.contains('cancelled')||message.contains('canceled'))return 'Google sign-in was cancelled.';
+    if(message.contains('network')||message.contains('timeout'))return 'Check your network connection and try Google sign-in again.';
+    return 'Google sign-in could not be completed. Retry or contact support.';
   }
 
   static Future<void> signOut() async {
