@@ -41,6 +41,16 @@ insert into rides values(null,'${owner}','in_progress');
 insert into storage.objects values('ride-support','${owner}/x'),('driver-documents','${owner}/y'),('ride-support','${admin}/z');
 `)
 await db.exec(readFileSync('supabase/migrations/20261231100000_account_privacy.sql','utf8'))
+await db.exec(`
+create table driver_subscriptions(id uuid);create table ledger_entries(id uuid);
+create table payment_records(id uuid);create table ride_location_points(id uuid);
+create table shared_auto_trip_bookings(id uuid);create table shared_auto_trip_stops(id uuid);
+create function public.my_driver_profile() returns uuid language sql security definer set search_path='' as $$select auth.uid()$$;
+create function public.reply_to_support_ticket() returns void language plpgsql security definer set search_path='' as $$
+begin if auth.uid() is null then raise exception 'Denied';end if;end$$;
+`)
+await db.exec(readFileSync('supabase/migrations/20261231102000_recovery_session_scope.sql','utf8'))
+assert.equal((await run('select my_driver_profile() id')).id,owner)
 const close=(id,action='request')=>run(`select account_window('${id}','${action}') job`)
 await assert.rejects(close(admin),/eligible/)
 await assert.rejects(close(owner),/ACTIVE_RIDE/)
@@ -48,6 +58,8 @@ await db.exec("update rides set status='completed'")
 await assert.rejects(run(`select close_unused_driver('${owner}','${admin}')`),/eligible/)
 const {job}=await close(owner)
 assert.equal(job.state,'pending')
+assert.equal((await run('select my_driver_profile() id')).id,null)
+await assert.rejects(run('select reply_to_support_ticket()'),/Denied/)
 assert.equal((await close(owner)).job.due_at,job.due_at)
 assert((await run("select due_at-requested_at=interval '48 hours' ok from dispatch_private.account_deletions")).ok)
 await assert.rejects(run(`select close_ride_account('${owner}')`),/Recovery period/)
