@@ -1,41 +1,25 @@
-# Quick-Ride Android build configuration
+# Alvzyo Ride Android release setup
 
-The Android workflow builds native Flutter Customer, Driver and Admin release APKs for `armeabi-v7a` and `arm64-v8a`. Customer and Driver use Mapbox's official native Maps SDK for Flutter; map rendering no longer uses a WebView or remotely loaded Mapbox GL JS. Every APK is checked against a strict 25,000,000-byte maximum. A build is rejected if any APK exceeds that limit.
+Use the Android release workflow on the tested branch after CI passes. The build generates Android project files, signs a universal APK, architecture-specific APKs and an Android App Bundle per application, and creates SHA-256 checksums. Keep the Admin application on a restricted distribution channel.
 
-## GitHub Actions configuration
+| App | Android package | Firebase app secret | Restricted Maps SDK secret |
+|---|---|---|---|
+| Customer | `com.alvzyo.ride.customer` | `FIREBASE_APP_ID_CUSTOMER` | `ANDROID_MAPS_KEY_CUSTOMER` |
+| Driver | `com.alvzyo.ride.driver` | `FIREBASE_APP_ID_DRIVER` | `ANDROID_MAPS_KEY_DRIVER` |
+| Admin | `com.alvzyo.ride.admin` | `FIREBASE_APP_ID_ADMIN` | None |
 
-Configure these repository Actions secrets and variables before building:
+## Signing and identity
 
-| Name | Type | Purpose |
-| --- | --- | --- |
-| `MAPBOX_ACCESS_TOKEN` | Secret or variable | Public Mapbox runtime token beginning with `pk.`; validated against Styles, Search Box and Directions before the build |
-| `MAPBOX_DOWNLOADS_TOKEN` | Secret | Secret Mapbox token with Downloads:Read scope; exposed to Gradle only as `SDK_REGISTRY_TOKEN` to download the native Android SDK |
-| `GOOGLE_WEB_CLIENT_ID` | Secret or variable | Google OAuth Web application client ID used by native Google sign-in |
-| `SUPABASE_PUBLISHABLE_KEY` | Secret | Supabase publishable/anon client key; never use a service-role key here |
-| `SUPABASE_URL` | Variable | Supabase project URL |
-| `FIREBASE_API_KEY` | Secret | Firebase client API key |
-| `FIREBASE_PROJECT_ID` | Variable | Firebase project ID |
-| `FIREBASE_MESSAGING_SENDER_ID` | Variable | Firebase messaging sender ID |
-| `FIREBASE_CUSTOMER_APP_ID` | Secret | Firebase Android app ID for Customer |
-| `FIREBASE_DRIVER_APP_ID` | Secret | Firebase Android app ID for Driver/Captain |
-| `FIREBASE_ADMIN_APP_ID` | Secret | Firebase Android app ID for Admin |
+Retain the existing signing key and alias. Store the base64 keystore in `ANDROID_KEYSTORE_BASE64` and the matching values in `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. With Play App Signing, installed Play builds use Google's app signing certificate. Register that certificate's SHA-1 for each Android OAuth and Maps client and SHA-1 / SHA-256 in Firebase. Preserve any required internal release fingerprints.
 
-The Mapbox downloads token is never passed to Dart or packaged in an APK. The runtime token must be a public `pk.*` token with access to Streets styles, Search Box and Directions. The build probes all three services before compiling. Never use a secret `sk.*` token as the runtime token. Map rendering uses the native Mapbox Android SDK, not a WebView.
+Use the existing `GOOGLE_WEB_CLIENT_ID`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID` and `FIREBASE_MESSAGING_SENDER_ID` configuration. Keep Supabase service credentials, Gemini credentials and server keys out of Android artifacts. Add a public, read-only HTTPS privacy policy as GitHub Actions variable `PRIVACY_POLICY_URL` and in each Play Console listing. The app link is compiled into the next build.
 
-## Google sign-in
+## Google Maps billing cutover
 
-Create a Google OAuth Web application client ID and configure Android OAuth clients for all three application IDs:
+1. Link billing to the chosen Google Cloud project. Enable Maps SDK for Android. Enable Places API (New) only for Google place search. Set request quotas and budget alerts. Budget alerts do not cap spending.
+2. Use separate Android keys restricted to Maps SDK for Android and the matching package and certificate pairs above. Add the two GitHub secrets. Keep `GOOGLE_MAPS_ENABLED` false until both sets of restrictions and certificates are ready. Adding billing or a key alone will not change any installed app.
+3. Use a separate server key restricted to Places API (New). Configure Supabase Edge secrets `GOOGLE_PLACES_API_KEY` and `GOOGLE_PLACES_ENABLED=true` for production searches. Apply an IP restriction only when a stable approved egress address is available. Never use the Android keys here. Daily Places limits are 40 per account and 250 overall in Asia/Kolkata. Reassess quotas with a cost budget before expanding.
+4. Set GitHub Actions variable `GOOGLE_MAPS_ENABLED=true` and create one new signed candidate. Test both apps from Play internal testing. Verify map tiles, attribution, autocomplete, selection, pin drop, route accuracy, denial of location, network failure and driver tracking. Verify server key restrictions in Cloud metrics. Google Places can be turned off independently. Changing the renderer requires another app build.
+5. The current branch uses OpenStreetMap, Photon and OSRM by default. The switch covers Android maps and Google place search. Routes, navigation and server fare distances still use OSRM. Review the capacity and terms of external services before public traffic. The old Mapbox setup instructions and demo probes are historical.
 
-- `in.quickride.customer`
-- `in.quickride.driver`
-- `in.quickride.admin`
-
-Register the SHA-1 signing certificate fingerprints used by the installed APKs in Google Cloud/Firebase. The Web client ID is supplied as `GOOGLE_WEB_CLIENT_ID`; native sign-in exchanges the Google ID token with Supabase Auth inside the app.
-
-## Supabase
-
-Apply the repository migrations and deploy the Edge Functions required by ride booking, driver ride actions, account deletion and push notifications. Configure Google as an enabled Supabase Auth provider and add the same Web client ID and client secret in the Supabase provider settings. Do not place the Supabase service-role key in any mobile build secret or Dart define.
-
-## Validation and device acceptance
-
-GitHub Actions runs Flutter analysis/tests, Edge Function type checks, shared Auto route-planner tests and the three Android builds. Automated CI does not replace physical-device acceptance testing for Google sign-in, GPS permissions, Mapbox search/navigation, push notifications or driver/customer realtime tracking.
+See [Google security guidance](https://developers.google.com/maps/api-security-best-practices), [Places usage policies](https://developers.google.com/maps/documentation/places/web-service/policies) and the [release review](PLAY_READINESS.md).

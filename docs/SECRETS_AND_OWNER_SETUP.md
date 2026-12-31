@@ -1,35 +1,17 @@
-# Quick-Ride owner setup requirements
+# Alvzyo Ride owner setup requirements
 
 Never commit service-role credentials to GitHub or include them in Flutter applications.
 
 ## Supabase and authentication
 
 - Supabase project URL: `https://czbelhtemzklcmssumpc.supabase.co`.
-- The repository includes the project's public Supabase URL and publishable key as defaults for QA builds. They can be overridden with build-time defines or GitHub Actions variable/secret when rotated. These are client keys protected by RLS; never use the service-role key in a mobile application.
-- Keep `SUPABASE_SERVICE_ROLE_KEY` only in server-side Supabase secrets.
-- Enable Google as a Supabase Auth provider. Register the app deep links:
-  - `in.quickride.customer://login-callback`
-  - `in.quickride.driver://login-callback`
-  - `in.quickride.admin://login-callback`
-- Assign the initial Admin role manually to a trusted user UUID. New Google users receive only the customer role.
+- Android uses native Google sign-in and a token exchange. See [Google sign-in](GOOGLE_AUTH_SETUP.md) for the separate browser flow.
+- Keep service-role credentials only in Supabase. Client builds use the public project URL and publishable key behind RLS.
+- Assign Admin privileges only through trusted operations. New Google users receive the customer role.
 
-## OpenStreetMap maps, geocoding and routing
+## Android and maps
 
-- Customer and Driver maps use the open-source Flutter `flutter_map` package and OpenStreetMap raster tiles. Route calculation uses OSRM; map-tap reverse geocoding uses Nominatim.
-- No Mapbox account, API key or SDK download token is needed for QA builds.
-- QA defaults: `https://tile.openstreetmap.org/{z}/{x}/{y}.png`, `https://router.project-osrm.org` and `https://nominatim.openstreetmap.org`.
-- Optional client build-time overrides: `OSM_TILE_URL`, `OSRM_BASE_URL` and `NOMINATIM_BASE_URL`. The server-side `ride-booking` Edge Function reads optional `OSRM_BASE_URL`; without it, it uses the OSRM public demo endpoint.
-- Public OSM tile, Nominatim and OSRM demo services have usage limits and no production availability commitment. Use appropriately hosted or self-hosted services before commercial scale. Keep the visible OpenStreetMap attribution and follow each service's usage policy.
-
-## GitHub Actions Android QA APKs
-
-Open repository **Settings → Secrets and variables → Actions**:
-
-- Add repository **variable** `SUPABASE_URL` with value `https://czbelhtemzklcmssumpc.supabase.co`.
-- No mapping secret is required for QA APK compilation. For production, set `OSRM_BASE_URL` as a Supabase Edge Function secret and pass `OSM_TILE_URL`, `OSRM_BASE_URL` and `NOMINATIM_BASE_URL` as client build-time defines when using non-default map services. Supabase public settings have safe in-repository defaults and can be overridden when rotated.
-- Do not paste keys into source files, commits or chat messages.
-
-Then open **Actions → Build Quick-Ride Android QA APKs → Run workflow** on `feature/platform-core`. A successful run uploads the Customer, Driver and Admin debug APKs as `quick-ride-android-qa-apks`. These are QA/debug builds, not Play Store release APKs.
+Follow the [signed build and Maps setup](ANDROID_BUILD_SETUP.md) and [Play checklist](PLAY_READINESS.md). Review external tile, search and routing capacity and terms before production traffic.
 
 ## Driver KYC storage
 
@@ -41,7 +23,7 @@ Then open **Actions → Build Quick-Ride Android QA APKs → Run workflow** on `
 
 ## Firebase Cloud Messaging
 
-- Create three Android apps in the Firebase project using the Android application IDs `com.quickride.customer`, `com.quickride.driver` and `com.quickride.admin`. These package IDs are separate from the Supabase OAuth redirect URI schemes listed above (`in.quickride.*://login-callback`).
+- Create three Android apps in the Firebase project using the Android application IDs `com.alvzyo.ride.customer`, `com.alvzyo.ride.driver` and `com.alvzyo.ride.admin`.
 - Set repository Actions secrets `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_APP_ID_CUSTOMER`, `FIREBASE_APP_ID_DRIVER` and `FIREBASE_APP_ID_ADMIN`. Match each app ID to its Android package in Firebase. The APK workflow requires all six values before it builds.
 - In Supabase Edge Function secrets, add `FCM_SERVICE_ACCOUNT_JSON` containing the complete Firebase service-account JSON. Enable the Firebase Cloud Messaging API for the project and grant the service account permission to send messages.
 - The apps register FCM tokens after authenticated sign-in and remove the current token on sign-out. Ride offers, driver status changes, ride completion, customer cancellation and driver SOS events invoke the private `send-push` function. The function accepts only the Supabase service-role bearer token and sends through the FCM HTTP v1 API.
