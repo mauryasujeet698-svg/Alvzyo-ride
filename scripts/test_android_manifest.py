@@ -11,6 +11,9 @@ for role in APPS:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'src/main/AndroidManifest.xml'
             path.parent.mkdir(parents=True)
+            activity = path.parent / "kotlin/com/alvzyo/ride" / role.lower() / "MainActivity.kt"
+            activity.parent.mkdir(parents=True)
+            activity.write_text("class MainActivity : FlutterActivity()")
             path.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name=".MainActivity"/></application></manifest>')
             env = dict(PATH=os.environ['PATH'], FIREBASE_PROJECT_ID=PROJECT,
                        FIREBASE_MESSAGING_SENDER_ID=SENDER, FIREBASE_API_KEY='fixture')
@@ -24,3 +27,15 @@ for role in APPS:
             assert "android:debuggable" not in path.read_text()
             for attribute in ('allowBackup','usesCleartextTraffic'):
                 assert f'android:{attribute}="false"' in path.read_text()
+
+            sounds = list((path.parent/'res/raw').glob('*.wav'))
+            assert len(sounds) == (3 if role == 'DRIVER' else 0)
+            assert ('offerTones.attach' in activity.read_text()) == (role == 'DRIVER')
+            if role == 'DRIVER':
+                import wave
+                native_file = (activity.parent/'DriverTones.kt').read_text()
+                for sound in sounds:
+                    assert 'R.raw.' + sound.stem in native_file
+                    with wave.open(str(sound)) as audio:
+                        assert audio.getnchannels()==1 and audio.getsampwidth()==2
+                        assert 3 < audio.getnframes()/audio.getframerate() < 4

@@ -1,3 +1,4 @@
+import 'src/offer_tones.dart';
 import 'package:quick_ride_backend/account_window.dart';
 import 'src/driver_strings.dart';
 import 'package:quick_ride_support/quick_ride_support.dart';
@@ -116,7 +117,17 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
     }
   }
 
+  void _offerSound(Map data,{bool opened=false}){
+    final type=data['type'];
+    if(type!='ride_offer'&&type!='ride_chain_offer')return;
+    final id=data[type=='ride_offer'?'offer_id':'chain_offer_id'];
+    if(id is String && id.isNotEmpty && (opened||data['online_offer']=='true')){
+      unawaited(OfferTones.alert(id,data['expires_at'],opened:opened));
+    }
+  }
+
   void _handleOpenedMessage(dynamic message) async {
+    _offerSound(message.data,opened:true);
     if(await QuickRideNotifications.accept(message)) unawaited(QuickRideNotifications.recordMessage(message));
     if(!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _openMessage(message));
@@ -124,6 +135,7 @@ class _QuickRideDriverBootstrapState extends State<QuickRideDriverBootstrap> {
 
   void _handleForegroundMessage(dynamic message) async {
     if(!await QuickRideNotifications.accept(message) || !mounted) return;
+    _offerSound(message.data);
     unawaited(QuickRideNotifications.recordMessage(message));
     final path=QuickRideDriverApp.router.routeInformationProvider.value.uri.path;
     if(QuickRideNotifications.alreadyVisible(message.data,path,WidgetsBinding.instance.lifecycleState)) return;

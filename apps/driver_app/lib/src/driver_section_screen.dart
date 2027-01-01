@@ -1,3 +1,4 @@
+import 'offer_tones.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:quick_ride_backend/account_window.dart';
 import 'package:file_picker/file_picker.dart';
@@ -905,6 +906,9 @@ class _DriverSectionScreenState extends State<DriverSectionScreen> {
           ),
         ),
       ),
+      if (QuickRideAuth.currentUser?.id case final String uid)
+        OfferToneSetting(key:ValueKey(uid),uid:uid),
+      const SizedBox(height: 12),
       Text(
         context.tr('Permissions'),
         style: Theme.of(context).textTheme.titleLarge,

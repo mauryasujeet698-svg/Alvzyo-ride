@@ -576,6 +576,34 @@ class QuickRideNotifications {
     }
   }
 
+  static const offerTones = ['bold_pulse','electric_pulse','triple_strike'];
+
+  static Future<String> offerTone(String uid) async {
+    final prefs=await SharedPreferences.getInstance();
+    final stored=prefs.getString('driver_offer_tone_$uid');
+    return stored!=null && offerTones.contains(stored)?stored:offerTones.first;
+  }
+
+  // The local preference is immediately usable even without an FCM registration.
+  static Future<bool> chooseOfferTone(String uid,String tone) async {
+    if(!offerTones.contains(tone)||QuickRideBackend.client.auth.currentUser?.id!=uid) {
+      throw StateError('Invalid tone or session');
+    }
+    final prefs=await SharedPreferences.getInstance();
+    if(!await prefs.setString('driver_offer_tone_$uid',tone))throw StateError('Storage');
+    final token=_currentFcmToken;
+    _savedUser=null;
+    if(_appRole!='driver'||token==null||_signingOut)return false;
+    try {
+      final rows=await QuickRideBackend.client.from('device_push_tokens')
+          .update({'offer_tone':tone}).eq('user_id',uid).eq('app_role','driver')
+          .eq('token',token).select('id').timeout(const Duration(seconds:6));
+      if(rows.isNotEmpty)return true;
+    }catch(_){}
+    _retryLater();
+    return false;
+  }
+
   static Future<void> _saveToken(String userId, String token) async {
     if (!QuickRideBackend.isInitialized || _appRole == null) return;
     final platform = defaultTargetPlatform == TargetPlatform.iOS
@@ -587,7 +615,9 @@ class QuickRideNotifications {
         return;
       }
       try {
+        final tone=_appRole=='driver' && platform=='android'?await offerTone(userId):null;
         await QuickRideBackend.client.from('device_push_tokens').upsert({
+          if(tone!=null) 'offer_tone':tone,
           'user_id': userId,
           'token': token,
           'target_kind': 'fid',
@@ -605,6 +635,12 @@ class QuickRideNotifications {
         if (QuickRideBackend.client.auth.currentUser?.id != userId) return;
         if (_signingOut || _currentFcmToken != token) {
           await _remove(token);
+          return;
+        }
+        if(tone!=null && tone!=await offerTone(userId)){
+          // A choice changed during registration. Re-save the newest value.
+          _savedUser=null;
+          _retryLater();
           return;
         }
         await prefs.setString(key, token);

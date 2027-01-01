@@ -1,3 +1,4 @@
+import 'offer_tones.dart';
 import 'location_notice.dart';
 import 'package:quick_ride_notifications/quick_ride_notifications.dart';
 import 'driver_strings.dart';
@@ -79,7 +80,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   String? _uploadingDocumentType;
   final Map<String, DateTime?> _documentExpiryDates = {};
   String? _session;
-  final Set<String> _seenOfferIds = <String>{};
+
   final Map<String, Future<Map<String, dynamic>>> _offerDetailsCache = {};
   final List<Map<String, dynamic>> _polledOffers = [];
 
@@ -139,7 +140,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           QuickRideNotifications.shownOffers.clear();
           QuickRideNotifications.visibleDriverRides.clear();
           _verifiedProfile = null;
-          _seenOfferIds.clear();
+          unawaited(OfferTones.stop());
           _offerDetailsCache.clear();
         } else {
           _loadCategories();
@@ -192,11 +193,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           .limit(20);
       if (!mounted || QuickRideAuth.currentUser?.id != user.id) return;
       final fresh = rows.map((row) => Map<String, dynamic>.from(row)).toList();
-      for (final row in fresh) {
-        final offerId = row['id'].toString();
-        if (_seenOfferIds.add(offerId)) {
-          debugPrint('offer fallback $offerId db=${row["offered_at"]} at=${DateTime.now().toUtc()}');
-          unawaited(SystemSound.play(SystemSoundType.alert));
+      if (_online) {
+        for (final row in fresh) {
+          unawaited(OfferTones.alert(row['id'].toString(),row['expires_at']));
         }
       }
       setState(() {
@@ -643,6 +642,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         _message = accepted ? 'You are online and ready to receive rides.'
             : online ? 'Service is unavailable at your current location.' : 'You are offline.';
       });
+      if(!accepted)unawaited(OfferTones.stop());
       if (accepted) {
         _startLocationUpdates();
         unawaited(_pollPendingOffers());
@@ -723,7 +723,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         if (!_online) setState(() => _online = true);
         _startLocationUpdates();
       } else {
-        if (_online) setState(() => _online = false);
+        if (_online) { unawaited(OfferTones.stop()); setState(() => _online = false); }
         await _locationSubscription?.cancel();
         _locationSubscription = null;
       }
@@ -1199,14 +1199,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       QuickRideNotifications.shownOffers = rows
                           .map((row) => row['id'].toString())
                           .toSet();
-                      for (final row in rows) {
-                        final offerId = row['id'].toString();
-                        if (_seenOfferIds.add(offerId)) {
-                          debugPrint('offer received $offerId db=${row["offered_at"]} at=${DateTime.now().toUtc()} realtime=${offerSnapshot.hasData}');
-                          WidgetsBinding.instance.addPostFrameCallback((_){
-                            if(mounted) debugPrint('offer frame $offerId ${DateTime.now().toUtc()}');
-                          });
-                          unawaited(SystemSound.play(SystemSoundType.alert));
+                      if (driver['availability_status']=='online') {
+                        for (final row in rows) {
+                          if (row['driver_id']==user.id) {
+                            unawaited(OfferTones.alert(row['id'].toString(),row['expires_at']));
+                          }
                         }
                       }
                       return Column(
@@ -1264,6 +1261,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                     true,
                           )
                           .toList();
+                      if (driver['availability_status']=='busy'||driver['availability_status']=='online') {
+                        for (final row in rows) {
+                          if(row['driver_id']==user.id) {
+                            unawaited(OfferTones.alert(row['id'].toString(),row['expires_at']));
+                          }
+                        }
+                      }
                       if (chainSnapshot.hasError)
                         return const Text(
                           'Next-ride updates are temporarily unavailable.',
@@ -1599,6 +1603,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         onPressed: _busy || expired
                             ? null
                             : () => _run(() async {
+                                unawaited(OfferTones.stop(offerId));
                                 await _invoke('accept_offer', {
                                   'offerId': offerId,
                                 });
@@ -1624,6 +1629,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         onPressed: _busy || expired
                             ? null
                             : () => _run(() async {
+                                unawaited(OfferTones.stop(offerId));
                                 await _invoke('reject_offer', {
                                   'offerId': offerId,
                                 });
@@ -1669,6 +1675,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       trailing: PopupMenuButton<String>(
         enabled: !_busy,
         onSelected: (action) => _run(() async {
+          unawaited(OfferTones.stop(offer['id'].toString()));
           await _invoke(action, {'chainOfferId': offer['id'].toString()});
         }),
         itemBuilder: (_) => const [

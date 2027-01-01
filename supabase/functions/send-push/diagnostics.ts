@@ -35,3 +35,11 @@ export function notificationTag(data:Record<string,string>){
  if(data.shared_auto_trip_id&&data.type==='shared_auto_route_updated')return 'shared-'+data.shared_auto_trip_id;
  return undefined;
 }
+
+export function androidSound(isOffer:boolean,tone?:unknown) {
+  if (!isOffer) return {channel_id:"updates",sound:"default"};
+  if (tone==="bold_pulse"||tone==="electric_pulse"||tone==="triple_strike") {
+    return {channel_id:"ride_offers_"+tone,sound:"alvzyo_"+tone};
+  }
+  return {channel_id:"ride_offers",sound:"default"};
+}

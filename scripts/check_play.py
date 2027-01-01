@@ -8,6 +8,14 @@ from pathlib import Path
 def verify(archive):
     libs = 0
     with zipfile.ZipFile(archive) as z:
+        if 'alvzyo-driver' in archive or 'driver_app/' in archive:
+            # Android may shorten resource paths during release shrinking.
+            sounds = list((Path(__file__).resolve().parents[1]/'apps/driver_app/offer_alerts').glob('*.wav'))
+            if len(sounds)!=3: raise SystemExit('Expected three Driver sounds')
+            for sound in sounds:
+                if not any(z.read(i)==sound.read_bytes() for i in z.infolist() if i.file_size==sound.stat().st_size):
+                    raise SystemExit('Missing Driver ringtone: '+sound.name)
+            print('Verified all three original Driver ringtone files')
         for name in z.namelist():
             if not re.search(r'(^|/)lib/(arm64-v8a|x86_64)/[^/]+\.so$',name):
                 continue

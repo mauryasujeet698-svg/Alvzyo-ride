@@ -1,3 +1,4 @@
+import 'offer_tones.dart';
 import 'pickup_distance.dart';
 import 'dart:async';
 
@@ -109,6 +110,7 @@ class _DriverOfferScreenState extends State<DriverOfferScreen> {
   }
 
   Future<void> _respond(bool accept) async {
+    unawaited(OfferTones.stop(widget.offerId));
     final offer = _offer;
     final ride = _ride;
     if (_responding || offer == null || ride == null || _secondsLeft <= 0)

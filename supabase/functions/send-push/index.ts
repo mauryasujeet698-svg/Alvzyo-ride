@@ -1,4 +1,4 @@
-import { notificationTag, rejection } from "./diagnostics.ts";
+import { androidSound, notificationTag, rejection } from "./diagnostics.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const corsHeaders = {
@@ -318,7 +318,12 @@ Deno.serve(async (req: Request) => {
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   let query = db.from("device_push_tokens").select("id,token,user_id,last_seen_at,target_kind").in("user_id", userIds);
   if (appRole) query = query.eq("app_role", appRole);
-  const { data: devices, error: lookupError } = await query;
+  type Target={id:string;user_id:string;token:string;target_kind:string;last_seen_at:string;offer_tone?:string|null};
+  const offers = isOffer && appRole==="driver"
+    ? await db.rpc("driver_offer_targets",{recipients:userIds}) : null;
+  // Keep delivery working with the original channels even during a partial rollout.
+  const {data:rows,error:lookupError}=offers&&!offers.error ? offers : await query;
+  const devices=rows as Target[]|null;
   if (lookupError) {
     console.error("FCM token lookup failed", lookupError.code);
     return respond(500, { error: "PUSH_RECIPIENT_LOOKUP_FAILED" });
@@ -359,7 +364,7 @@ Deno.serve(async (req: Request) => {
   }
   if(isOffer) console.info("offer_fcm",data.offer_id,Date.now());
   const receipt = data.notification_source === "admin_console" ? crypto.randomUUID() : null;
-  const results = await Promise.all(devices.map(async (device: { id: string; token: string; target_kind: string }) => {
+  const results = await Promise.all(devices.map(async (device: Target) => {
     try {
       const offerTtl = Math.floor((offerExpiryMs - Date.now()) / 1000);
       if (isOffer && offerTtl <= 0) return { sent: false, stale: false, status: 200, expired: true };
@@ -375,12 +380,13 @@ Deno.serve(async (req: Request) => {
             message: {
               ...(device.target_kind === "fid" ? { fid: device.token } : { token: device.token }),
               notification: { title, body: messageBody },
-              data: receipt ? {...data, receipt, device_id: device.id} : data,
+              data: receipt ? {...data, receipt, device_id: device.id}
+                : isOffer && device.offer_tone ? {...data, online_offer:"true"} : data,
               android: {
                 priority: "HIGH",
                 ...(data.ride_status && tag ? {collapse_key:tag,ttl:["completed","cancelled"].includes(data.ride_status)?"300s":"30s"} : {}),
                 ...(isOffer ? { ttl: `${offerTtl}s` } : {}),
-                notification: { channel_id: isOffer ? "ride_offers" : "updates", sound: "default", default_vibrate_timings: true, ...(tag ? { tag } : {}) },
+                notification: { ...androidSound(isOffer,device.offer_tone), default_vibrate_timings: true, ...(tag ? { tag } : {}) },
               },
               apns: {
                 ...(isOffer ? { headers: { "apns-expiration": String(Math.floor(offerExpiryMs / 1000)) } } : {}),

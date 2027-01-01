@@ -198,6 +198,37 @@ def main() -> int:
 }
 """)
 
+    if role == "driver":
+        # Flutter generates a fresh Android project for each signed build.
+        import shutil
+        assets = Path(__file__).resolve().parents[1] / "apps/driver_app/offer_alerts"
+        raw = res_dir / "raw"
+        raw.mkdir(parents=True, exist_ok=True)
+        for tone in ("bold_pulse", "electric_pulse", "triple_strike"):
+            shutil.copyfile(assets / f"alvzyo_{tone}.wav", raw / f"alvzyo_{tone}.wav")
+        source = activity_path.read_text()
+        if "private val offerTones" not in source:
+            marker = "class MainActivity : FlutterActivity() {"
+            if marker not in source:
+                raise SystemExit("Unexpected Driver activity template")
+            source = source.replace(marker, marker + """
+    private val offerTones by lazy { DriverTones(this) }
+    override fun configureFlutterEngine(engine: io.flutter.embedding.engine.FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        offerTones.attach(engine.dartExecutor.binaryMessenger)
+    }
+    override fun onPause() {
+        offerTones.stop()
+        super.onPause()
+    }
+    override fun onDestroy() {
+        offerTones.stop()
+        super.onDestroy()
+    }
+""", 1)
+            activity_path.write_text(source)
+        shutil.copyfile(assets / "DriverTones.kt", activity_path.parent / "DriverTones.kt")
+
     firebase_fid_meta = next(
         (
             node
