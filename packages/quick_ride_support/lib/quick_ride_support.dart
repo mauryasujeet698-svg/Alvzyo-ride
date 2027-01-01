@@ -1,3 +1,4 @@
+import 'package:quick_ride_backend/assistant_typing.dart';
 import 'package:quick_ride_backend/dialog.dart';
 import 'dart:async';
 import 'package:go_router/go_router.dart';
@@ -471,6 +472,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
   late var _data = _load();
   String _messageId = const Uuid().v4();
   bool _busy = false;
+  bool _typing = false;
   String? _error;
 
   Future<(Map<String, dynamic>, List<Map<String, dynamic>>)> _load() async {
@@ -494,7 +496,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     });
     _cache.removeWhere((key,_)=>key.$1!=_key.$1);
     if (widget.startTurn) {
-      _busy = true;
+      _busy = _typing = true;
       unawaited(_answer(null));
     }
   }
@@ -517,7 +519,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
     }
     if (!mounted) return;
     final latest = _load();
-    setState(()=>_data=latest);
+    setState(() { _typing=false; _data=latest; });
     try { await latest; } catch (_) { notice='Message saved. Refresh to check for replies.'; }
     if (mounted) setState(() { _busy=false; _pending=null; _error=notice; });
   }
@@ -530,14 +532,14 @@ class _ConversationState extends State<AlvzyoSupportRequest>
       setState(()=>_error='Write a short message before sending.');
       return;
     }
-    setState(() { _busy=true; _pending=reply; _error=null; _reply.clear(); });
+    setState(() { _busy=true; _typing=followUp; _pending=reply; _error=null; _reply.clear(); });
     final id=_messageId;
     try {
       await _db().rpc('reply_to_support_ticket',params:{
         'p_ticket_id':widget.id,'p_message_id':id,'p_body':reply,'p_reopen':reopen,
       });
     } catch (_) {
-      if(mounted) setState(() { _busy=false; _reply.text=reply; _pending=null; _error='Could not send. Check your connection and try again.'; });
+      if(mounted) setState(() { _busy=false; _typing=false; _reply.text=reply; _pending=null; _error='Could not send. Check your connection and try again.'; });
       return;
     }
 
@@ -609,7 +611,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
             ),
           );
         if (!snapshot.hasData)
-          return const Center(child: CircularProgressIndicator());
+          return _typing ? const AssistantTyping() : const Center(child: CircularProgressIndicator());
         if(QuickRideAuth.currentUser?.id!=_key.$1) return const SizedBox.shrink();
         final (ticket, messages) = snapshot.data!;
         final count=messages.length+(_pending==null?0:1);
@@ -647,8 +649,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
               for(final message in messages)
                 _bubble(message['body'].toString(), message['author_role']=='owner',message['created_at']),
               if(_pending!=null && !messages.any((m)=>m['id']==_messageId)) _bubble(_pending!,true,null),
-              if(_busy) const Text('Waiting for reply…'),
-              if(_busy) const LinearProgressIndicator(),
+              if(_typing) const AssistantTyping(),
               if(!_busy && !automated) Center(child:Text(supportStatus(ticket['status']))),
             ].reversed.toList(),
           ))),
@@ -661,7 +662,7 @@ class _ConversationState extends State<AlvzyoSupportRequest>
             Expanded(child:TextField(
               controller:_reply,enabled:!_busy,maxLength:4000,maxLines:4,minLines:1,
               decoration:InputDecoration(counterText:'',border:const OutlineInputBorder(),
-                hintText:_busy?'Waiting for reply…':'Message'),
+                hintText:'Message'),
             )),
             IconButton.filled(tooltip:'Send reply',icon:const Icon(Icons.send),
               onPressed:_busy?null:()=>_send(reopen,followUp:automated)),
